@@ -96,6 +96,18 @@ export class World {
     return !this.gd.blocksWalking(c.obj.id);
   }
 
+  /** Who is carrying player p, if anyone we can see. */
+  carrierOf(p: Player): Player | undefined {
+    for (const q of this.players.values()) if (q.held.id === -p.id) return q;
+    return undefined;
+  }
+
+  /** Position, accounting for being carried (carried babies move with the carrier). */
+  posOf(p: Player): [number, number] {
+    const c = this.carrierOf(p);
+    return c ? [c.x, c.y] : [p.x, p.y];
+  }
+
   currentAge(p: Player): number {
     if (!p.ageRate) return p.age;
     return p.age + (Date.now() - p.ageAt) / 1000 / p.ageRate;

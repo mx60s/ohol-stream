@@ -182,9 +182,13 @@ export class Agent {
 
     // reflex: starving and holding food -> eat, no LLM needed
     const me = world.self!;
-    if (world.food <= 2 && me.held.id > 0 && this.gd.isFood(me.held.id) && world.food < world.foodCapacity) {
-      const r = await body.self();
-      this.record("eat (reflex)", r);
+    // reflex: about to starve -> grab the nearest hand-pickable food and eat
+    // (puts a carried baby down and picks it back up). Logged as a reflex so
+    // analysis can separate it from LLM decisions.
+    if (world.food <= 2 && world.currentAge(me) >= 3 && world.food < world.foodCapacity) {
+      const r = await body.forage();
+      this.record("forage (reflex: starving)", r);
+      this.ev("action", `reflex forage -> ${r}`, { reflex: true });
       return;
     }
 
@@ -280,6 +284,8 @@ export class Agent {
           if (a.type === "eat" && w.food >= w.foodCapacity) return "you're full, can't eat now";
           return await b.self();
         }
+        case "forage":
+          return await b.forage();
         case "undress":
           return await b.undress(Number(a.slot ?? 1));
         case "pick_up_baby":
@@ -314,8 +320,8 @@ export class Agent {
       status: this.status,
       playerId: alive ? me!.id : null,
       name: alive ? me!.name : null,
-      x: alive ? me!.x : null,
-      y: alive ? me!.y : null,
+      x: alive ? w!.posOf(me!)[0] : null,
+      y: alive ? w!.posOf(me!)[1] : null,
       age: alive ? Math.round(w!.currentAge(me!) * 10) / 10 : null,
       female: alive ? me!.female : null,
       food: alive ? w!.food : null,

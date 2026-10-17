@@ -44,7 +44,13 @@ class HttpSource implements DataSource {
   }
 }
 
-const envUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+// ?api=<url> overrides the build-time VITE_API_URL (handy for pointing a
+// deployed viewer at a different run)
+const queryApi =
+  typeof window !== "undefined"
+    ? new URLSearchParams(window.location.search).get("api")
+    : null;
+const envUrl = (queryApi ?? (import.meta.env.VITE_API_URL as string | undefined))?.trim();
 const queryMock =
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).has("mock");

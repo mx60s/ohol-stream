@@ -81,7 +81,7 @@ export class Population {
         if (p.held.id < 0) held = `baby #${-p.held.id}`;
         else if (p.held.id > 0) held = this.gd.describeStack(p.held);
         players.set(p.id, {
-          id: p.id, x: p.x, y: p.y, age: Math.round(w.currentAge(p) * 10) / 10, female: p.female,
+          id: p.id, x: w.posOf(p)[0], y: w.posOf(p)[1], age: Math.round(w.currentAge(p) * 10) / 10, female: p.female,
           name: p.name ?? w.names.get(p.id) ?? null, held, agentId: agentsByPlayer.get(p.id) ?? null, dying: p.dying, seen: p.lastSeen,
         });
       }

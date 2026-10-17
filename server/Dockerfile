@@ -65,7 +65,7 @@ RUN chmod +x /app/server/run.sh \
 
 # World DBs + logs live here. Mount a persistent volume at /data
 # (Railway: service -> Volumes -> mount path /data).
-VOLUME ["/data"]
+# (no VOLUME instruction: Railway rejects it; attach a Railway Volume at /data)
 
 # settings/port.ini -> 8005. SocketServerLinux.cpp binds INADDR_ANY.
 EXPOSE 8005

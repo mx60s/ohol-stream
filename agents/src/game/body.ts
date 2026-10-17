@@ -251,6 +251,47 @@ export class Body {
     return { p: [o2.x, o2.y] };
   }
 
+  /**
+   * Find the nearest food we can get with bare hands (loose food item, or a
+   * plant/bush that yields food when harvested by hand), get it, and eat it.
+   * If carrying a baby, puts it down first and picks it back up after.
+   */
+  async forage(maxDist = 20): Promise<string> {
+    const s = this.world.self;
+    if (!s) return "no body";
+    if (this.world.food >= this.world.foodCapacity) return "you're full";
+    const babyId = s.held.id < 0 ? -s.held.id : null;
+    const notes: string[] = [];
+    if (s.held.id > 0 && this.gd.isFood(s.held.id)) return await this.self();
+    if (s.held.id !== 0) {
+      notes.push(await this.drop());
+      if (this.world.self?.held.id !== 0) return `couldn't free hands: ${notes.join("; ")}`;
+    }
+    let best: { x: number; y: number; d: number } | null = null;
+    for (let dy = -maxDist; dy <= maxDist; dy++)
+      for (let dx = -maxDist; dx <= maxDist; dx++) {
+        const x = s.x + dx, y = s.y + dy;
+        const id = this.world.objAt(x, y).id;
+        if (!id) continue;
+        const t = this.gd.transition(0, id);
+        const ok = (t && this.gd.isFood(t.newActor)) || (!t && this.gd.isFood(id) && !this.gd.isPermanent(id));
+        if (!ok) continue;
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (!best || d < best.d) best = { x, y, d };
+      }
+    if (!best) return `no food you can pick by hand within ${maxDist} tiles` + (notes.length ? ` (${notes.join("; ")})` : "");
+    const got = await this.use(best.x, best.y);
+    const held = this.world.self?.held.id ?? 0;
+    let result: string;
+    if (held > 0 && this.gd.isFood(held)) result = await this.self();
+    else result = `tried to get food at (${best.x},${best.y}): ${got}`;
+    if (babyId != null) {
+      const b = this.world.players.get(babyId);
+      if (b) result += `; ${await this.pickUpBaby(babyId)}`;
+    }
+    return [...notes, result].join("; ");
+  }
+
   /** Pick up a baby (or anyone small enough). */
   async pickUpBaby(id: number): Promise<string> {
     const n = await this.nearPlayer(id);

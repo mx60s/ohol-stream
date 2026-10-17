@@ -51,7 +51,7 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   L.push(`${playerLabel(w, gd, me)}. Lineage: ${me.ancestors.length ? `generation ${me.ancestors.length + 1}` : "you are an Eve (first of a family)"}.`);
   L.push(`Age ${age.toFixed(1)} years. 1 year = 1 real minute. Old age kills you at 60.`);
   if (age < 3) L.push(`You are a baby: you can't feed yourself yet, can barely talk, and must be carried and nursed by a woman.`);
-  L.push(`Position (${me.x}, ${me.y}). Biome: ${here ? BIOMES[here.biome] ?? `biome ${here.biome}` : "unknown"}.${here && here.floor ? ` Floor: ${gd.name(here.floor)}.` : ""}`);
+  L.push(`Position (${w.posOf(me)[0]}, ${w.posOf(me)[1]})${w.carrierOf(me) ? `, being carried by #${w.carrierOf(me)!.id}` : ""}. Biome: ${here ? BIOMES[here.biome] ?? `biome ${here.biome}` : "unknown"}.${here && here.floor ? ` Floor: ${gd.name(here.floor)}.` : ""}`);
   const hungerNote = w.food <= 3 ? " STARVING - EAT NOW" : w.food <= w.foodCapacity * 0.4 ? " hungry" : "";
   L.push(`Food: ${w.food}/${w.foodCapacity}${hungerNote}. Body heat: ${w.heat.toFixed(2)} (0.5 is ideal; ${w.heat < 0.35 ? "too cold" : w.heat > 0.65 ? "too hot" : "ok"}).`);
   L.push(`Holding: ${heldText(w, gd, me)}.`);
