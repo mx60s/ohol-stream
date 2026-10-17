@@ -5,7 +5,7 @@ import type { Population } from "./population.ts";
 import type { EventLog } from "./events.ts";
 import type { GameData } from "./game/gameData.ts";
 
-export function startApi(port: number, pop: Population, log: EventLog, gd: GameData) {
+export function startApi(port: number, pop: Population, log: EventLog, gd: GameData, cfgToken = "") {
   const sseClients = new Set<http.ServerResponse>();
   log.on("event", (e) => {
     const line = `data: ${JSON.stringify(e)}\n\n`;
@@ -40,6 +40,13 @@ export function startApi(port: number, pop: Population, log: EventLog, gd: GameD
         case "/api/objects":
           namesCache ??= JSON.stringify({ names: gd.allNames() });
           return json(namesCache);
+        case "/api/halt":
+          if (req.method !== "POST" || !cfgToken || url.searchParams.get("token") !== cfgToken) {
+            res.statusCode = 403;
+            return json({ error: "forbidden" });
+          }
+          pop.halt("stopped by operator");
+          return json({ ok: true });
         case "/api/stream":
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
           res.write(": hello\n\n");

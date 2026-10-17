@@ -13,7 +13,7 @@ const gd = new GameData();
 const log = new EventLog(config.logDir, config.runId);
 console.log(`logs -> ${log.dir}`);
 const pop = new Population(config, gd, log);
-startApi(config.port, pop, log, gd);
+startApi(config.port, pop, log, gd, config.controlToken);
 pop.start();
 
 const shutdown = () => {

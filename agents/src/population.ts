@@ -14,11 +14,19 @@ export class Population {
   private merged = new Map<string, { biome: number; floor: number; obj: number; t: number }>();
   private births = 0;
   private deaths = 0;
+  halted = false;
+  haltReason: string | null = null;
+  private limitTimer: NodeJS.Timeout | null = null;
 
   constructor(private cfg: Config, private gd: GameData, private log: EventLog) {
     this.llm = new Llm(cfg);
     log.on("event", (e) => {
-      if (e.kind === "birth") this.births++;
+      if (e.kind === "birth") {
+        this.births++;
+        const gen = Number(e.data?.generation ?? 0);
+        if (gen > cfg.maxGeneration) this.halt(`generation ${gen} was born (limit ${cfg.maxGeneration})`);
+        else if (this.births >= cfg.maxLives) this.halt(`${this.births} lives (limit ${cfg.maxLives})`);
+      }
       if (e.kind === "death") this.deaths++;
     });
   }
@@ -27,7 +35,12 @@ export class Population {
     this.log.emitEvent("system", {
       text: `run started: ${this.cfg.agentCount} agents, model ${this.cfg.llmModel}, memory ${this.cfg.memoryMode}, recipe hints ${this.cfg.recipeHints ? "on" : "off"}`,
     });
-    for (let i = 0; i < this.cfg.agentCount; i++) {
+    this.limitTimer = setInterval(() => {
+      const mins = (Date.now() - this.startedAt) / 60000;
+      if (mins >= this.cfg.maxRuntimeMin) this.halt(`ran ${Math.round(mins)} min (limit ${this.cfg.maxRuntimeMin})`);
+      else if (this.llm.overBudget) this.halt(`spent $${this.llm.totalCost.toFixed(2)} (limit $${this.cfg.maxCostUsd})`);
+    }, 5000);
+    for (let i = 0; i < this.cfg.agentCount && !this.halted; i++) {
       const a = new Agent(`a${String(i + 1).padStart(2, "0")}`, this.cfg, this.gd, this.llm, this.log);
       this.agents.push(a);
       a.run();
@@ -38,6 +51,17 @@ export class Population {
 
   stop() {
     for (const a of this.agents) a.stop();
+  }
+
+  /** Ends the run: disconnects every agent and stops all LLM calls. */
+  halt(reason: string) {
+    if (this.halted) return;
+    this.halted = true;
+    this.haltReason = reason;
+    if (this.limitTimer) clearInterval(this.limitTimer);
+    this.stop();
+    this.log.emitEvent("system", { text: `run halted: ${reason}` });
+    console.log(`run halted: ${reason}`);
   }
 
   private mergeMaps() {
@@ -92,6 +116,8 @@ export class Population {
       run: {
         id: this.cfg.runId, startedAt: this.startedAt, model: this.cfg.llmModel, memoryMode: this.cfg.memoryMode,
         recipeHints: this.cfg.recipeHints, targetPopulation: this.cfg.agentCount,
+        status: this.halted ? "halted" : "running", haltReason: this.haltReason,
+        limits: { maxGeneration: this.cfg.maxGeneration, maxLives: this.cfg.maxLives, maxRuntimeMin: this.cfg.maxRuntimeMin, maxCostUsd: this.cfg.maxCostUsd },
       },
       now: Date.now(),
       agents: views,

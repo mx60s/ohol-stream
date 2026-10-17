@@ -34,7 +34,17 @@ export const config = {
   /** decisions while age < 2 (babies can do very little) */
   babyDecisionIntervalMs: num("BABY_DECISION_INTERVAL_MS", 15000),
   /** hard spend cap for the run; agents stop calling the LLM past this */
-  maxCostUsd: num("MAX_COST_USD", 50),
+  maxCostUsd: num("MAX_COST_USD", 10),
+  // --- run limits: the run halts (all agents disconnect, no more LLM calls)
+  // when any of these is hit. Restart the process to start a new run.
+  /** halt once a character of a later generation than this is born */
+  maxGeneration: num("MAX_GENERATION", 3),
+  /** halt after this many lives in total across all slots */
+  maxLives: num("MAX_LIVES", 40),
+  /** halt after this many minutes */
+  maxRuntimeMin: num("MAX_RUNTIME_MIN", 90),
+  /** if set, POST /api/halt?token=<this> halts the run */
+  controlToken: env.CONTROL_TOKEN ?? "",
   port: num("PORT", 8787),
   logDir: env.LOG_DIR ?? path.join(root, "agents/logs"),
   /** ms between agent logins, so the first one becomes Eve and others are born to her */

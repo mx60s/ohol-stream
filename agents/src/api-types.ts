@@ -16,6 +16,9 @@ export interface RunInfo {
   memoryMode: "per-life" | "persistent";
   recipeHints: boolean;
   targetPopulation: number;
+  status: "running" | "halted";
+  haltReason: string | null;
+  limits: { maxGeneration: number; maxLives: number; maxRuntimeMin: number; maxCostUsd: number };
 }
 
 export interface AgentView {

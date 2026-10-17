@@ -275,6 +275,15 @@ export default function App() {
               <span className="run-chip">
                 up {fmtDuration(nowTs - state.run.startedAt)}
               </span>
+              {state.run.status === "halted" ? (
+                <span className="run-chip" style={{ color: "#ff6b6b", borderColor: "#ff6b6b" }} title={state.run.haltReason ?? ""}>
+                  HALTED: {state.run.haltReason}
+                </span>
+              ) : state.run.limits ? (
+                <span className="run-chip" title="run halts automatically at any of these">
+                  limits: gen ≤{state.run.limits.maxGeneration} · {state.run.limits.maxLives} lives · {state.run.limits.maxRuntimeMin}m · ${state.run.limits.maxCostUsd}
+                </span>
+              ) : null}
             </>
           ) : (
             <span className="dim">connecting…</span>

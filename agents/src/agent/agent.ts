@@ -139,7 +139,7 @@ export class Agent {
     const isEve = me.ancestors.length === 0;
     const age = world.currentAge(me);
     this.ev("birth", isEve ? `${this.id} appeared as an Eve (age ${age.toFixed(0)})` : `${this.id} was born to mother #${me.ancestors[0]}`, {
-      playerId: me.id, motherId: me.ancestors[0] ?? null, eve: isEve, lifeIndex: this.lifeIndex, x: me.x, y: me.y,
+      playerId: me.id, motherId: me.ancestors[0] ?? null, eve: isEve, generation: me.ancestors.length + 1, lifeIndex: this.lifeIndex, x: me.x, y: me.y,
     });
     this.log.write("lives.jsonl", { t: Date.now(), agentId: this.id, lifeIndex: this.lifeIndex, playerId: me.id, eve: isEve, motherId: me.ancestors[0] ?? null, eveId: me.eveId, x: me.x, y: me.y });
 

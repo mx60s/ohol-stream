@@ -270,6 +270,9 @@ class MockWorld {
         memoryMode: "persistent",
         recipeHints: true,
         targetPopulation: 8,
+        status: "running",
+        haltReason: null,
+        limits: { maxGeneration: 3, maxLives: 40, maxRuntimeMin: 90, maxCostUsd: 10 },
       },
       now,
       agents: this.agents.map((a) => ({
