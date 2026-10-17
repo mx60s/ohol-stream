@@ -133,16 +133,24 @@ export default function App() {
   // poll /api/state every 2s
   useEffect(() => {
     let cancelled = false;
+    let failures = 0;
+    let inFlight = false;
     const tick = async () => {
+      if (inFlight) return; // slow network: don't stack requests
+      inFlight = true;
       try {
         const s = await source.fetchState();
+        failures = 0;
         if (!cancelled) {
           setState(s);
           setOffline(false);
         }
       } catch (err) {
         console.error("state poll failed", err);
-        if (!cancelled) setOffline(true);
+        // only flag offline after several misses in a row
+        if (++failures >= 3 && !cancelled) setOffline(true);
+      } finally {
+        inFlight = false;
       }
     };
     void tick();
