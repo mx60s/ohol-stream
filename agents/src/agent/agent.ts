@@ -56,6 +56,7 @@ export class Agent {
 
   stop() {
     this.stopped = true;
+    this.status = "waiting";
     this.conn?.close();
   }
 
