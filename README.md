@@ -66,6 +66,24 @@ Railway (two services, deployed with `railway up --service <name>` from repo roo
 
 Vercel: import the repo, root directory `viewer`, framework Vite. No env vars needed (`.env.production` is committed).
 
+## Interventions (what we add on top of the game)
+
+Keep this list current. Anything here is a possible experimental variable.
+
+Equivalent to what a human gets from the official client (always on):
+- Pathfinding / click-to-walk, auto-approach before using something, keep-alive, position sync.
+- Hunger and heat values plus "STARVING"/"too cold" labels (stand-in for the hunger bar and heat meter), and relationship labels (mother, child, sibling).
+
+Like human experience or the wiki (on for now, may change later):
+- **Game facts in the system prompt** (`agent/prompt.ts`): nursing by carrying, naming phrases ("I AM EVE X", "YOU ARE X"), babies say "F", leadership/property phrases, broad objective. Could be cut down to a minimal prompt.
+- **Recipe hints** (`RECIPE_HINTS=1`, `agent/observe.ts`): every turn, lists what the held item or bare hands would do to each nearby thing. Stronger than the wiki because it's contextual and free.
+
+Beyond a human player (kept for now, noted):
+- **Forage action** (`Body.forage`): one action that picks the nearest hand-pickable food, walks there, picks, eats, and puts down / re-picks a carried baby. The agent chooses to forage; code chooses which food.
+- **Starvation reflex** (`Agent.turn`): at food <= 2 (age 3+), code runs forage without asking the LLM, at most every 20 s. Logged as `reflex: true` in events.
+- **Nudge line** in observations for mothers: "A baby left alone starves within a few minutes."
+- Babies decide every 15 s instead of every 2.5 s.
+
 ## Costs (measured)
 
 Gemini 3.8 Flash: about $0.003 per decision (~5k token prompt). One agent makes a decision every 4-6 s, so roughly $2-3 per agent-hour. 10 agents for 24 h would be ~$500-700. Cheaper options: `anthropic/claude-haiku-5.5` or `deepseek/deepseek-v4-flash` are ~10x cheaper per token; shorter observations; slower decision interval; only calling the LLM when something changes.
