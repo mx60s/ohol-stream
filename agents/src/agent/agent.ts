@@ -39,6 +39,7 @@ export class Agent {
   pastLifeNotes: string[] = [];
   history: { t: number; action: string; result: string }[] = [];
   private wake: (() => void) | null = null;
+  private lastReflexAt = 0;
   private stopped = false;
 
   constructor(
@@ -185,11 +186,14 @@ export class Agent {
     // reflex: about to starve -> grab the nearest hand-pickable food and eat
     // (puts a carried baby down and picks it back up). Logged as a reflex so
     // analysis can separate it from LLM decisions.
-    if (world.food <= 2 && world.currentAge(me) >= 3 && world.food < world.foodCapacity) {
+    // If there's no food in reach, fall through to the LLM so it can decide
+    // to travel; and don't retry the reflex more than every 20s.
+    if (world.food <= 2 && world.currentAge(me) >= 3 && world.food < world.foodCapacity && Date.now() - this.lastReflexAt > 20000) {
+      this.lastReflexAt = Date.now();
       const r = await body.forage();
       this.record("forage (reflex: starving)", r);
       this.ev("action", `reflex forage -> ${r}`, { reflex: true });
-      return;
+      if (!r.startsWith("no food")) return;
     }
 
     if (this.llm.overBudget) {

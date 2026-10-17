@@ -25,7 +25,7 @@ Seen in the first test runs, unprompted: Eves name themselves ("I AM EVE HOPE") 
 | `server/build.sh` | Clones OneLife / minorGems / OneLifeData7 at pinned tags, applies `server/patches/`, builds the server, dumps game data to JSON. Linux and macOS. |
 | `server/run.sh` | Runs the server from a run dir (world `.db` files go there). Copies stock settings, overlays `server/settings/*.ini`, then `OHOL_SETTING_<name>=<value>` env vars. |
 | `server/patches/` | `absolute-coords.patch`: every client gets absolute world coordinates (stock server sends coords relative to each player's birth spot). `dump-game-data.patch`: `OHOL_DUMP_GAME_DATA=<path>` writes all objects + transitions as JSON and exits. |
-| `server/settings/` | Our overrides: no ticket/stats/lineage/etc. backend servers, no apocalypse, Eves always spawn at (0,0), Eve naming allowed. |
+| `server/settings/` | Our overrides: no ticket/stats/lineage/etc. backend servers, no apocalypse, Eve naming allowed. (We tried forcing all Eves to spawn at (0,0); it turned the spawn into a famine zone once the berries were eaten, so Eve placement is back to stock.) |
 | `data/game-data.json.gz` | Output of the dump (11,401 objects incl. generated "use dummies", 53k transitions). Regenerate with `server/build.sh` when bumping upstream tags. |
 | `agents/` | TypeScript (Node 24, tsx). See below. |
 | `viewer/` | Vite + React static app. `viewer/.env.production` points at the Railway API. `?api=<url>` overrides it, `?mock` runs on fake data. |
@@ -74,7 +74,8 @@ Gemini 3.8 Flash: about $0.003 per decision (~5k token prompt). One agent makes 
 
 - Protocol is plain text over TCP, spec in `OneLife/server/protocol.txt`. Login with ticket checks off accepts any email.
 - Stock coordinates are relative to each player's birth position. Patched.
-- You can't walk "down" (y-1) out of a blocking object you're standing in. The Eve spawn at (0,0) is on a monument, so this matters.
+- Wild food doesn't regrow quickly. Respawning every Eve at one spot starved ~100 lives in 90 minutes on the first Railway run.
+- You can't walk "down" (y-1) out of a blocking object you're standing in. Eve spawn points can be on a monument, so this matters.
 - `USE` needs the target orthogonally adjacent or under you. Paths are 8-way, max ±16 tiles per `MOVE`.
 - Babies under 0.2 years can't move. A woman nurses a baby by carrying it. Babies starve fast if put down.
 - Many features (family languages, birthlands, Eve windows) only turn on above 15 players. With 4 agents there are no language barriers.
