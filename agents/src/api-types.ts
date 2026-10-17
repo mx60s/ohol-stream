@@ -16,7 +16,7 @@ export interface RunInfo {
   memoryMode: "per-life" | "persistent";
   recipeHints: boolean;
   targetPopulation: number;
-  status: "running" | "halted";
+  status: "idle" | "running" | "halted"; // idle = waiting for POST /api/start
   haltReason: string | null;
   limits: { maxGeneration: number; maxLives: number; maxRuntimeMin: number; maxCostUsd: number };
 }
@@ -54,6 +54,8 @@ export interface PlayerView {
   held: string | null;
   agentId: string | null; // null if not one of ours (e.g. a human)
   dying: boolean;
+  moving: boolean; // walking right now
+  displayId: number; // game "person" object id (encodes skin tone / gender in the real game)
 }
 
 export interface Stats {
@@ -86,10 +88,11 @@ export interface MapResponse {
 export type RunEventKind =
   | "birth" // data: { playerId, motherId, eve: boolean }
   | "death" // data: { playerId, age, reason }
-  | "say" // text = what was said; data: { playerId, x, y }
+  | "say" // text = what was said; data: { playerId, x, y, heardBy: string[] (agentIds of other agents whose characters heard it) }
   | "action" // text = human readable action; data: { command }
   | "thought" // text = the agent's private reasoning summary / goal
   | "craft" // text = "made X from Y + Z"; data: { actor, target, newActor, newTarget }
+  | "narration" // text = omniscient narrator's summary of recent plot (every ~30s); not seen by agents
   | "system"; // run start/stop, errors
 
 export interface RunEvent {

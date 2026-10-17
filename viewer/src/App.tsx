@@ -8,6 +8,7 @@ import type {
 } from "./api-types";
 import { apiUrl, mockMode, source } from "./api";
 import MapCanvas, { agentColor, type FocusPoint } from "./MapCanvas";
+import CameraGrid from "./CameraGrid";
 
 const EMPTY_CELLS: MapCellTuple[] = [];
 const EMPTY_NAMES: Record<number, string> = {};
@@ -115,6 +116,7 @@ export default function App() {
   const [state, setState] = useState<StateResponse | null>(null);
   const [map, setMap] = useState<MapResponse | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
+  const [view, setView] = useState<"cameras" | "map">("cameras");
   const [follow, setFollow] = useState(true);
   const [focus, setFocus] = useState<FocusPoint | null>(null);
   const [showActions, setShowActions] = useState(false);
@@ -244,13 +246,29 @@ export default function App() {
   const timelineEvents = useMemo(
     () =>
       events.filter(
-        (e) => e.kind !== "say" && (showActions || e.kind !== "action"),
+        (e) =>
+          e.kind !== "say" &&
+          e.kind !== "narration" &&
+          (showActions || e.kind !== "action"),
       ),
     [events, showActions],
   );
 
+  const narrationEvents = useMemo(
+    () => events.filter((e) => e.kind === "narration"),
+    [events],
+  );
+  const latestNarration = narrationEvents[narrationEvents.length - 1];
+
+  const agentNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const a of state?.agents ?? []) m.set(a.agentId, a.name ?? a.agentId);
+    return m;
+  }, [state]);
+
   const chatScroll = useAutoScroll(chatEvents.length);
   const timelineScroll = useAutoScroll(timelineEvents.length);
+  const storyScroll = useAutoScroll(narrationEvents.length);
 
   const onAgentClick = (a: AgentView) => {
     if (a.x == null || a.y == null) return;
@@ -258,10 +276,26 @@ export default function App() {
     setFocus((f) => ({ x: a.x as number, y: a.y as number, seq: (f?.seq ?? 0) + 1 }));
   };
 
+  const onCameraSelect = (a: AgentView) => {
+    if (a.x == null || a.y == null) return;
+    onAgentClick(a);
+    setView("map");
+  };
+
+  const heardByLine = (ev: RunEvent): string | null => {
+    const hb = ev.data?.heardBy;
+    if (!Array.isArray(hb)) return null;
+    if (hb.length === 0) return "(no one nearby heard)";
+    const names = hb.map((id) =>
+      (agentNameById.get(String(id)) ?? String(id)).toUpperCase(),
+    );
+    return `heard by ${names.join(", ")}`;
+  };
+
   const stats = state?.stats;
 
   return (
-    <div className="app">
+    <div className={`app${latestNarration ? " has-narration" : ""}`}>
       <header className="topbar">
         <div className="title">
           OHOL Agent Civilization
@@ -275,7 +309,11 @@ export default function App() {
               <span className="run-chip">
                 up {fmtDuration(nowTs - state.run.startedAt)}
               </span>
-              {state.run.status === "halted" ? (
+              {state.run.status === "idle" ? (
+                <span className="run-chip" style={{ color: "#f0c060", borderColor: "#f0c060" }}>
+                  IDLE: waiting for start
+                </span>
+              ) : state.run.status === "halted" ? (
                 <span className="run-chip" style={{ color: "#ff6b6b", borderColor: "#ff6b6b" }} title={state.run.haltReason ?? ""}>
                   HALTED: {state.run.haltReason}
                 </span>
@@ -309,19 +347,53 @@ export default function App() {
         )}
       </header>
 
+      {latestNarration && (
+        <div className="narration-banner" title="the narrator's latest plot summary">
+          <span className="narr-text">“{latestNarration.text}”</span>
+          <span className="narr-time">{fmtTime(latestNarration.t)}</span>
+        </div>
+      )}
+
       <main className="middle">
         <div className="map-area">
-          <MapCanvas
-            cells={map?.cells ?? EMPTY_CELLS}
-            names={map?.names ?? EMPTY_NAMES}
-            players={state?.players ?? []}
-            recentSays={recentSays}
-            follow={follow}
-            followTarget={followTarget}
-            focus={focus}
-            onUserPan={() => setFollow(false)}
-            onToggleFollow={() => setFollow((f) => !f)}
-          />
+          <div className="view-toggle">
+            <button
+              type="button"
+              className={view === "cameras" ? "active" : ""}
+              onClick={() => setView("cameras")}
+            >
+              Cameras
+            </button>
+            <button
+              type="button"
+              className={view === "map" ? "active" : ""}
+              onClick={() => setView("map")}
+            >
+              Map
+            </button>
+          </div>
+          {view === "map" ? (
+            <MapCanvas
+              cells={map?.cells ?? EMPTY_CELLS}
+              names={map?.names ?? EMPTY_NAMES}
+              players={state?.players ?? []}
+              recentSays={recentSays}
+              follow={follow}
+              followTarget={followTarget}
+              focus={focus}
+              onUserPan={() => setFollow(false)}
+              onToggleFollow={() => setFollow((f) => !f)}
+            />
+          ) : (
+            <CameraGrid
+              agents={sortedAgents}
+              players={state?.players ?? []}
+              cells={map?.cells ?? EMPTY_CELLS}
+              names={map?.names ?? EMPTY_NAMES}
+              says={chatEvents}
+              onSelect={onCameraSelect}
+            />
+          )}
         </div>
         <aside className="sidebar">
           {sortedAgents.map((a) => (
@@ -337,27 +409,36 @@ export default function App() {
         <section className="panel">
           <div className="panel-head">
             Chat <span className="dim">({chatEvents.length})</span>
+            <span className="chat-note">
+              all speech shown; characters only hear people nearby
+            </span>
           </div>
           <div
             className="scroll"
             ref={chatScroll.ref}
             onScroll={chatScroll.onScroll}
           >
-            {chatEvents.map((ev) => (
-              <div className="line" key={ev.seq}>
-                <span className="time">{fmtTime(ev.t)}</span>{" "}
-                <span
-                  className="name"
-                  style={{
-                    color: ev.agentId ? agentColor(ev.agentId) : "#8b949e",
-                  }}
-                >
-                  {ev.name ?? "?"}
-                </span>
-                <span className="dim">: </span>
-                <span>{ev.text}</span>
-              </div>
-            ))}
+            {chatEvents.map((ev) => {
+              const heard = heardByLine(ev);
+              return (
+                <div key={ev.seq}>
+                  <div className="line">
+                    <span className="time">{fmtTime(ev.t)}</span>{" "}
+                    <span
+                      className="name"
+                      style={{
+                        color: ev.agentId ? agentColor(ev.agentId) : "#8b949e",
+                      }}
+                    >
+                      {ev.name ?? "?"}
+                    </span>
+                    <span className="dim">: </span>
+                    <span>{ev.text}</span>
+                  </div>
+                  {heard && <div className="heard-by">{heard}</div>}
+                </div>
+              );
+            })}
             {chatEvents.length === 0 && (
               <div className="line dim">no chat yet</div>
             )}
@@ -390,6 +471,26 @@ export default function App() {
             ))}
             {timelineEvents.length === 0 && (
               <div className="line dim">no events yet</div>
+            )}
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-head">
+            Story <span className="dim">({narrationEvents.length})</span>
+          </div>
+          <div
+            className="scroll"
+            ref={storyScroll.ref}
+            onScroll={storyScroll.onScroll}
+          >
+            {narrationEvents.map((ev) => (
+              <div className="story-line" key={ev.seq}>
+                <span className="time">{fmtTime(ev.t)}</span>{" "}
+                <span className="story-text">“{ev.text}”</span>
+              </div>
+            ))}
+            {narrationEvents.length === 0 && (
+              <div className="line dim">the narrator has not spoken yet</div>
             )}
           </div>
         </section>

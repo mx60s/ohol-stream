@@ -125,6 +125,16 @@ const THOUGHTS = [
   "i remember where the iron vein is",
 ];
 
+const NARRATIONS = [
+  "The settlement holds on. {a} works tirelessly while {b} dreams of an easier life, and generation {gen} is on the rise.",
+  "Seasons turn over the little camp. {a} has become someone the others rely on, and the children watch and learn.",
+  "Hunger is never far away. {a} ranges further each day in search of berries while {b} keeps the home fires burning.",
+  "A quiet day. {n} souls now call this place home, and generation {gen} is growing up among the berry bushes.",
+  "{a} spoke of the future today. The family endures, one small life at a time.",
+  "Death has visited before and will visit again, but for now {a} and {b} carry the lineage forward.",
+  "The babies of generation {gen} do not know how close the camp came to fading away. {a} remembers, and says nothing.",
+];
+
 const HOLDABLES: (string | null)[] = [
   "Sharp Stone", "Basket", "Gooseberry", "Carrot", "Fire Bow Drill",
   "Stone Hatchet", "Clay Bowl", "Rope", null,
@@ -171,6 +181,7 @@ interface MockAgent {
   lastSaid: string | null;
   heading: number;
   respawnAt: number | null;
+  moving: boolean;
 }
 
 class MockWorld {
@@ -182,8 +193,11 @@ class MockWorld {
   private log: RunEvent[] = [];
   private listeners = new Set<(ev: RunEvent) => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
-  private human = { id: 9001, x: 14, y: 9, heading: 0.5 };
+  private human = { id: 9001, x: 14, y: 9, heading: 0.5, moving: false };
   private totals = { births: 0, deaths: 0, llmCalls: 0, llmCostUsd: 0 };
+  private lastNarrationAt = Date.now() - 26000; // first narration lands ~4s in
+  /** mother slot -> baby slot, for babies currently carried */
+  private carrying = new Map<string, string>();
 
   constructor() {
     // a01: founding Eve
@@ -207,6 +221,15 @@ class MockWorld {
     dead.lifeIndex = 3;
     dead.respawnAt = Date.now() + 4000;
     this.agents.push(dead);
+
+    // eve carries her youngest (a04) so the UI always shows a held baby
+    const baby = this.agents.find((a) => a.slot === "a04");
+    if (baby) {
+      baby.x = eve.x;
+      baby.y = eve.y;
+      eve.held = `baby: ${baby.name}`;
+      this.carrying.set(eve.slot, baby.slot);
+    }
 
     this.totals.births = 6;
     this.totals.deaths = 2;
@@ -249,6 +272,8 @@ class MockWorld {
         held: a.held,
         agentId: a.slot,
         dying: a.age > 55 || a.food <= 1.5,
+        moving: a.moving,
+        displayId: 2000 + (a.playerId as number) * 3 + (a.female ? 0 : 100),
       }));
     players.push({
       id: this.human.id,
@@ -260,6 +285,8 @@ class MockWorld {
       held: null,
       agentId: null,
       dying: false,
+      moving: this.human.moving,
+      displayId: 2401,
     });
     const families = new Set(alive.map((a) => a.eveId ?? a.playerId)).size;
     return {
@@ -354,6 +381,7 @@ class MockWorld {
       lastSaid: null,
       heading: Math.random() * Math.PI * 2,
       respawnAt: null,
+      moving: false,
     };
   }
 
@@ -382,6 +410,8 @@ class MockWorld {
 
   private kill(a: MockAgent, reason: string): void {
     const age = Math.floor(a.age);
+    // a carried baby survives, left where its carrier fell
+    if (this.carrying.delete(a.slot)) a.held = null;
     a.status = "dead";
     a.respawnAt = Date.now() + 4000 + Math.random() * 5000;
     this.totals.deaths += 1;
@@ -428,6 +458,12 @@ class MockWorld {
     a.lastSaid = null;
     a.lastAction = null;
     a.respawnAt = null;
+    a.moving = false;
+    if (mother) {
+      // the mother picks up her newborn and carries it around
+      mother.held = `baby: ${a.name}`;
+      this.carrying.set(mother.slot, a.slot);
+    }
     this.totals.births += 1;
     this.emit(
       "birth",
@@ -448,6 +484,7 @@ class MockWorld {
         a.age += 0.2;
         a.heat = clamp(a.heat + (Math.random() - 0.5) * 0.06, 0.2, 0.8);
         if (a.age >= 3) a.food = Math.max(0, a.food - 0.25);
+        a.moving = false;
 
         // wander
         if (a.age >= 3 && Math.random() < 0.75) {
@@ -459,8 +496,12 @@ class MockWorld {
           } else {
             a.x = nx;
             a.y = ny;
+            a.moving = true;
           }
         }
+
+        const holdingBaby =
+          a.held != null && a.held.toLowerCase().startsWith("baby");
 
         // eat when hungry
         if (a.age >= 3 && a.food > 0 && a.food < a.foodCapacity * 0.35) {
@@ -472,13 +513,22 @@ class MockWorld {
           });
         }
 
-        // ambient chatter
+        // ambient chatter (only nearby agents actually hear it)
         if (Math.random() < 0.1) {
           a.lastSaid = rand(SAYINGS);
+          const heardBy = this.agents
+            .filter(
+              (o) =>
+                o !== a &&
+                o.status === "alive" &&
+                Math.hypot(o.x - a.x, o.y - a.y) <= 10,
+            )
+            .map((o) => o.slot);
           this.emit("say", a.slot, a.playerId, a.name, a.lastSaid, {
             playerId: a.playerId,
             x: a.x,
             y: a.y,
+            heardBy,
           });
         }
 
@@ -495,11 +545,11 @@ class MockWorld {
           this.totals.llmCostUsd += calls * 0.002;
         }
 
-        // craft occasionally
-        if (a.age >= 3 && Math.random() < 0.05) {
+        // craft occasionally (not while carrying a baby)
+        if (!holdingBaby && a.age >= 3 && Math.random() < 0.05) {
           const [made, from1, from2] = rand(CRAFTS);
           a.held = made;
-          a.lastAction = `make ${made}`;
+          a.lastAction = `use ${from1} on ${from2}`;
           this.emit(
             "craft",
             a.slot,
@@ -508,11 +558,11 @@ class MockWorld {
             `made ${made} from ${from1} + ${from2}`,
             { actor: from1, target: from2, newActor: made, newTarget: 0 },
           );
-        } else if (a.age >= 3 && Math.random() < 0.15) {
+        } else if (!holdingBaby && a.age >= 3 && Math.random() < 0.15) {
           const item = rand(HOLDABLES);
           a.held = item;
           const text = item ? `picks up ${item}` : "sets down items";
-          a.lastAction = text;
+          a.lastAction = item ? `pick_up ${item}` : "drop items";
           this.emit("action", a.slot, a.playerId, a.name, text, {
             command: item ? "USE" : "DROP",
           });
@@ -527,7 +577,42 @@ class MockWorld {
       }
     }
 
+    // carried babies ride along with their carrier until they can walk
+    for (const [motherSlot, babySlot] of [...this.carrying]) {
+      const mother = this.agents.find((x) => x.slot === motherSlot);
+      const baby = this.agents.find((x) => x.slot === babySlot);
+      if (!mother || !baby || mother.status !== "alive" || baby.status !== "alive") {
+        this.carrying.delete(motherSlot);
+        continue;
+      }
+      if (baby.age >= 3) {
+        mother.held = null;
+        mother.lastAction = "drop baby";
+        this.carrying.delete(motherSlot);
+        this.emit(
+          "action",
+          mother.slot,
+          mother.playerId,
+          mother.name,
+          `sets down ${baby.name ?? "the baby"}`,
+          { command: "DROP" },
+        );
+        continue;
+      }
+      baby.x = mother.x;
+      baby.y = mother.y;
+      baby.moving = mother.moving;
+      baby.food = Math.min(baby.foodCapacity, baby.food + 0.3); // nursing
+    }
+
+    // the omniscient narrator sums up the plot every ~30s
+    if (now - this.lastNarrationAt >= 30000) {
+      this.lastNarrationAt = now;
+      this.emit("narration", null, null, null, this.narrate());
+    }
+
     // the wandering human, just for color
+    this.human.moving = false;
     if (Math.random() < 0.5) {
       this.human.heading += Math.random() - 0.5;
       const nx = this.human.x + Math.round(Math.cos(this.human.heading));
@@ -535,8 +620,23 @@ class MockWorld {
       if (Math.hypot(nx, ny) <= 44) {
         this.human.x = nx;
         this.human.y = ny;
+        this.human.moving = true;
       }
     }
+  }
+
+  private narrate(): string {
+    const alive = this.agents.filter((a) => a.status === "alive");
+    const names = alive.map((a) => a.name ?? "an unnamed soul");
+    const a = names.length > 0 ? rand(names) : "the camp";
+    const others = names.filter((n) => n !== a);
+    const b = others.length > 0 ? rand(others) : a;
+    const gen = Math.max(1, ...this.agents.map((x) => x.generation));
+    return rand(NARRATIONS)
+      .split("{a}").join(a)
+      .split("{b}").join(b)
+      .split("{gen}").join(String(gen))
+      .split("{n}").join(String(alive.length));
   }
 }
 

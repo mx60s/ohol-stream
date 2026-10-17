@@ -15,6 +15,12 @@ import { SYSTEM_PROMPT } from "./prompt.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Collects who heard each spoken line (see Population). */
+export interface SpeechSink {
+  spoke(speaker: Agent, text: string, x: number, y: number): void;
+  heard(hearer: Agent, speakerPlayerId: number, text: string): void;
+}
+
 export interface Action {
   type: string;
   x?: number;
@@ -48,6 +54,7 @@ export class Agent {
     private gd: GameData,
     private llm: Llm,
     private log: EventLog,
+    private speech?: SpeechSink,
   ) {}
 
   get email() {
@@ -78,6 +85,11 @@ export class Agent {
     return this.world?.self?.name ?? null;
   }
 
+  /** emit an event attributed to this agent's current character */
+  emit(kind: Parameters<EventLog["emitEvent"]>[0], text: string, data?: Record<string, unknown>) {
+    this.ev(kind, text, data);
+  }
+
   private ev(kind: Parameters<EventLog["emitEvent"]>[0], text: string, data?: Record<string, unknown>) {
     this.log.emitEvent(kind, { agentId: this.id, playerId: this.world?.selfId ?? null, name: this.nameOf(), text, data });
   }
@@ -94,8 +106,11 @@ export class Agent {
         if (h.speakerId === world.selfId) {
           // server echo of our own speech = what was actually said (age-truncated)
           this.lastSaid = h.text;
-          this.ev("say", h.text, { playerId: world.selfId, x: h.x, y: h.y });
-        } else this.poke();
+          this.speech?.spoke(this, h.text, h.x, h.y);
+        } else {
+          if (h.speakerId != null) this.speech?.heard(this, h.speakerId, h.text);
+          this.poke();
+        }
       },
       onPlayerAppeared: (p) => {
         // a newborn near us whose mother is us
@@ -152,7 +167,7 @@ export class Agent {
       const wait = Math.max(0, interval - (Date.now() - t0));
       if (wait > 0) await this.sleepInterruptible(wait);
     }
-    if (!world.dead) this.ev("system", `${this.id} lost connection`);
+    if (!world.dead && !this.stopped) this.ev("system", `${this.id} lost connection`);
     conn.close();
     this.status = "dead";
     await sleep(3000);

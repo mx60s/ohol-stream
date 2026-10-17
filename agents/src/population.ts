@@ -1,19 +1,30 @@
 // Keeps N agent slots running, and assembles the run-wide view for the API.
 
-import { Agent } from "./agent/agent.ts";
+import { Agent, type SpeechSink } from "./agent/agent.ts";
 import { Llm } from "./agent/llm.ts";
 import type { GameData } from "./game/gameData.ts";
 import type { Config } from "./config.ts";
 import type { EventLog } from "./events.ts";
 import type { MapCellTuple, MapResponse, PlayerView, StateResponse } from "./api-types.ts";
 
-export class Population {
+interface PendingSay {
+  speaker: Agent | null;
+  text: string;
+  x: number;
+  y: number;
+  hearers: Set<string>;
+  timer: NodeJS.Timeout;
+}
+
+export class Population implements SpeechSink {
   readonly agents: Agent[] = [];
   readonly llm: Llm;
-  readonly startedAt = Date.now();
+  startedAt = Date.now();
+  started = false;
   private merged = new Map<string, { biome: number; floor: number; obj: number; t: number }>();
   private births = 0;
   private deaths = 0;
+  private pendingSays = new Map<string, PendingSay>();
   halted = false;
   haltReason: string | null = null;
   private limitTimer: NodeJS.Timeout | null = null;
@@ -32,6 +43,9 @@ export class Population {
   }
 
   async start() {
+    if (this.started || this.halted) return;
+    this.started = true;
+    this.startedAt = Date.now();
     this.log.emitEvent("system", {
       text: `run started: ${this.cfg.agentCount} agents, model ${this.cfg.llmModel}, memory ${this.cfg.memoryMode}, recipe hints ${this.cfg.recipeHints ? "on" : "off"}`,
     });
@@ -41,7 +55,7 @@ export class Population {
       else if (this.llm.overBudget) this.halt(`spent $${this.llm.totalCost.toFixed(2)} (limit $${this.cfg.maxCostUsd})`);
     }, 5000);
     for (let i = 0; i < this.cfg.agentCount && !this.halted; i++) {
-      const a = new Agent(`a${String(i + 1).padStart(2, "0")}`, this.cfg, this.gd, this.llm, this.log);
+      const a = new Agent(`a${String(i + 1).padStart(2, "0")}`, this.cfg, this.gd, this.llm, this.log, this);
       this.agents.push(a);
       a.run();
       // stagger logins: first is Eve, later ones get born to living women
@@ -51,6 +65,39 @@ export class Population {
 
   stop() {
     for (const a of this.agents) a.stop();
+  }
+
+  // Speech: the speaker's own echo and other agents' PS messages arrive within
+  // a frame or two of each other. Collect hearers for 1.5s, then emit one
+  // "say" event with heardBy.
+  spoke(speaker: Agent, text: string, x: number, y: number) {
+    const id = speaker.world?.selfId;
+    if (id == null) return;
+    const e = this.pending(id, text);
+    e.speaker = speaker;
+    e.x = x;
+    e.y = y;
+  }
+
+  heard(hearer: Agent, speakerPlayerId: number, text: string) {
+    this.pending(speakerPlayerId, text).hearers.add(hearer.id);
+  }
+
+  private pending(speakerPlayerId: number, text: string): PendingSay {
+    const key = `${speakerPlayerId}|${text}`;
+    let e = this.pendingSays.get(key);
+    if (!e) {
+      e = {
+        speaker: null, text, x: 0, y: 0, hearers: new Set(),
+        timer: setTimeout(() => {
+          this.pendingSays.delete(key);
+          // only lines spoken by our agents become events (no humans on this server)
+          if (e!.speaker) e!.speaker.emit("say", text, { playerId: speakerPlayerId, x: e!.x, y: e!.y, heardBy: [...e!.hearers] });
+        }, 1500),
+      };
+      this.pendingSays.set(key, e);
+    }
+    return e;
   }
 
   /** Ends the run: disconnects every agent and stops all LLM calls. */
@@ -107,6 +154,7 @@ export class Population {
         players.set(p.id, {
           id: p.id, x: w.posOf(p)[0], y: w.posOf(p)[1], age: Math.round(w.currentAge(p) * 10) / 10, female: p.female,
           name: p.name ?? w.names.get(p.id) ?? null, held, agentId: agentsByPlayer.get(p.id) ?? null, dying: p.dying, seen: p.lastSeen,
+          moving: p.moving && Date.now() < p.moveEndsAt, displayId: p.displayId,
         });
       }
     }
@@ -116,7 +164,7 @@ export class Population {
       run: {
         id: this.cfg.runId, startedAt: this.startedAt, model: this.cfg.llmModel, memoryMode: this.cfg.memoryMode,
         recipeHints: this.cfg.recipeHints, targetPopulation: this.cfg.agentCount,
-        status: this.halted ? "halted" : "running", haltReason: this.haltReason,
+        status: this.halted ? "halted" : this.started ? "running" : "idle", haltReason: this.haltReason,
         limits: { maxGeneration: this.cfg.maxGeneration, maxLives: this.cfg.maxLives, maxRuntimeMin: this.cfg.maxRuntimeMin, maxCostUsd: this.cfg.maxCostUsd },
       },
       now: Date.now(),

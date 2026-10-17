@@ -40,6 +40,14 @@ export function startApi(port: number, pop: Population, log: EventLog, gd: GameD
         case "/api/objects":
           namesCache ??= JSON.stringify({ names: gd.allNames() });
           return json(namesCache);
+        case "/api/start":
+          if (req.method !== "POST" || !cfgToken || url.searchParams.get("token") !== cfgToken) {
+            res.statusCode = 403;
+            return json({ error: "forbidden" });
+          }
+          if (pop.halted) return json({ ok: false, error: "run already halted; restart the process for a new run" });
+          void pop.start();
+          return json({ ok: true });
         case "/api/halt":
           if (req.method !== "POST" || !cfgToken || url.searchParams.get("token") !== cfgToken) {
             res.statusCode = 403;

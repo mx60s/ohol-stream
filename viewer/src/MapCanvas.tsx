@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { MapCellTuple, PlayerView, RunEvent } from "./api-types";
 
-const BIOME_COLORS: Record<number, string> = {
+export const BIOME_COLORS: Record<number, string> = {
   0: "#5a8f3c", // grassland
   1: "#4d5e3a", // swamp
   2: "#c9b458", // prairie
@@ -10,7 +10,7 @@ const BIOME_COLORS: Record<number, string> = {
   5: "#d9b77a", // desert
   6: "#2f6b2f", // jungle
 };
-const UNKNOWN_BIOME = "#666666";
+export const UNKNOWN_BIOME = "#666666";
 
 const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 

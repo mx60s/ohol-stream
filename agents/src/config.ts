@@ -28,7 +28,7 @@ export const config = {
   llmBaseUrl: env.LLM_BASE_URL ?? "https://openrouter.ai/api/v1",
   llmApiKey: env.LLM_API_KEY ?? env.OPENROUTER_API_KEY ?? "",
   llmModel: env.LLM_MODEL ?? "google/gemini-3.8-flash",
-  llmMaxTokens: num("LLM_MAX_TOKENS", 600),
+  llmMaxTokens: num("LLM_MAX_TOKENS", 2000),
   /** min ms between decisions for one agent */
   decisionIntervalMs: num("DECISION_INTERVAL_MS", 2500),
   /** decisions while age < 2 (babies can do very little) */
@@ -43,6 +43,11 @@ export const config = {
   maxLives: num("MAX_LIVES", 40),
   /** halt after this many minutes */
   maxRuntimeMin: num("MAX_RUNTIME_MIN", 90),
+  /** omniscient broadcast narrator; 0 disables */
+  narratorIntervalMs: num("NARRATOR_INTERVAL_MS", 30000),
+  narratorModel: env.NARRATOR_MODEL || undefined,
+  /** 0 = process starts idle; begin the run with POST /api/start?token=... */
+  autostart: env.AUTOSTART !== "0",
   /** if set, POST /api/halt?token=<this> halts the run */
   controlToken: env.CONTROL_TOKEN ?? "",
   port: num("PORT", 8787),

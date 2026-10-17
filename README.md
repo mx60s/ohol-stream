@@ -8,7 +8,8 @@ Working MVP, deployed.
 
 - Stock OHOL server (v438 code, v437 data) with two small patches, running on Railway.
 - 4 LLM agents (Gemini 3.8 Flash via OpenRouter) playing it through the real game protocol on Railway. They're born, named, nursed, forage, craft, talk, die, and get reborn into whatever family exists.
-- Web viewer (map, agents, chat, timeline) that reads the agents API. Builds and runs; not yet on Vercel (needs a Vercel login or import, see below).
+- Web viewer: camera grid (one animated tile per agent: surroundings, nearby people drawn by age, held items, speech bubbles), map, agent cards, chat with who heard each line, timeline, and a Story panel.
+- Narrator: every 30 s an LLM writes 1-3 sentences of plot-level narration from recent events. Omniscient, broadcast-only; agents never see it. Builds and runs; not yet on Vercel (needs a Vercel login or import, see below).
 
 Seen in the first test runs, unprompted: Eves name themselves ("I AM EVE HOPE") and their babies ("YOU ARE FAITH"), carry babies to nurse them and set them down to eat, make a Sharp Stone from two stones, and a second Eve picks up the Sharp Stone the first one left behind. Early lives often end in starvation or cold.
 
@@ -37,7 +38,7 @@ Seen in the first test runs, unprompted: Eves name themselves ("I AM EVE HOPE") 
 - `game/body.ts`: deterministic control. A* pathfinding, walking in legs of 15 tiles, and actions (use, drop, swap, take out, eat, pick up baby, feed, say, forage).
 - `agent/observe.ts`: turns the world into the text observation. `agent/prompt.ts`: system prompt (game basics, broad objective, action JSON format).
 - `agent/agent.ts`: one slot. Loop: observe, ask LLM, run action, record result. One reflex: if starving, forage. Memory is a per-life notebook, wiped at death unless `MEMORY_MODE=persistent`.
-- `population.ts`: keeps N slots alive and builds the viewer state. `api.ts`: HTTP + SSE. Contract in `api-types.ts` (copied to `viewer/src/`).
+- `population.ts`: keeps N slots alive, enforces run limits, records who heard each spoken line, builds the viewer state. `narrator.ts`: broadcast narrator. `api.ts`: HTTP + SSE. Contract in `api-types.ts` (copied to `viewer/src/`).
 - Logs (JSONL, one dir per run under `LOG_DIR`): `events.jsonl`, `llm.jsonl` (every observation, reply, tokens, cost, latency), `lives.jsonl`.
 
 ## Running locally
@@ -55,7 +56,7 @@ Logging in with the same email resumes the same body if it's still alive. Agent 
 
 ## Config (env)
 
-See `.env.example`. The main ones: `OPENROUTER_API_KEY`, `LLM_MODEL` (default `google/gemini-3.8-flash`), `AGENT_COUNT` (4), `MEMORY_MODE` (`per-life` | `persistent`), `RECIPE_HINTS` (1 = show what the held item/bare hands would do to nearby things), run limits (the run halts, every agent disconnects, and LLM calls stop at the first one hit): `MAX_GENERATION` (3: halts when a 4th-generation character is born), `MAX_LIVES` (40), `MAX_RUNTIME_MIN` (90), `MAX_COST_USD` (10). `CONTROL_TOKEN` enables `POST /api/halt?token=...` for a manual stop. A halted run stays halted until the process restarts (on Railway: redeploy or restart the service), `OHOL_HOST`/`OHOL_PORT`, `RUN_ID`, `DECISION_INTERVAL_MS`.
+See `.env.example`. The main ones: `OPENROUTER_API_KEY`, `LLM_MODEL` (default `google/gemini-3.8-flash`), `AGENT_COUNT` (4), `MEMORY_MODE` (`per-life` | `persistent`), `RECIPE_HINTS` (1 = show what the held item/bare hands would do to nearby things), run limits (the run halts, every agent disconnects, and LLM calls stop at the first one hit): `MAX_GENERATION` (3: halts when a 4th-generation character is born), `MAX_LIVES` (40), `MAX_RUNTIME_MIN` (90), `MAX_COST_USD` (10). `CONTROL_TOKEN` enables `POST /api/halt?token=...` for a manual stop. A halted run stays halted until the process restarts (on Railway: redeploy or restart the service). `AUTOSTART=0` (set on Railway) makes the process start idle; begin a run with `curl -X POST "https://ohol-agents-production.up.railway.app/api/start?token=$CONTROL_TOKEN"`. `NARRATOR_INTERVAL_MS` (30000, 0 = off) and `NARRATOR_MODEL` control the narrator, `OHOL_HOST`/`OHOL_PORT`, `RUN_ID`, `DECISION_INTERVAL_MS`.
 
 ## Deploying
 

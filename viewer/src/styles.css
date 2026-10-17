@@ -40,6 +40,10 @@ body {
   height: 100vh;
 }
 
+.app.has-narration {
+  grid-template-rows: auto auto minmax(0, 1fr) 230px;
+}
+
 /* ---------- header ---------- */
 
 .topbar {
@@ -314,7 +318,7 @@ body {
 
 .bottom {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   border-top: 1px solid var(--border);
   min-height: 0;
 }
@@ -412,6 +416,234 @@ body {
 .line.ev-system {
   color: var(--dim);
   font-style: italic;
+}
+
+/* ---------- narration banner ---------- */
+
+.narration-banner {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 14px;
+  background: #131009;
+  border-bottom: 1px solid var(--border);
+}
+
+.narr-text {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 13px;
+  color: #e8ddc9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.narr-time {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 11px;
+  flex: none;
+}
+
+/* ---------- view toggle ---------- */
+
+.view-toggle {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  display: flex;
+}
+
+.view-toggle button {
+  padding: 4px 12px;
+  background: rgba(16, 21, 26, 0.85);
+  color: var(--dim);
+  border: 1px solid var(--border);
+  font: inherit;
+  cursor: pointer;
+}
+
+.view-toggle button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+
+.view-toggle button:last-child {
+  border-radius: 0 5px 5px 0;
+  border-left: none;
+}
+
+.view-toggle button:hover {
+  color: var(--text);
+}
+
+.view-toggle button.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ---------- camera grid ---------- */
+
+.cam-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  padding-top: 42px;
+  overflow: hidden;
+}
+
+.cam-empty {
+  padding: 24px;
+}
+
+.cam-tile {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: #0d1013;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.cam-tile:hover {
+  border-color: #334052;
+}
+
+.cam-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.cam-chip {
+  position: absolute;
+  background: rgba(10, 12, 15, 0.75);
+  border: 1px solid rgba(35, 43, 53, 0.9);
+  border-radius: 4px;
+  padding: 3px 7px;
+}
+
+.cam-stats {
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.cam-food {
+  width: 42px;
+  height: 5px;
+  background: #262c34;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.cam-food > div {
+  height: 100%;
+  background: var(--green);
+  border-radius: 3px;
+}
+
+.cam-food.low > div {
+  background: var(--red);
+}
+
+.cam-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 8px 5px;
+  background: linear-gradient(transparent, rgba(8, 10, 12, 0.88) 45%);
+  pointer-events: none;
+}
+
+.cam-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(10, 12, 15, 0.8);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.cam-caption {
+  margin-top: 3px;
+  font-size: 10px;
+  font-style: italic;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cam-offline {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(9, 11, 14, 0.92);
+  color: var(--dim);
+}
+
+.cam-offline-title {
+  font-size: 13px;
+  font-style: italic;
+}
+
+.cam-offline-sub {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+/* ---------- chat "heard by" ---------- */
+
+.chat-note {
+  margin-left: auto;
+  color: var(--dim);
+  font-weight: 400;
+  font-size: 10px;
+  font-style: italic;
+}
+
+.heard-by {
+  padding: 0 10px 1px 44px;
+  font-size: 10px;
+  color: var(--dim);
+  font-style: italic;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- story panel ---------- */
+
+.story-line {
+  padding: 3px 10px;
+  line-height: 1.5;
+}
+
+.story-text {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  color: #e0d6c2;
+  white-space: normal;
 }
 
 /* scrollbars */

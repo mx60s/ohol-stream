@@ -14,6 +14,7 @@ export interface LlmResult {
   costUsd: number;
   latencyMs: number;
   model: string;
+  finishReason: string | null;
 }
 
 export class Llm {
@@ -27,7 +28,7 @@ export class Llm {
     return this.totalCost >= this.cfg.maxCostUsd;
   }
 
-  async chat(messages: ChatMessage[], opts: { maxTokens?: number; model?: string } = {}): Promise<LlmResult> {
+  async chat(messages: ChatMessage[], opts: { maxTokens?: number; model?: string; json?: boolean } = {}): Promise<LlmResult> {
     const t0 = Date.now();
     const model = opts.model ?? this.cfg.llmModel;
     const body: Record<string, unknown> = {
@@ -35,7 +36,7 @@ export class Llm {
       messages,
       max_tokens: opts.maxTokens ?? this.cfg.llmMaxTokens,
       temperature: 0.8,
-      response_format: { type: "json_object" },
+      ...(opts.json === false ? {} : { response_format: { type: "json_object" } }),
       usage: { include: true },
     };
     let lastErr: unknown;
@@ -77,6 +78,7 @@ export class Llm {
           costUsd: cost,
           latencyMs: Date.now() - t0,
           model: j.model ?? model,
+          finishReason: j.choices?.[0]?.finish_reason ?? null,
         };
       } catch (e) {
         lastErr = e;
