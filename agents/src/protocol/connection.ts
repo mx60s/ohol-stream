@@ -79,7 +79,7 @@ export class Connection extends EventEmitter {
       };
       this.on("message", onMsg);
 
-      sock.on("data", (chunk) => this.onData(chunk));
+      sock.on("data", (chunk) => this.onData(chunk as Buffer));
       sock.on("error", (e) => {
         this.emit("error", e);
         done(e);

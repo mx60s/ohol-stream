@@ -1,0 +1,390 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type {
+  AgentView,
+  MapCellTuple,
+  MapResponse,
+  RunEvent,
+  StateResponse,
+} from "./api-types";
+import { apiUrl, mockMode, source } from "./api";
+import MapCanvas, { agentColor, type FocusPoint } from "./MapCanvas";
+
+const EMPTY_CELLS: MapCellTuple[] = [];
+const EMPTY_NAMES: Record<number, string> = {};
+const MAX_EVENTS = 500;
+
+function fmtTime(t: number): string {
+  return new Date(t).toLocaleTimeString("en-GB", { hour12: false });
+}
+
+function fmtDuration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m ${sec}s`;
+  return `${m}m ${sec}s`;
+}
+
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+/** Auto-scroll a list to the bottom on new content unless scrolled up. */
+function useAutoScroll(dep: number) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [dep]);
+  const onScroll = () => {
+    const el = ref.current;
+    if (!el) return;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  };
+  return { ref, onScroll };
+}
+
+const STATUS_ORDER: Record<AgentView["status"], number> = {
+  alive: 0,
+  connecting: 1,
+  waiting: 2,
+  dead: 3,
+};
+
+function AgentCard({
+  agent,
+  onClick,
+}: {
+  agent: AgentView;
+  onClick: (a: AgentView) => void;
+}) {
+  const dimmed = agent.status === "dead" || agent.status === "waiting";
+  const foodPct =
+    agent.food != null && agent.foodCapacity
+      ? Math.max(0, Math.min(100, (agent.food / agent.foodCapacity) * 100))
+      : 0;
+  const foodClass = foodPct < 25 ? "food-fill low" : "food-fill";
+  return (
+    <button
+      type="button"
+      className={`agent-card${dimmed ? " dimmed" : ""}`}
+      onClick={() => onClick(agent)}
+    >
+      <div className="agent-head">
+        <span
+          className="agent-dot"
+          style={{ background: agentColor(agent.agentId) }}
+        />
+        <span className="agent-name">{agent.name ?? agent.agentId}</span>
+        <span className={`status s-${agent.status}`}>{agent.status}</span>
+        {agent.age != null && (
+          <span className="agent-age">{Math.floor(agent.age)}y</span>
+        )}
+      </div>
+      <div className="food-row">
+        <div className="food-bar" title="food">
+          <div className={foodClass} style={{ width: `${foodPct}%` }} />
+        </div>
+        <span className="food-num">
+          {agent.food != null ? Math.floor(agent.food) : "–"}/
+          {agent.foodCapacity ?? "–"}
+        </span>
+      </div>
+      <div className="agent-meta">
+        heat {agent.heat != null ? `${Math.round(agent.heat * 100)}%` : "–"}
+        {" · "}
+        {agent.held ?? "empty hands"}
+        {agent.generation != null && ` · gen ${agent.generation}`}
+      </div>
+      {agent.goal && <div className="agent-goal">→ {agent.goal}</div>}
+      {agent.lastThought && (
+        <div className="agent-thought">“{truncate(agent.lastThought, 90)}”</div>
+      )}
+      {agent.lastSaid && (
+        <div className="agent-said">said: {truncate(agent.lastSaid, 70)}</div>
+      )}
+    </button>
+  );
+}
+
+export default function App() {
+  const [state, setState] = useState<StateResponse | null>(null);
+  const [map, setMap] = useState<MapResponse | null>(null);
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [follow, setFollow] = useState(true);
+  const [focus, setFocus] = useState<FocusPoint | null>(null);
+  const [showActions, setShowActions] = useState(false);
+  const [nowTs, setNowTs] = useState(() => Date.now());
+  const [offline, setOffline] = useState(false);
+  const lastSeqRef = useRef(0);
+
+  // 1s ticker for uptime / speech-bubble expiry
+  useEffect(() => {
+    const id = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // poll /api/state every 2s
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const s = await source.fetchState();
+        if (!cancelled) {
+          setState(s);
+          setOffline(false);
+        }
+      } catch (err) {
+        console.error("state poll failed", err);
+        if (!cancelled) setOffline(true);
+      }
+    };
+    void tick();
+    const id = setInterval(tick, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
+
+  // poll /api/map every 5s
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const m = await source.fetchMap();
+        if (!cancelled) setMap(m);
+      } catch (err) {
+        console.error("map poll failed", err);
+      }
+    };
+    void tick();
+    const id = setInterval(tick, 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
+
+  // events: initial backfill, then live stream
+  useEffect(() => {
+    let cancelled = false;
+    source
+      .fetchEvents(0)
+      .then((res) => {
+        if (cancelled) return;
+        setEvents((prev) => {
+          const seen = new Set(prev.map((e) => e.seq));
+          const merged = [...prev];
+          for (const ev of res.events) {
+            if (!seen.has(ev.seq)) merged.push(ev);
+          }
+          merged.sort((a, b) => a.seq - b.seq);
+          return merged.slice(-MAX_EVENTS);
+        });
+        for (const ev of res.events) {
+          if (ev.seq > lastSeqRef.current) lastSeqRef.current = ev.seq;
+        }
+      })
+      .catch((err) => console.error("event backfill failed", err));
+
+    const unsubscribe = source.subscribe((ev) => {
+      if (ev.seq <= lastSeqRef.current) return;
+      lastSeqRef.current = ev.seq;
+      setEvents((prev) => [...prev, ev].slice(-MAX_EVENTS));
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
+
+  // ---- derived data ----
+
+  const sortedAgents = useMemo(
+    () =>
+      [...(state?.agents ?? [])].sort(
+        (a, b) =>
+          STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
+          a.agentId.localeCompare(b.agentId),
+      ),
+    [state],
+  );
+
+  const followTarget = useMemo(() => {
+    if (!state) return null;
+    let sx = 0;
+    let sy = 0;
+    let n = 0;
+    for (const a of state.agents) {
+      if (a.status === "alive" && a.x != null && a.y != null) {
+        sx += a.x;
+        sy += a.y;
+        n++;
+      }
+    }
+    return n > 0 ? { x: sx / n, y: sy / n } : null;
+  }, [state]);
+
+  const recentSays = useMemo(
+    () =>
+      events.filter((e) => e.kind === "say" && nowTs - e.t < 8000),
+    [events, nowTs],
+  );
+
+  const chatEvents = useMemo(
+    () => events.filter((e) => e.kind === "say"),
+    [events],
+  );
+
+  const timelineEvents = useMemo(
+    () =>
+      events.filter(
+        (e) => e.kind !== "say" && (showActions || e.kind !== "action"),
+      ),
+    [events, showActions],
+  );
+
+  const chatScroll = useAutoScroll(chatEvents.length);
+  const timelineScroll = useAutoScroll(timelineEvents.length);
+
+  const onAgentClick = (a: AgentView) => {
+    if (a.x == null || a.y == null) return;
+    setFollow(false);
+    setFocus((f) => ({ x: a.x as number, y: a.y as number, seq: (f?.seq ?? 0) + 1 }));
+  };
+
+  const stats = state?.stats;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="title">
+          OHOL Agent Civilization
+          {mockMode && <span className="badge-mock">MOCK</span>}
+        </div>
+        <div className="run-info">
+          {state ? (
+            <>
+              <span className="run-chip">{state.run.model}</span>
+              <span className="run-chip">{state.run.memoryMode}</span>
+              <span className="run-chip">
+                up {fmtDuration(nowTs - state.run.startedAt)}
+              </span>
+            </>
+          ) : (
+            <span className="dim">connecting…</span>
+          )}
+        </div>
+        <div className="stats">
+          {stats && (
+            <>
+              <span>alive {stats.alive}</span>
+              <span>births {stats.totalBirths}</span>
+              <span>deaths {stats.totalDeaths}</span>
+              <span>gen {stats.maxGeneration}</span>
+              <span>families {stats.families}</span>
+              <span>llm {stats.llmCalls}</span>
+              <span>${stats.llmCostUsd.toFixed(2)}</span>
+            </>
+          )}
+        </div>
+        {offline && (
+          <div className="badge-offline" title={apiUrl}>
+            offline
+          </div>
+        )}
+      </header>
+
+      <main className="middle">
+        <div className="map-area">
+          <MapCanvas
+            cells={map?.cells ?? EMPTY_CELLS}
+            names={map?.names ?? EMPTY_NAMES}
+            players={state?.players ?? []}
+            recentSays={recentSays}
+            follow={follow}
+            followTarget={followTarget}
+            focus={focus}
+            onUserPan={() => setFollow(false)}
+            onToggleFollow={() => setFollow((f) => !f)}
+          />
+        </div>
+        <aside className="sidebar">
+          {sortedAgents.map((a) => (
+            <AgentCard key={a.agentId} agent={a} onClick={onAgentClick} />
+          ))}
+          {sortedAgents.length === 0 && (
+            <div className="dim sidebar-empty">no agents yet</div>
+          )}
+        </aside>
+      </main>
+
+      <footer className="bottom">
+        <section className="panel">
+          <div className="panel-head">
+            Chat <span className="dim">({chatEvents.length})</span>
+          </div>
+          <div
+            className="scroll"
+            ref={chatScroll.ref}
+            onScroll={chatScroll.onScroll}
+          >
+            {chatEvents.map((ev) => (
+              <div className="line" key={ev.seq}>
+                <span className="time">{fmtTime(ev.t)}</span>{" "}
+                <span
+                  className="name"
+                  style={{
+                    color: ev.agentId ? agentColor(ev.agentId) : "#8b949e",
+                  }}
+                >
+                  {ev.name ?? "?"}
+                </span>
+                <span className="dim">: </span>
+                <span>{ev.text}</span>
+              </div>
+            ))}
+            {chatEvents.length === 0 && (
+              <div className="line dim">no chat yet</div>
+            )}
+          </div>
+        </section>
+        <section className="panel">
+          <div className="panel-head">
+            Timeline <span className="dim">({timelineEvents.length})</span>
+            <label className="actions-toggle">
+              <input
+                type="checkbox"
+                checked={showActions}
+                onChange={(e) => setShowActions(e.target.checked)}
+              />
+              actions
+            </label>
+          </div>
+          <div
+            className="scroll"
+            ref={timelineScroll.ref}
+            onScroll={timelineScroll.onScroll}
+          >
+            {timelineEvents.map((ev) => (
+              <div className={`line ev-${ev.kind}`} key={ev.seq}>
+                <span className="time">{fmtTime(ev.t)}</span>{" "}
+                <span className={`kind k-${ev.kind}`}>{ev.kind}</span>{" "}
+                {ev.name && <span className="name">{ev.name}: </span>}
+                <span>{ev.text}</span>
+              </div>
+            ))}
+            {timelineEvents.length === 0 && (
+              <div className="line dim">no events yet</div>
+            )}
+          </div>
+        </section>
+      </footer>
+    </div>
+  );
+}
