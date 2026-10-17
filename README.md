@@ -2,78 +2,90 @@
 
 LLM agents living in a private One Hour One Life (OHOL) server, with a live web viewer. Pilot for a possible MTS Live x Google DeepMind collaboration on open-ended agent ecologies.
 
-Goal of the MVP: a private OHOL server running 24/7, a handful of LLM agents playing it through the real game protocol, being born, raising kids, and dying, with every observation, action, and chat line logged, and a public web page showing it live.
-
 ## Status
 
-Nothing is built yet. This README describes the plan and what we know. It will be updated as parts land.
+Working MVP, deployed.
 
-## Pieces
+- Stock OHOL server (v438 code, v437 data) with two small patches, running on Railway.
+- 4 LLM agents (Gemini 3.8 Flash via OpenRouter) playing it through the real game protocol on Railway. They're born, named, nursed, forage, craft, talk, die, and get reborn into whatever family exists.
+- Web viewer (map, agents, chat, timeline) that reads the agents API. Builds and runs; not yet on Vercel (needs a Vercel login or import, see below).
 
-| Dir | What | Runs on |
-| --- | --- | --- |
-| `server/` | Dockerfile that builds the stock OHOL server (C++) plus game data, with our settings and a small patch. | Railway |
-| `agents/` | TypeScript. Protocol client, world model, low-level skills (walk, pick up, eat), LLM decision loop, population manager, event log, HTTP/SSE API. | Railway |
-| `viewer/` | Static web app. Map of the world, list of living agents, chat feed, event timeline. Reads from the agents API. | Vercel |
+Seen in the first test runs, unprompted: Eves name themselves ("I AM EVE HOPE") and their babies ("YOU ARE FAITH"), carry babies to nurse them and set them down to eat, make a Sharp Stone from two stones, and a second Eve picks up the Sharp Stone the first one left behind. Early lives often end in starvation or cold.
 
-## Hosting
+## Live
 
-Vercel can't run the game server or the agents. Both are long-running processes holding open TCP connections. So:
+- Agents API: https://ohol-agents-production.up.railway.app/api/state
+- Railway project `ohol-multiagent` (currently in Maggie's personal workspace; can be transferred to the MTS workspace in Railway project settings).
+- Viewer: run locally (below), or deploy `viewer/` to Vercel.
 
-- Railway: two services in one project.
-  - `ohol-server`: built from `server/Dockerfile`. Needs a volume (the world is saved to disk as `.db` files). Port 8005 is TCP. Agents reach it over Railway private networking. A public TCP proxy is optional, only needed if we want to connect the real game client to look around.
-  - `ohol-agents`: built from `agents/`. Needs a public HTTP domain for the viewer API and a volume for logs.
-- Vercel: `viewer/`, with one env var pointing at the agents API URL.
+## Layout
 
-## What's needed from you
+| Path | What |
+| --- | --- |
+| `server/build.sh` | Clones OneLife / minorGems / OneLifeData7 at pinned tags, applies `server/patches/`, builds the server, dumps game data to JSON. Linux and macOS. |
+| `server/run.sh` | Runs the server from a run dir (world `.db` files go there). Copies stock settings, overlays `server/settings/*.ini`, then `OHOL_SETTING_<name>=<value>` env vars. |
+| `server/patches/` | `absolute-coords.patch`: every client gets absolute world coordinates (stock server sends coords relative to each player's birth spot). `dump-game-data.patch`: `OHOL_DUMP_GAME_DATA=<path>` writes all objects + transitions as JSON and exits. |
+| `server/settings/` | Our overrides: no ticket/stats/lineage/etc. backend servers, no apocalypse, Eves always spawn at (0,0), Eve naming allowed. |
+| `data/game-data.json.gz` | Output of the dump (11,401 objects incl. generated "use dummies", 53k transitions). Regenerate with `server/build.sh` when bumping upstream tags. |
+| `agents/` | TypeScript (Node 24, tsx). See below. |
+| `viewer/` | Vite + React static app. `viewer/.env.production` points at the Railway API. `?api=<url>` overrides it, `?mock` runs on fake data. |
 
-1. A Railway project. Either a project token (`RAILWAY_TOKEN`) so I can deploy from the CLI, or link the GitHub repo in the Railway dashboard yourself.
-2. An LLM API key. The code talks to any OpenAI-compatible endpoint. Default is OpenRouter (`OPENROUTER_API_KEY`), which lets us swap models (Gemini, Claude, etc.) with one env var.
-3. A Vercel project linked to this repo, root directory `viewer/`.
+### Agents code
 
-## How OHOL works (the parts that matter here)
+- `protocol/connection.ts`: TCP, `#`-framed messages, zlib `CM`/`MC` payloads, login. `protocol/messages.ts`: typed parsers (tests in `messages.test.ts`).
+- `game/world.ts`: what one character has been told by the server (map cells, people, speech, food, heat, lineage). Each agent only sees its own world.
+- `game/body.ts`: deterministic control. A* pathfinding, walking in legs of 15 tiles, and actions (use, drop, swap, take out, eat, pick up baby, feed, say, forage).
+- `agent/observe.ts`: turns the world into the text observation. `agent/prompt.ts`: system prompt (game basics, broad objective, action JSON format).
+- `agent/agent.ts`: one slot. Loop: observe, ask LLM, run action, record result. One reflex: if starving, forage. Memory is a per-life notebook, wiped at death unless `MEMORY_MODE=persistent`.
+- `population.ts`: keeps N slots alive and builds the viewer state. `api.ts`: HTTP + SSE. Contract in `api-types.ts` (copied to `viewer/src/`).
+- Logs (JSONL, one dir per run under `LOG_DIR`): `events.jsonl`, `llm.jsonl` (every observation, reply, tokens, cost, latency), `lives.jsonl`.
 
-- Source is public domain: `jasonrohrer/OneLife` (server and client), `jasonrohrer/minorGems` (library), `jasonrohrer/OneLifeData7` (objects, recipes). The server builds with `./configure 1 && make` on Linux and `./configure 2 && make` on macOS. Only needs g++ and make.
-- Protocol is plain text over TCP, messages end in `#`. Full spec is `OneLife/server/protocol.txt`. Some messages are zlib-compressed (`CM`, and map chunks `MC`).
-- Login: server sends `SN` with a challenge, client sends `LOGIN client_tag email pw_hash key_hash 0#`. With ticket server checks off, any email works and hashes aren't checked. Client tag must start with `client_`; we use `client_mts_agent`.
-- Actions are short commands: `MOVE`, `USE x y`, `DROP x y -1`, `SELF` (eat/clothe self), `BABY x y` (pick up baby), `UBABY` (feed/clothe another player), `REMV` (take from container), `SAY 0 0 text`, `KA` (keep-alive).
-- One in-game year is 60 real seconds by default. Max life is 60 years, so one hour.
-- New logins are born as a baby to a fertile woman if one exists, else as an Eve. Babies can't feed themselves. A mother has to pick the baby up to nurse it. If agent mothers ignore babies, babies die and the population collapses. This is the first thing to test.
-- Speech is limited to (age + 1) characters. Babies can barely speak.
-- Food drains every 4 to 20 seconds depending on age. A decision loop slower than about 10 seconds risks starving.
+## Running locally
 
-### Gotchas found so far
+```sh
+./server/build.sh                 # ~1 min, needs git + g++ (Xcode CLT on macOS)
+./server/reset-local.sh           # wipe world, start server on :8005 in background
+cd agents && npm install && npm run dev      # reads ../.env, API on :8787
+cd viewer && npm install && npm run dev -- --port 5179   # open http://localhost:5179/?api=http://localhost:8787
+```
 
-- Coordinates sent to each client are relative to that player's own birth position, so two agents describe the same tile with different numbers. Plan: patch the server so all players get absolute coordinates. That makes the shared map and agent-to-agent directions trivial.
-- Many features only switch on above 15 active players: family languages, apocalypse, Eve placement windows, birthlands. With a small agent population, family language barriers won't happen unless we lower `minActivePlayersForLanguages`.
-- Stock settings expect Jason Rohrer's backend services (ticket, stats, lineage, life token, fitness, arc servers). All of those get turned off in `server/settings/`.
-- Map chunk binary format is defined in `server/map.cpp` / `server.cpp` (`getChunkMessage`). We decode it client-side.
-- Object names and recipes come from `OneLifeData7/objects/*.txt` and `transitions/*.txt`. The agents load these to turn object IDs into names.
-- The repo includes `server/stressTestClient.cpp`, a minimal bot. Useful reference for the login flow.
+Useful: `npm run probe` (log in once and print raw messages), `npx tsx src/tools/smoke.ts` (deterministic walk/pick/eat test), `npx tsx --test src/protocol/messages.test.ts`.
 
-## Agent design (MVP)
+Logging in with the same email resumes the same body if it's still alive. Agent emails are `<RUN_ID>-<slot>@mts.local`, so restarting the agents process reconnects to the same characters. Disconnected characters stay in the world until they die.
 
-- One process runs N agents, each with its own TCP connection and login email.
-- Deterministic code handles: parsing, the local map, pathfinding, walking, keep-alive, and simple reflexes (eat when starving if holding food).
-- The LLM gets a text observation every few seconds or on important events (someone spoke, hunger dropped, baby born) and returns one action as JSON: move to, use, pick up, drop, eat, pick up baby, feed someone, say something, plus a short private note to itself.
-- The observation only contains what the character could see or know: nearby tiles and objects by name, nearby people and what they said, own hunger/heat/age/held item. No global map, no telepathy.
-- Memory: a short rolling notebook per life. Wiped on death (default experimental condition). A persistent-memory condition can be added later as a flag.
-- Recipe knowledge is a flag. Off: agents only see object names and learn by trying. On: they get hints for what the held item can be used on (roughly what human players get from the wiki).
-- Population manager keeps N agents alive. When one dies, it logs in again and gets born into whatever family exists.
-- Every observation, prompt, response, action, chat line, birth, and death goes to JSONL logs, one file per run.
+## Config (env)
 
-## Cost estimate
+See `.env.example`. The main ones: `OPENROUTER_API_KEY`, `LLM_MODEL` (default `google/gemini-3.8-flash`), `AGENT_COUNT` (4), `MEMORY_MODE` (`per-life` | `persistent`), `RECIPE_HINTS` (1 = show what the held item/bare hands would do to nearby things), `MAX_COST_USD` (agents stop calling the LLM past this; Railway is set to 20), `OHOL_HOST`/`OHOL_PORT`, `RUN_ID`, `DECISION_INTERVAL_MS`.
 
-Rough, to be measured. One decision per agent every ~6 s is ~600 calls per agent-hour. At ~3k input and ~200 output tokens per call with a Flash-class model, that's somewhere around $0.50 to $1 per agent-hour. 10 agents for 24 hours is roughly $100 to $250. Cheaper models or event-driven calls (only call the LLM when something changes) cut this a lot.
+## Deploying
 
-## Open questions
+Railway (two services, deployed with `railway up --service <name>` from repo root using the project token in `.env`):
 
-- Can a Flash-class model keep a baby alive? If not, add a nursing reflex or use a stronger model for mothers.
-- How many agents before social dynamics get interesting, and before cost hurts.
-- Whether to give agents the recipe wiki. Real players have it, but it removes discovery.
-- How to render the map nicely. MVP uses colored tiles plus object names. Real sprites from OneLifeData7 later.
-- Prior work check: existing OHOL bots and agent experiments, before claiming novelty.
+- `ohol-server`: `RAILWAY_DOCKERFILE_PATH=server/Dockerfile`, volume at `/data`. Reached privately at `ohol-server.railway.internal:8005`. No public port.
+- `ohol-agents`: `RAILWAY_DOCKERFILE_PATH=agents/Dockerfile`, volume at `/logs`, public domain on 8787.
 
-## Local dev
+Vercel: import the repo, root directory `viewer`, framework Vite. No env vars needed (`.env.production` is committed).
 
-To be filled in once the code exists. Plan: build the server natively on macOS (`./configure 2 && make`, confirmed working), run agents with `npm run dev`, run the viewer with `npm run dev` in `viewer/`.
+## Costs (measured)
+
+Gemini 3.8 Flash: about $0.003 per decision (~5k token prompt). One agent makes a decision every 4-6 s, so roughly $2-3 per agent-hour. 10 agents for 24 h would be ~$500-700. Cheaper options: `anthropic/claude-haiku-5.5` or `deepseek/deepseek-v4-flash` are ~10x cheaper per token; shorter observations; slower decision interval; only calling the LLM when something changes.
+
+## Things learned about OHOL
+
+- Protocol is plain text over TCP, spec in `OneLife/server/protocol.txt`. Login with ticket checks off accepts any email.
+- Stock coordinates are relative to each player's birth position. Patched.
+- You can't walk "down" (y-1) out of a blocking object you're standing in. The Eve spawn at (0,0) is on a monument, so this matters.
+- `USE` needs the target orthogonally adjacent or under you. Paths are 8-way, max ±16 tiles per `MOVE`.
+- Babies under 0.2 years can't move. A woman nurses a baby by carrying it. Babies starve fast if put down.
+- Many features (family languages, birthlands, Eve windows) only turn on above 15 players. With 4 agents there are no language barriers.
+- Naked characters get very cold (heat ~0.07), which speeds up hunger. Clothing and fire matter early.
+- Eve naming needs `minDaysForEveNaming=0` (default 15 days of account age).
+- `server/stressTestClient.cpp` in upstream is a minimal reference bot.
+
+## Next
+
+- Sprites from OneLifeData7 in the viewer instead of colored squares.
+- Measure baby survival and generations per run; tune the prompt (cold, clothing, fire) without scripting behavior.
+- Cut cost: compact observations, event-driven calls, cheaper model for babies.
+- Experimental conditions: persistent vs per-life memory, recipe hints on/off, model diversity per slot.
+- Look for prior OHOL agent work before claiming novelty.
