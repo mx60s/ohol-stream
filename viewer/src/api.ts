@@ -58,7 +58,9 @@ const queryMock =
 export const mockMode: boolean = envUrl === "mock" || queryMock;
 export const apiUrl: string = mockMode
   ? "mock"
-  : (envUrl?.replace(/\/+$/, "") || "http://localhost:8787");
+  : envUrl === "same-origin"
+    ? "" // viewer served by the agents service itself
+    : (envUrl?.replace(/\/+$/, "") || "http://localhost:8787");
 
 export const source: DataSource = mockMode
   ? new MockSource()

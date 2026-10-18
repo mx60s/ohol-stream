@@ -1,9 +1,30 @@
 // HTTP API for the viewer. Contract: src/api-types.ts.
 
 import http from "node:http";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Population } from "./population.ts";
 import type { EventLog } from "./events.ts";
 import type { GameData } from "./game/gameData.ts";
+
+// Built viewer (viewer/dist), served at / when present, so one Railway URL
+// is both the dashboard and its API.
+const VIEWER_DIST = process.env.VIEWER_DIST ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../viewer/dist");
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+  ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".txt": "text/plain",
+};
+
+function serveStatic(pathname: string, res: http.ServerResponse): boolean {
+  if (!existsSync(VIEWER_DIST)) return false;
+  let file = path.join(VIEWER_DIST, path.normalize(pathname).replace(/^(\.\.[/\\])+/, ""));
+  if (!file.startsWith(VIEWER_DIST) || !existsSync(file) || statSync(file).isDirectory()) file = path.join(VIEWER_DIST, "index.html");
+  res.setHeader("content-type", TYPES[path.extname(file)] ?? "application/octet-stream");
+  if (file.includes(`${path.sep}assets${path.sep}`)) res.setHeader("cache-control", "public, max-age=31536000, immutable");
+  res.end(readFileSync(file));
+  return true;
+}
 
 export function startApi(port: number, pop: Population, log: EventLog, gd: GameData, cfgToken = "") {
   const sseClients = new Set<http.ServerResponse>();
@@ -28,7 +49,6 @@ export function startApi(port: number, pop: Population, log: EventLog, gd: GameD
     };
     try {
       switch (url.pathname) {
-        case "/":
         case "/health":
           return json({ ok: true });
         case "/api/state":
@@ -62,6 +82,7 @@ export function startApi(port: number, pop: Population, log: EventLog, gd: GameD
           req.on("close", () => sseClients.delete(res));
           return;
         default:
+          if (!url.pathname.startsWith("/api/") && req.method === "GET" && serveStatic(url.pathname, res)) return;
           res.statusCode = 404;
           return json({ error: "not found" });
       }
