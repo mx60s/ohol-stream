@@ -42,6 +42,18 @@ export interface Heard {
   text: string;
 }
 
+export interface SeenDeath {
+  t: number;
+  id: number;
+  name: string | null;
+  female: boolean | null;
+  age: number;
+  x: number;
+  y: number;
+  ancestors: number[];
+  eveId: number | null;
+}
+
 export interface WorldEvents {
   onSelfDied?(reason: string, age: number): void;
   onPlayerDied?(p: Player, reason: string): void;
@@ -58,6 +70,8 @@ export class World {
   cells = new Map<string, Cell>();
   players = new Map<number, Player>();
   heard: Heard[] = [];
+  /** people who died within our view (we got their death update) */
+  deaths: SeenDeath[] = [];
   selfId: number | null = null;
   food = 0;
   foodCapacity = 0;
@@ -243,6 +257,9 @@ export class World {
         this.deathReason = reason;
         this.ev.onSelfDied?.(reason, p ? this.currentAge(p) : u.age);
       } else if (p) {
+        const [dx, dy] = this.posOf(p);
+        this.deaths.push({ t: now, id: p.id, name: p.name ?? this.names.get(p.id) ?? null, female: p.female, age: this.currentAge(p), x: dx, y: dy, ancestors: p.ancestors, eveId: p.eveId });
+        if (this.deaths.length > 20) this.deaths.shift();
         this.ev.onPlayerDied?.(p, reason);
       }
       if (u.id !== this.selfId) this.players.delete(u.id);

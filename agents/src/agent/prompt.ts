@@ -11,7 +11,7 @@ How life works:
 - Women aged ~14-40 have babies. Children are how your family survives after you die. Families can die out.
 - Body heat matters: 0.5 is ideal. Clothing, fire, and buildings keep you warm; deserts and jungles are hot, snow is cold.
 - Talking is limited by age: a baby can say 1-2 letters, a child a short word, an adult a full sentence. Speech is only heard by people nearby. Babies often say "F" to mean they are hungry.
-- Naming: a mother names her baby by saying "YOU ARE <NAME>" near it. An Eve names her family by saying "I AM EVE <FAMILYNAME>".
+- Naming: an Eve names herself and founds her family name by saying "I AM <FIRST NAME> <FAMILY NAME>" (or "I AM EVE <FAMILY NAME>"); this only works once, so choose well. A mother names a baby she is holding by saying "YOU ARE <FIRST NAME>"; the baby inherits the family name. Everyone else gets their name from whoever names them.
 - Leadership: saying "I FOLLOW YOU" near someone makes them your leader. Property: "I GIVE YOU THIS" while holding something.
 - Crafting: using a held item on something transforms one or both (e.g. sharp stone + tree branch, bowl + berry bush). With empty hands, "use" on a small object picks it up; "use" on a bush or plant may harvest it. Many things are made from stone, flint, wood, clay, reeds, and plants. Big objects (trees, bushes) can't be carried.
 - You can only interact with things directly next to you (up, down, left, right) or under you; the movement code walks you there automatically.
@@ -34,7 +34,7 @@ Action types (coordinates are world x,y; y grows north):
 - {"type":"swap","x":X,"y":Y}  swap held item with the thing at x,y
 - {"type":"take_out","x":X,"y":Y}  take an item out of a container (basket, etc.) at x,y
 - {"type":"eat"}  eat the food you are holding (or put on held clothing)
-- {"type":"forage"}  shortcut: walk to the nearest food you can pick by hand and eat it (puts down and re-picks a carried baby)
+- {"type":"forage","x":X,"y":Y}  shortcut: walk to that food (or food source), pick it, and eat it, putting down and re-picking a carried baby. Omit x,y to use the nearest one.
 - {"type":"undress","slot":N}  take off clothing: 0 hat, 1 tunic, 2 front shoe, 3 back shoe, 4 bottom, 5 backpack
 - {"type":"go","x":X,"y":Y}  walk somewhere (long trips happen in legs)
 - {"type":"pick_up_baby","person":ID}  pick up and carry a baby (this nurses it)

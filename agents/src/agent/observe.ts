@@ -17,6 +17,7 @@ export interface ObservationOptions {
   notebook: string[];
   pastLifeNotes: string[];
   goal: string | null;
+  foodSources?: { x: number; y: number; d: number; id: number; gives: number }[];
 }
 
 export function playerLabel(w: World, gd: GameData, p: Player): string {
@@ -27,6 +28,11 @@ export function playerLabel(w: World, gd: GameData, p: Player): string {
 }
 
 function relation(w: World, p: Player): string | null {
+  return relationTo(w, p.id, p.ancestors, p.eveId);
+}
+
+function relationTo(w: World, id: number, ancestors: number[], eveId: number | null): string | null {
+  const p = { id, ancestors, eveId };
   const me = w.self;
   if (!me) return null;
   if (me.ancestors[0] === p.id) return "your mother";
@@ -49,6 +55,7 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
 
   L.push(`== YOU ==`);
   L.push(`${playerLabel(w, gd, me)}. Lineage: ${me.ancestors.length ? `generation ${me.ancestors.length + 1}` : "you are an Eve (first of a family)"}.`);
+  L.push(me.name ? `Your name is ${me.name}.` : me.ancestors.length === 0 ? `You have no name yet. As an Eve you can name yourself and found your family's name by saying "I AM <FIRST NAME> <FAMILY NAME>" (once only).` : `You have no name yet; usually your mother names you.`);
   L.push(`Age ${age.toFixed(1)} years. 1 year = 1 real minute. Old age kills you at 60.`);
   if (age < 3) L.push(`You are a baby: you can't feed yourself yet, can barely talk, and must be carried and nursed by a woman.`);
   L.push(`Position (${w.posOf(me)[0]}, ${w.posOf(me)[1]})${w.carrierOf(me) ? `, being carried by #${w.carrierOf(me)!.id}` : ""}. Biome: ${here ? BIOMES[here.biome] ?? `biome ${here.biome}` : "unknown"}.${here && here.floor ? ` Floor: ${gd.name(here.floor)}.` : ""}`);
@@ -78,6 +85,17 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   const myKids = [...w.players.values()].filter((p) => p.ancestors[0] === me.id && w.currentAge(p) < 3);
   if (myKids.length && me.female) {
     L.push(`You have ${myKids.length} baby/babies. Babies only get food while you carry them (pick_up_baby). A baby left alone starves within a few minutes.`);
+  }
+
+  // deaths we witnessed
+  const deaths = w.deaths.filter((d) => now - d.t < 300_000);
+  if (deaths.length) {
+    L.push(``);
+    L.push(`== DEATHS YOU SAW (last 5 minutes) ==`);
+    for (const d of deaths) {
+      const rel = relationTo(w, d.id, d.ancestors, d.eveId);
+      L.push(`- ${Math.round((now - d.t) / 1000)}s ago: ${d.name ?? `unnamed #${d.id}`}${rel ? ` [${rel}]` : ""}, age ${d.age.toFixed(0)}, died at (${d.x}, ${d.y})`);
+    }
   }
 
   // speech
@@ -115,6 +133,12 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
     L.push(`- ${name}${g.pos.length > 1 ? ` x${g.pos.length}` : ""}: ${shown}${g.pos.length > 3 ? " ..." : ""}`);
   }
   if (sorted.length > 45) L.push(`- ...and ${sorted.length - 45} more kinds of things`);
+
+  if (o.recipeHints && o.foodSources?.length) {
+    L.push(``);
+    L.push(`== FOOD YOU CAN GET BY HAND (for "forage") ==`);
+    for (const f of o.foodSources.slice(0, 6)) L.push(`- ${gd.name(f.gives)} from ${gd.name(f.id)} at (${f.x}, ${f.y}), ${f.d} away`);
+  }
 
   if (o.recipeHints) {
     const hints = recipeHints(w, gd, sorted.map(([, g]) => g.pos[0]));

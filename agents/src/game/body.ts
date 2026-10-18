@@ -256,30 +256,44 @@ export class Body {
    * plant/bush that yields food when harvested by hand), get it, and eat it.
    * If carrying a baby, puts it down first and picks it back up after.
    */
-  async forage(maxDist = 20): Promise<string> {
+  /** Hand-pickable food near us: loose food, or things that yield food by hand. */
+  foodSources(maxDist = 20): { x: number; y: number; d: number; id: number; gives: number }[] {
     const s = this.world.self;
-    if (!s) return "no body";
-    if (this.world.food >= this.world.foodCapacity) return "you're full";
-    const babyId = s.held.id < 0 ? -s.held.id : null;
-    const notes: string[] = [];
-    if (s.held.id > 0 && this.gd.isFood(s.held.id)) return await this.self();
-    if (s.held.id !== 0) {
-      notes.push(await this.drop());
-      if (this.world.self?.held.id !== 0) return `couldn't free hands: ${notes.join("; ")}`;
-    }
-    let best: { x: number; y: number; d: number } | null = null;
+    if (!s) return [];
+    const out: { x: number; y: number; d: number; id: number; gives: number }[] = [];
     for (let dy = -maxDist; dy <= maxDist; dy++)
       for (let dx = -maxDist; dx <= maxDist; dx++) {
         const x = s.x + dx, y = s.y + dy;
         const id = this.world.objAt(x, y).id;
         if (!id) continue;
         const t = this.gd.transition(0, id);
-        const ok = (t && this.gd.isFood(t.newActor)) || (!t && this.gd.isFood(id) && !this.gd.isPermanent(id));
-        if (!ok) continue;
-        const d = Math.abs(dx) + Math.abs(dy);
-        if (!best || d < best.d) best = { x, y, d };
+        let gives = 0;
+        if (t && this.gd.isFood(t.newActor)) gives = t.newActor;
+        else if (!t && this.gd.isFood(id) && !this.gd.isPermanent(id)) gives = id;
+        if (gives) out.push({ x, y, d: Math.max(Math.abs(dx), Math.abs(dy)), id, gives });
       }
-    if (!best) return `no food you can pick by hand within ${maxDist} tiles` + (notes.length ? ` (${notes.join("; ")})` : "");
+    return out.sort((a, b) => a.d - b.d);
+  }
+
+  async forage(tx?: number, ty?: number, maxDist = 20): Promise<string> {
+    const s = this.world.self;
+    if (!s) return "no body";
+    if (this.world.food >= this.world.foodCapacity) return "you're full";
+    const babyId = s.held.id < 0 ? -s.held.id : null;
+    if (s.held.id > 0 && this.gd.isFood(s.held.id)) return await this.self();
+    // pick the food source before freeing hands, so a bad target costs nothing
+    const sources = this.foodSources(maxDist);
+    let best: { x: number; y: number } | null = null;
+    if (tx != null && ty != null) {
+      best = sources.find((f) => f.x === tx && f.y === ty) ?? null;
+      if (!best) return `nothing at (${tx},${ty}) gives food by hand`;
+    } else best = sources[0] ?? null;
+    if (!best) return `no food you can pick by hand within ${maxDist} tiles`;
+    const notes: string[] = [];
+    if (s.held.id !== 0) {
+      notes.push(await this.drop());
+      if (this.world.self?.held.id !== 0) return `couldn't free hands: ${notes.join("; ")}`;
+    }
     const got = await this.use(best.x, best.y);
     const held = this.world.self?.held.id ?? 0;
     let result: string;
@@ -297,6 +311,8 @@ export class Body {
     const n = await this.nearPlayer(id);
     if (typeof n === "string") return n;
     const r = await this.act(`BABY ${n.p[0]} ${n.p[1]} ${id}`, n.p[0], n.p[1]);
+    for (let i = 0; i < 10 && this.world.self?.held.id !== -id; i++) await sleep(100);
+    if (this.world.self?.held.id === -id) return `picked up ${this.heldName()}`;
     return r.heldBefore !== r.heldAfter ? `picked up ${r.heldAfter}` : `tried to pick up #${id}: nothing happened`;
   }
 

@@ -223,6 +223,7 @@ export class Agent {
       notebook: this.notebook,
       pastLifeNotes: this.pastLifeNotes,
       goal: this.goal,
+      foodSources: body.foodSources(),
     });
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
@@ -305,7 +306,7 @@ export class Agent {
           return await b.self();
         }
         case "forage":
-          return await b.forage();
+          return hasXY ? await b.forage(x, y) : await b.forage();
         case "undress":
           return await b.undress(Number(a.slot ?? 1));
         case "pick_up_baby":
