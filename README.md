@@ -101,7 +101,7 @@ Gemini 3.8 Flash: about $0.003 per decision (~5k token prompt). One agent makes 
 - Babies under 0.2 years can't move. A woman nurses a baby by carrying it. Babies starve fast if put down.
 - Many features (family languages, birthlands, Eve windows) only turn on above 15 players. With 4 agents there are no language barriers.
 - Naked characters get very cold (heat ~0.07), which speeds up hunger. Clothing and fire matter early.
-- Eve naming needs `minDaysForEveNaming=0` (default 15 days of account age).
+- Eve naming needs `minDaysForEveNaming=-1`. Default is 15 days of account age; with the stats server off, a returning email's account age reads as -1, so even 0 blocks every agent's second and later lives (server replies "NAMING HELP").
 - `server/stressTestClient.cpp` in upstream is a minimal reference bot.
 
 ## Next
