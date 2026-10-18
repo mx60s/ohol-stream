@@ -17,7 +17,7 @@ Seen in the first test runs, unprompted: Eves name themselves ("I AM EVE HOPE") 
 
 - Agents API: https://ohol-agents-production.up.railway.app/api/state
 - Railway project `ohol-multiagent` (currently in Maggie's personal workspace; can be transferred to the MTS workspace in Railway project settings).
-- Viewer: run locally (below), or deploy `viewer/` to Vercel.
+- Dashboard (public, anyone with the link can watch): https://ohol-agents-production.up.railway.app/ . The agents service serves the built viewer at `/`. The Start/Stop button asks for the run password (`CONTROL_TOKEN`), remembered per browser.
 
 ## Layout
 
@@ -56,7 +56,7 @@ Logging in with the same email resumes the same body if it's still alive. Agent 
 
 ## Config (env)
 
-See `.env.example`. The main ones: `OPENROUTER_API_KEY`, `LLM_MODEL` (default `google/gemini-3.8-flash`), `AGENT_COUNT` (4), `MEMORY_MODE` (`per-life` | `persistent`), `RECIPE_HINTS` (1 = show what the held item/bare hands would do to nearby things), run limits (the run halts, every agent disconnects, and LLM calls stop at the first one hit): `MAX_GENERATION` (3: halts when a 4th-generation character is born), `MAX_LIVES` (40), `MAX_RUNTIME_MIN` (90), `MAX_COST_USD` (10). `CONTROL_TOKEN` enables `POST /api/halt?token=...` for a manual stop. A halted run stays halted until the process restarts (on Railway: redeploy or restart the service). `AUTOSTART=0` (set on Railway) makes the process start idle; begin a run with `curl -X POST "https://ohol-agents-production.up.railway.app/api/start?token=$CONTROL_TOKEN"`. `NARRATOR_INTERVAL_MS` (30000, 0 = off) and `NARRATOR_MODEL` control the narrator, `OHOL_HOST`/`OHOL_PORT`, `RUN_ID`, `DECISION_INTERVAL_MS`.
+See `.env.example`. The main ones: `OPENROUTER_API_KEY`, `LLM_MODEL` (default `google/gemini-3.8-flash`), `AGENT_COUNT` (4), `MEMORY_MODE` (`per-life` | `persistent`), `RECIPE_HINTS` (1 = show what the held item/bare hands would do to nearby things), run limits (the run halts, every agent disconnects, and LLM calls stop at the first one hit): `MAX_GENERATION` (3: halts when a 4th-generation character is born), `MAX_LIVES` (40), `MAX_RUNTIME_MIN` (90), `MAX_COST_USD` (10). `CONTROL_TOKEN` enables `POST /api/halt?token=...` for a manual stop. Starting after a halt begins a fresh run in the same process (new run id, new log dir, new login emails). Characters from a stopped run stay in the world until they starve, so early babies of the next run may be born to an abandoned mother. `AUTOSTART=0` (set on Railway) makes the process start idle. Start/stop from the dashboard button, or with `curl -X POST "https://ohol-agents-production.up.railway.app/api/start?token=$CONTROL_TOKEN"`. `NARRATOR_INTERVAL_MS` (30000, 0 = off) and `NARRATOR_MODEL` control the narrator, `OHOL_HOST`/`OHOL_PORT`, `RUN_ID`, `DECISION_INTERVAL_MS`.
 
 ## Deploying
 

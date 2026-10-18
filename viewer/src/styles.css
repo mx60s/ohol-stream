@@ -660,3 +660,20 @@ body {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ---------- run control ---------- */
+.run-control {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: #151a20;
+  color: #e6e6e6;
+  cursor: pointer;
+  margin-right: 8px;
+  white-space: nowrap;
+}
+.run-control.start { border-color: #3fae5a; color: #7be08f; }
+.run-control.stop { border-color: #c95050; color: #ff8a8a; }
+.run-control:disabled { opacity: 0.6; cursor: wait; }

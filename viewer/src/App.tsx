@@ -213,6 +213,31 @@ export default function App() {
     };
   }, []);
 
+  // New run (after a restart from the dashboard): event seq numbers restart
+  // at 1, so drop the old run's events and backfill the new one.
+  const runIdRef = useRef<string | null>(null);
+  const runId = state?.run.id ?? null;
+  useEffect(() => {
+    if (!runId) return;
+    const prevId = runIdRef.current;
+    runIdRef.current = runId;
+    if (!prevId || prevId === runId) return;
+    lastSeqRef.current = 0;
+    setEvents([]);
+    source
+      .fetchEvents(0)
+      .then((res) => {
+        setEvents((prev) => {
+          const seen = new Set(prev.map((e) => e.seq));
+          const merged = [...prev, ...res.events.filter((e) => !seen.has(e.seq))];
+          merged.sort((a, b) => a.seq - b.seq);
+          return merged.slice(-MAX_EVENTS);
+        });
+        for (const ev of res.events) if (ev.seq > lastSeqRef.current) lastSeqRef.current = ev.seq;
+      })
+      .catch((err) => console.error("event backfill failed", err));
+  }, [runId]);
+
   // ---- derived data ----
 
   const sortedAgents = useMemo(
@@ -335,6 +360,7 @@ export default function App() {
             <span className="dim">connecting…</span>
           )}
         </div>
+        {!mockMode && state && <RunControl status={state.run.status} />}
         <div className="stats">
           {stats && (
             <>
@@ -504,5 +530,47 @@ export default function App() {
         </section>
       </footer>
     </div>
+  );
+}
+
+
+// Start/stop button. The password is the server's CONTROL_TOKEN; it's kept in
+// this browser's localStorage after the first successful use.
+const TOKEN_KEY = "ohol-control-token";
+
+function RunControl({ status }: { status: "idle" | "running" | "halted" }) {
+  const [busy, setBusy] = useState(false);
+  const running = status === "running";
+  const act = async () => {
+    const verb = running ? "halt" : "start";
+    if (running && !window.confirm("Stop the run? All agents disconnect.")) return;
+    let token = localStorage.getItem(TOKEN_KEY);
+    if (!token) {
+      token = window.prompt("Password to start/stop runs:")?.trim() ?? "";
+      if (!token) return;
+    }
+    setBusy(true);
+    try {
+      const res = await fetch(`${apiUrl}/api/${verb}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (res.status === 403) {
+        localStorage.removeItem(TOKEN_KEY);
+        window.alert("Wrong password.");
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      localStorage.setItem(TOKEN_KEY, token);
+    } catch (err) {
+      window.alert(`Couldn't ${verb} the run: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button className={`run-control ${running ? "stop" : "start"}`} onClick={act} disabled={busy}>
+      {busy ? "…" : running ? "■ Stop run" : status === "halted" ? "▶ Start new run" : "▶ Start run"}
+    </button>
   );
 }

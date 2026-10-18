@@ -4,8 +4,7 @@ import http from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Population } from "./population.ts";
-import type { EventLog } from "./events.ts";
+import type { RunController } from "./runs.ts";
 import type { GameData } from "./game/gameData.ts";
 
 // Built viewer (viewer/dist), served at / when present, so one Railway URL
@@ -26,9 +25,9 @@ function serveStatic(pathname: string, res: http.ServerResponse): boolean {
   return true;
 }
 
-export function startApi(port: number, pop: Population, log: EventLog, gd: GameData, cfgToken = "") {
+export function startApi(port: number, runs: RunController, gd: GameData, cfgToken = "") {
   const sseClients = new Set<http.ServerResponse>();
-  log.on("event", (e) => {
+  runs.on("event", (e) => {
     const line = `data: ${JSON.stringify(e)}\n\n`;
     for (const c of sseClients) c.write(line);
   });
@@ -52,29 +51,25 @@ export function startApi(port: number, pop: Population, log: EventLog, gd: GameD
         case "/health":
           return json({ ok: true });
         case "/api/state":
-          return json(pop.state());
+          return json(runs.pop.state());
         case "/api/map":
-          return json(pop.map());
+          return json(runs.pop.map());
         case "/api/events":
-          return json({ events: log.since(Number(url.searchParams.get("since") ?? 0)) });
+          return json({ events: runs.log.since(Number(url.searchParams.get("since") ?? 0)) });
         case "/api/objects":
           namesCache ??= JSON.stringify({ names: gd.allNames() });
           return json(namesCache);
         case "/api/start":
-          if (req.method !== "POST" || !cfgToken || url.searchParams.get("token") !== cfgToken) {
+        case "/api/halt": {
+          // token via ?token= or "authorization: Bearer <token>"
+          const tok = url.searchParams.get("token") ?? (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+          if (req.method !== "POST" || !cfgToken || tok !== cfgToken) {
             res.statusCode = 403;
-            return json({ error: "forbidden" });
+            return json({ error: "wrong password" });
           }
-          if (pop.halted) return json({ ok: false, error: "run already halted; restart the process for a new run" });
-          void pop.start();
-          return json({ ok: true });
-        case "/api/halt":
-          if (req.method !== "POST" || !cfgToken || url.searchParams.get("token") !== cfgToken) {
-            res.statusCode = 403;
-            return json({ error: "forbidden" });
-          }
-          pop.halt("stopped by operator");
-          return json({ ok: true });
+          const r = url.pathname === "/api/start" ? runs.start() : runs.halt("stopped from the dashboard");
+          return json({ ok: true, result: r });
+        }
         case "/api/stream":
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
           res.write(": hello\n\n");
