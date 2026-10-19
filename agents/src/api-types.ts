@@ -70,6 +70,8 @@ export interface Stats {
 
 export interface StateResponse {
   run: RunInfo;
+  /** dashboard controls: open = no password needed; spend across all runs in this process */
+  control?: { open: boolean; totalCostUsd: number; maxTotalCostUsd: number };
   now: number;
   agents: AgentView[];
   players: PlayerView[];

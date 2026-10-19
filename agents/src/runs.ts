@@ -15,6 +15,20 @@ export class RunController extends EventEmitter {
   log!: EventLog;
   private narrator: Narrator | null = null;
   private runCount = 0;
+  private pastRunsCost = 0;
+
+  /** LLM spend across every run in this process */
+  get totalCost() {
+    return this.pastRunsCost + this.pop.llm.totalCost;
+  }
+
+  get openControl() {
+    return this.cfg.openControl;
+  }
+
+  get maxTotalCostUsd() {
+    return this.cfg.maxTotalCostUsd;
+  }
 
   constructor(private cfg: Config, private gd: GameData) {
     super();
@@ -24,6 +38,7 @@ export class RunController extends EventEmitter {
   /** New idle run. Run ids look like "pilot1-r3-lq2x9" (base-36 timestamp). */
   private create() {
     this.narrator?.stop();
+    if (this.pop) this.pastRunsCost += this.pop.llm.totalCost;
     this.runCount++;
     const runId = `${this.cfg.runId}-r${this.runCount}-${Date.now().toString(36)}`;
     const cfg: Config = { ...this.cfg, runId };
@@ -38,6 +53,8 @@ export class RunController extends EventEmitter {
   /** Start the current run, or a fresh one if the current run already halted. */
   start(): string {
     if (this.pop.started && !this.pop.halted) return "already running";
+    if (this.totalCost >= this.cfg.maxTotalCostUsd)
+      return `refused: total spend $${this.totalCost.toFixed(2)} reached the $${this.cfg.maxTotalCostUsd} cap (restart the service to reset)`;
     if (this.pop.halted) this.create();
     void this.pop.start();
     return "started";

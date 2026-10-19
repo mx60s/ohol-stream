@@ -360,7 +360,12 @@ export default function App() {
             <span className="dim">connecting…</span>
           )}
         </div>
-        {!mockMode && state && <RunControl status={state.run.status} />}
+        {state?.control && (
+          <span className="run-chip" title="LLM spend across all runs since the service started; Start is refused past the cap">
+            all runs ${state.control.totalCostUsd.toFixed(2)} / ${state.control.maxTotalCostUsd}
+          </span>
+        )}
+        {!mockMode && state && <RunControl status={state.run.status} open={!!state.control?.open} />}
         <div className="stats">
           {stats && (
             <>
@@ -538,14 +543,14 @@ export default function App() {
 // this browser's localStorage after the first successful use.
 const TOKEN_KEY = "ohol-control-token";
 
-function RunControl({ status }: { status: "idle" | "running" | "halted" }) {
+function RunControl({ status, open }: { status: "idle" | "running" | "halted"; open: boolean }) {
   const [busy, setBusy] = useState(false);
   const running = status === "running";
   const act = async () => {
     const verb = running ? "halt" : "start";
     if (running && !window.confirm("Stop the run? All agents disconnect.")) return;
-    let token = localStorage.getItem(TOKEN_KEY);
-    if (!token) {
+    let token = open ? "" : localStorage.getItem(TOKEN_KEY);
+    if (!token && !open) {
       token = window.prompt("Password to start/stop runs:")?.trim() ?? "";
       if (!token) return;
     }
@@ -553,7 +558,7 @@ function RunControl({ status }: { status: "idle" | "running" | "halted" }) {
     try {
       const res = await fetch(`${apiUrl}/api/${verb}`, {
         method: "POST",
-        headers: { authorization: `Bearer ${token}` },
+        headers: token ? { authorization: `Bearer ${token}` } : {},
       });
       if (res.status === 403) {
         localStorage.removeItem(TOKEN_KEY);
@@ -561,7 +566,9 @@ function RunControl({ status }: { status: "idle" | "running" | "halted" }) {
         return;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      localStorage.setItem(TOKEN_KEY, token);
+      const body = (await res.json()) as { ok: boolean; result?: string };
+      if (!body.ok) window.alert(body.result ?? "Refused.");
+      if (!open && token) localStorage.setItem(TOKEN_KEY, token);
     } catch (err) {
       window.alert(`Couldn't ${verb} the run: ${String(err)}`);
     } finally {

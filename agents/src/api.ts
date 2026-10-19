@@ -51,7 +51,7 @@ export function startApi(port: number, runs: RunController, gd: GameData, cfgTok
         case "/health":
           return json({ ok: true });
         case "/api/state":
-          return json(runs.pop.state());
+          return json({ ...runs.pop.state(), control: { open: runs.openControl, totalCostUsd: Math.round(runs.totalCost * 100) / 100, maxTotalCostUsd: runs.maxTotalCostUsd } });
         case "/api/map":
           return json(runs.pop.map());
         case "/api/events":
@@ -63,12 +63,13 @@ export function startApi(port: number, runs: RunController, gd: GameData, cfgTok
         case "/api/halt": {
           // token via ?token= or "authorization: Bearer <token>"
           const tok = url.searchParams.get("token") ?? (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-          if (req.method !== "POST" || !cfgToken || tok !== cfgToken) {
+          const authed = runs.openControl || (!!cfgToken && tok === cfgToken);
+          if (req.method !== "POST" || !authed) {
             res.statusCode = 403;
             return json({ error: "wrong password" });
           }
           const r = url.pathname === "/api/start" ? runs.start() : runs.halt("stopped from the dashboard");
-          return json({ ok: true, result: r });
+          return json({ ok: !r.startsWith("refused"), result: r });
         }
         case "/api/stream":
           res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });

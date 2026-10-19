@@ -17,7 +17,7 @@ Seen in the first test runs, unprompted: Eves name themselves ("I AM EVE HOPE") 
 
 - Agents API: https://ohol-agents-production.up.railway.app/api/state
 - Railway project `ohol-multiagent` (currently in Maggie's personal workspace; can be transferred to the MTS workspace in Railway project settings).
-- Dashboard (public, anyone with the link can watch): https://ohol-agents-production.up.railway.app/ . The agents service serves the built viewer at `/`. The Start/Stop button asks for the run password (`CONTROL_TOKEN`), remembered per browser.
+- Dashboard (public, anyone with the link can watch): https://ohol-agents-production.up.railway.app/ . The agents service serves the built viewer at `/`. The Start/Stop button is open to anyone with the link (`OPEN_CONTROL=1`). Guardrails: every run has the limits below, and `MAX_TOTAL_COST_USD` (30) caps spend across all runs since the service started; past it, Start is refused until the service is restarted. Set `OPEN_CONTROL=0` to require the `CONTROL_TOKEN` password instead.
 
 ## Layout
 
