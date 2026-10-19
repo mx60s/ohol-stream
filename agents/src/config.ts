@@ -50,8 +50,8 @@ export const config = {
   autostart: env.AUTOSTART !== "0",
   /** 1 = anyone can start/stop runs from the dashboard (no password) */
   openControl: env.OPEN_CONTROL === "1",
-  /** spend cap across all runs since this process started; Start is refused past it */
-  maxTotalCostUsd: num("MAX_TOTAL_COST_USD", 30),
+  /** spend cap across all runs since this process started; Start is refused past it. 0 = no cap */
+  maxTotalCostUsd: num("MAX_TOTAL_COST_USD", 0),
   /** if set, POST /api/halt?token=<this> halts the run */
   controlToken: env.CONTROL_TOKEN ?? "",
   port: num("PORT", 8787),

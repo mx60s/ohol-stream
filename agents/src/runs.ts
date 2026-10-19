@@ -53,7 +53,7 @@ export class RunController extends EventEmitter {
   /** Start the current run, or a fresh one if the current run already halted. */
   start(): string {
     if (this.pop.started && !this.pop.halted) return "already running";
-    if (this.totalCost >= this.cfg.maxTotalCostUsd)
+    if (this.cfg.maxTotalCostUsd > 0 && this.totalCost >= this.cfg.maxTotalCostUsd)
       return `refused: total spend $${this.totalCost.toFixed(2)} reached the $${this.cfg.maxTotalCostUsd} cap (restart the service to reset)`;
     if (this.pop.halted) this.create();
     void this.pop.start();

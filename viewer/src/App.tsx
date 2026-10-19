@@ -362,7 +362,7 @@ export default function App() {
         </div>
         {state?.control && (
           <span className="run-chip" title="LLM spend across all runs since the service started; Start is refused past the cap">
-            all runs ${state.control.totalCostUsd.toFixed(2)} / ${state.control.maxTotalCostUsd}
+            all runs ${state.control.totalCostUsd.toFixed(2)}{state.control.maxTotalCostUsd > 0 ? ` / $${state.control.maxTotalCostUsd}` : ""}
           </span>
         )}
         {!mockMode && state && <RunControl status={state.run.status} open={!!state.control?.open} />}
