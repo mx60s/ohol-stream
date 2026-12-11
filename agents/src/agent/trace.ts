@@ -421,7 +421,7 @@ export interface TraceSaved {
   /** the token gauge as of her last answered message (TokenGauge), so a restart goes on from it */
   gauge?: { ratio: number; margin: number };
   /** Consecutive unproductive choices for this life, independent of the size of the model's history window. */
-  repeatGuard?: { key: string; count: number; lookAt?: string; listeners?: number[]; spoken?: string; heardBy?: string[] };
+  repeatGuard?: { key: string; count: number; stage?: number; conditions?: string; lookAt?: string; listeners?: number[]; spoken?: string; heardBy?: string[] };
 }
 
 export const emptyTrace = (): TraceSaved => ({ v: 1, opening: null, turns: [], dropped: 0, cuts: 0, results: [], mem: emptyMemory() });
@@ -441,6 +441,8 @@ export function readTrace(v: unknown): TraceSaved | null {
   const r = v.repeatGuard;
   const repeatGuard = isObj(r) && typeof r.key === "string" && typeof r.count === "number" && Number.isSafeInteger(r.count) && r.count >= 0
     ? { key: r.key, count: r.count, ...(typeof r.spoken === "string" ? { spoken: r.spoken } : {}),
+        ...(typeof r.stage === "number" ? { stage: r.stage } : {}),
+        ...(typeof r.conditions === "string" ? { conditions: r.conditions } : {}),
         ...(typeof r.lookAt === "string" ? { lookAt: r.lookAt } : {}),
         ...(Array.isArray(r.listeners) ? { listeners: r.listeners.filter((id): id is number => typeof id === "number") } : {}),
         ...(Array.isArray(r.heardBy) ? { heardBy: r.heardBy.filter((id): id is string => typeof id === "string") } : {}) }

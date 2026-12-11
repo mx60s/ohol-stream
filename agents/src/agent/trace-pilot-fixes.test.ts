@@ -478,3 +478,53 @@ test("trace repeat guard resets the same drop after a material change and preser
   assert.equal(F.game.sent.filter((s) => s.startsWith("EMOT ")).length, 5);
   assert.deepEqual(F.events.filter((e) => e.data?.repeatSuppressed).map((e) => [e.data.tool, e.data.consecutive]), [["say", 4]]);
 });
+
+test("trace repeat guard reopens the same physical call on weaning, newly hungry food, or replenished stock", async () => {
+  const run = async (R: TraceRig, change: () => void) => {
+    const apply = R.A.applyTrace.bind(R.agent);
+    R.A.applyTrace = async (d: unknown) => {
+      await apply(d);
+      if (R.calls.length === 3) {
+        assert.equal(R.A.trace.repeatGuard.count, 3);
+        change();
+      }
+      if (R.game.world.currentAge(R.game.world.self!) < 3) R.agent.noteSalient({ reason: "your mother spoke to you", urgent: false, t: Date.now() });
+    };
+    await R.until(() => R.calls.length >= 5, 30_000);
+    assert.equal(R.events.filter((e) => e.data?.repeatSuppressed).length, 0);
+    assert.equal(R.A.trace.turns.slice(0, 4).length, 4);
+    return body(R, 4);
+  };
+  const four = (name: string, args = {}) => [...Array(4).fill(call(name, args)), call("wait")];
+  const child = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 2.5, held: 0, female: true }], food: 6, tiles: [[1, 0, "Gooseberry"]],
+    decisions: four("eat", { target: "Gooseberry" }), over: { traceRepeatGuard: true },
+  });
+  child.game.world.self!.ageRate = 0;
+  const hungry = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: gd.idByName("Gooseberry")!, female: true }], food: 20,
+    decisions: four("eat"), over: { traceRepeatGuard: true },
+  });
+  const stock = (args: Record<string, unknown>) => traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }],
+    decisions: four("use", args), over: { traceRepeatGuard: true },
+  });
+  const [weaned, ate, ...picked] = await Promise.all([
+    run(child, () => {
+      const me = child.game.players.get(1)!;
+      me.age = 3.01;
+      child.game.world.handle({ type: "PU", updates: [(child.game as any).pu(me)] });
+    }),
+    run(hungry, () => {
+      hungry.game.food = 7;
+      hungry.game.world.handle((hungry.game as any).fx());
+    }),
+    ...[stock({ x: 1, y: 0 }), stock({ target: "Stone" })].map((R) => run(R, () => {
+      R.game.setTile(1, 0, gd.idByName("Stone")!);
+      R.game.world.handle((R.game as any).mx(1, 0));
+    })),
+  ]);
+  assert.match(weaned, /you ate (?:the |a )?Gooseberry/i);
+  assert.match(ate, /you ate (?:the |a )?Gooseberry/i);
+  for (const message of picked) assert.match(message, /Hands: Stone/);
+});

@@ -41,7 +41,7 @@ import { search, searchSection, searchSummary, type SearchResult } from "../game
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, shownName, compass, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -68,6 +68,7 @@ export const TRACE_NUDGE_MIN_TURNS = 10;
 /** TRACE_FORMAT: rounds between two pointers to recall after a use that did nothing */
 export const RECALL_POINTER_EVERY = 5;
 /** steps whose try-that-did-nothing others nearby see (go, say, search, wait, remember and the craft macro are not) */
+const TRACE_PHYSICAL = new Set(["go", "use", "drop", "give", "pick_up_baby", "eat", "jump"]);
 const RELAYED_TRIES = new Set(["use", "pick_up", "drop", "swap", "take_out", "give", "feed", "use_on_person"]);
 
 /** Collects who heard each spoken line (see Population). */
@@ -2087,17 +2088,25 @@ export class Agent implements TurnAgent<TurnPlan> {
     let guard: TraceSaved["repeatGuard"];
     if (tr && call) {
       const key = traceCallKey(call);
-      if (call.name === "wait" || tr.repeatGuard?.key !== key) delete tr.repeatGuard;
-      if (call.name !== "wait") {
-        guard = tr.repeatGuard ??= { key, count: 0 };
-        const w = this.world;
-        if (w?.self && call.name === "look") {
+      const action = reply.action as Action | undefined;
+      const tool = action?.type ?? call.name;
+      const w = this.world;
+      const stage = w?.self ? toolStage(w.currentAge(w.self)) : undefined;
+      if (tool === "wait" || tr.repeatGuard?.key !== key || tr.repeatGuard?.stage !== stage) delete tr.repeatGuard;
+      if (tool !== "wait") {
+        guard = tr.repeatGuard ??= { key, count: 0, stage };
+        if (w?.self && action && TRACE_PHYSICAL.has(tool)) {
+          const conditions = this.tracePhysicalConditions(w, action);
+          if (guard.conditions !== conditions) guard.count = 0;
+          guard.conditions = conditions;
+        }
+        if (w?.self && tool === "look") {
           // Being carried to another tile is a different view, including before the child can walk.
           const at = w.posOf(w.self).join(",");
           if (guard.lookAt !== at) guard.count = 0;
           guard.lookAt = at;
         }
-        if (w?.self && call.name === "say") {
+        if (w?.self && tool === "say") {
           const [x, y] = w.posOf(w.self);
           const listeners = [...w.players.values()].filter((p) => {
             const [px, py] = w.posOf(p);
@@ -2145,6 +2154,28 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (reply.extraCalls) this.record("(one action)", "only the first call was done: one tool each turn", false, "Only your first call was done: one tool each turn.");
     const job = this.thinkJob;
     if (job && !job.ended && job.life === this.lifeSeq) await this.thinkOut(job);
+  }
+
+  /** Only locally observed facts that can change the outcome of this particular physical action. */
+  private tracePhysicalConditions(w: World, a: Action): string {
+    const me = w.self!;
+    let tile: [number, number] | null = Number.isFinite(a.x) && Number.isFinite(a.y) ? [a.x!, a.y!] : null;
+    const q = a.target;
+    const heldFood = this.gd.isFood(me.held.id) && (!q || nameMatch(q, this.gd.name(me.held.id)) > 0);
+    if (a.type === "eat" && !heldFood) {
+      const food = this.body!.foodSources();
+      const source = q ? namedFood(food, q, this.gd) : food[0];
+      if (source) tile = [source.x, source.y];
+    }
+    if (q && (!tile || nameMatch(q, this.gd.name(w.objAt(...tile).id)) === 0)) {
+      const target = chooseThing(q, thingsAround(this.viewCtx(w)));
+      if (target.kind === "one") tile = [target.thing.x, target.thing.y];
+    }
+    const who = a.who ?? (a.type === "go" && !tile ? q : undefined);
+    const id = who ? this.targetPerson({ ...a, who }, false, 0, 0) : null;
+    const p = typeof id === "number" ? w.players.get(id) : undefined;
+    return JSON.stringify([stateSig(w, { type: a.type }, tile), w.carrierOf(me)?.id ?? null,
+      a.type === "eat" && w.food >= w.foodCapacity, p ? [p.id, w.posOf(p), w.carrierOf(p)?.id ?? null, toolStage(w.currentAge(p))] : null]);
   }
 
   /** what recall draws on */
@@ -2304,8 +2335,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         const held = me.held.id > 0 && this.gd.isFood(me.held.id) && nameMatch(q, this.gd.name(me.held.id)) > 0;
         if (held) return await b.forage();
         const food = b.foodSources();
-        const fits = (level: number) => food.find((f) => nameMatch(q, this.gd.name(f.id)) === level || nameMatch(q, this.gd.name(f.gives)) === level);
-        const f = fits(2) ?? fits(1);
+        const f = namedFood(food, q, this.gd);
         if (f) return await b.forage(f.x, f.y);
         // a thing of that name that is no food by hand: the body says so, and what food is near
         const ch = chooseThing(q, thingsAround(c));
@@ -2596,7 +2626,7 @@ export class Agent implements TurnAgent<TurnPlan> {
           progressed = !!said && (nameBefore !== (this.world?.self?.name ?? null) || /; (?:this (?:named|exiled|redeemed) |you now follow |it was written on |the order went to your )/.test(suffix));
         } else if (action.type === "emote") progressed = result.startsWith("you made the ");
         else if (action.type === "jump") progressed = result === "wiggled out of their arms";
-        else if (["go", "use", "drop", "give", "pick_up_baby", "eat"].includes(action.type)) {
+        else if (TRACE_PHYSICAL.has(action.type)) {
           const after = this.actionData(before);
           const moved = !!before.from && !!after.to && (before.from[0] !== after.to[0] || before.from[1] !== after.to[1]);
           // A body receipt can change a tile/container or feed someone while leaving our hands and position unchanged.
@@ -3805,6 +3835,12 @@ interface PhraseBefore {
 
 /** first steps kept for the cycle check: enough for three rounds of a 3-step cycle */
 const CYCLE_TRAIL = 9;
+
+/** A named edible or the plant that yields it, in the same order as the actual eat tool. */
+function namedFood(sources: ReturnType<Body["foodSources"]>, q: string, gd: GameData) {
+  const fits = (level: number) => sources.find((f) => nameMatch(q, gd.name(f.id)) === level || nameMatch(q, gd.name(f.gives)) === level);
+  return fits(2) ?? fits(1);
+}
 
 /**
  * What a step leaves behind, for the cycle check: what the agent holds, where it stands, and what lies on the tile the
