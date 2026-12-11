@@ -4,7 +4,7 @@
 import { Connection } from "../protocol/connection.ts";
 import { parseMessage } from "../protocol/messages.ts";
 import { World, GraveBook, EMOTE_WORDS, homesickNotice, type Heard, type Player, type SeenEvent, type TriedNothing } from "../game/world.ts";
-import { Body } from "../game/body.ts";
+import { Body, sayLimit } from "../game/body.ts";
 import type { GameData } from "../game/gameData.ts";
 import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
 import { nurses, trackBabyCare } from "./babycare.ts";
@@ -435,8 +435,12 @@ export function thinkRequestOptions(cfg: Pick<Config, "llmReasoningStyle" | "thi
  * reply-sized budget, the tools, and the fields that guarantee one well-formed call (trace.ts traceRequest). A 400 is a
  * failure: the grammar is never dropped for a retry.
  */
-export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought">>, tools: ToolDef[]): ChatOptions {
-  const req = traceRequest(tools, { toolChoice: cfg.traceToolChoice === "auto" ? "auto" : "none", thought: cfg.traceThought === "arg" ? "arg" : cfg.traceThought === "required" ? "required" : "text" });
+export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought">>, tools: ToolDef[], age?: number): ChatOptions {
+  const req = traceRequest(tools, {
+    toolChoice: cfg.traceToolChoice === "auto" ? "auto" : "none",
+    thought: cfg.traceThought === "arg" || cfg.traceThought === "required" ? cfg.traceThought : "text",
+    speechCap: age === undefined ? undefined : sayLimit(age),
+  });
   return { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: { ...(cfg.llmReasoningStyle === "vllm" ? { chat_template_kwargs: { enable_thinking: false } } : {}), ...req } };
 }
 
@@ -1922,16 +1926,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     return cut;
   }
 
-  private traceCallOptions(tools: ToolDef[]): ChatOptions {
-    return traceCallOptions(this.cfg, tools);
-  }
-
   /** the tools offered now, the system prompt, and how the conversation goes on the wire */
   private traceSetup(world: World) {
     const thoughtArg = this.cfg.traceThought === "arg";
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
-    const tools = traceTools({ age: world.currentAge(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
-    return { tools, system: traceSystem(this.cfg.traceThought), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg } };
+    const age = world.currentAge(world.self!);
+    const tools = traceTools({ age, thinkTurns: t ? t.turns : null, thoughtArg });
+    return { age, tools, system: traceSystem(this.cfg.traceThought), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg } };
   }
 
   /**
@@ -1949,14 +1950,14 @@ export class Agent implements TurnAgent<TurnPlan> {
     const draft = this.traceDraft(world, consumed, hint);
     const obsBuiltAt = Date.now();
     this.seen = seenSnapshot(world, world.now());
-    const { tools, system, wire } = this.traceSetup(world);
+    const { age, tools, system, wire } = this.traceSetup(world);
     // TRACE_WIRE=native: the same conversation as native tool messages (trace.ts traceNativeMessages); `messages` stays
     // the canonical text form, which is what is kept and logged
     const native = this.cfg.traceWire === "native";
     const cache = this.cfg.llmPromptCache ?? true;
     // TRACE_NATIVE_TOOL_CHOICE=required: the request requires a tool call, until the provider has refused that once
     const forced = native && this.cfg.traceNativeToolChoice === "required" && !this.traceForcedRefused;
-    let base: ChatOptions = native ? { maxTokens: this.cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools, forced ? "required" : "auto") } : this.traceCallOptions(tools);
+    let base: ChatOptions = native ? { maxTokens: this.cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools, forced ? "required" : "auto") } : traceCallOptions(this.cfg, tools, age);
     const withWire = (): ChatOptions => (native ? { ...base, wire: traceNativeMessages(system, tr, draft.text, { cache }) } : base);
     // the token budget: the window is cut ahead of time whenever this request plus its reply would not fit the model's
     // context (LLM_MAX_MODEL_LEN), so the server never has to refuse it or cut the reply short
@@ -2028,7 +2029,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
-      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: this.traceField(),
+      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: this.traceField(), decisionAge: age,
       observation: draft.text, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),

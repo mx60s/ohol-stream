@@ -111,7 +111,7 @@ export function toolStage(age: number): number {
  * vLLM 0.34.0 compiles it with xgrammar (response_format type "structural_tag"). The call's text is exactly what
  * Qwen3's chat template writes for an assistant tool call, so history re-renders to the same tokens.
  */
-export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false): Record<string, unknown> {
+export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false, speechCap?: number): Record<string, unknown> {
   return {
     type: "structural_tag",
     format: {
@@ -120,12 +120,20 @@ export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false): 
         { type: "regex", pattern: thoughtRequired ? `[^<\\n \\t][^<\\n]{0,${TRACE_THOUGHT_CHARS - 1}}\\n` : `([^<\\n]{1,${TRACE_THOUGHT_CHARS}}\\n)?` },
         {
           type: "tags_with_separator", separator: "", at_least_one: true, stop_after_first: true,
-          tags: tools.map((t) => ({
-            type: "tag",
-            begin: `<tool_call>\n{"name": "${t.function.name}", "arguments": `,
-            content: { type: "json_schema", json_schema: t.function.parameters },
-            end: "}\n</tool_call>",
-          })),
+          tags: tools.map((t) => {
+            const schema = t.function.parameters;
+            // The native client's composition field stops accepting letters at this age's limit.
+            // Keep the model-visible tool description and the recorded conversation identical.
+            const parameters = t.function.name === "say" && speechCap !== undefined
+              ? { ...schema, properties: { ...schema.properties, text: { ...schema.properties.text, maxLength: speechCap } } }
+              : schema;
+            return {
+              type: "tag",
+              begin: `<tool_call>\n{"name": "${t.function.name}", "arguments": `,
+              content: { type: "json_schema", json_schema: parameters },
+              end: "}\n</tool_call>",
+            };
+          }),
         },
       ],
     },
@@ -141,14 +149,14 @@ export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false): 
  * - arg (TRACE_THOUGHT=arg): the server's own guarantee, tool_choice "required" with one call; no free text can come
  *   before the call, so the thought is the first argument of every tool. Needs the server's tool flags.
  */
-export function traceRequest(tools: ToolDef[], o: { toolChoice: "none" | "auto"; thought: "text" | "arg" | "required" }): Record<string, unknown> {
+export function traceRequest(tools: ToolDef[], o: { toolChoice: "none" | "auto"; thought: "text" | "arg" | "required"; speechCap?: number }): Record<string, unknown> {
   if (o.thought === "arg") {
     return {
       tools: tools.map((t) => ({ ...t, function: { ...t.function, strict: true, parameters: { ...t.function.parameters, additionalProperties: false } } })),
       tool_choice: "required", parallel_tool_calls: false,
     };
   }
-  return { tools, tool_choice: o.toolChoice, parallel_tool_calls: false, response_format: traceResponseFormat(tools, o.thought === "required") };
+  return { tools, tool_choice: o.toolChoice, parallel_tool_calls: false, response_format: traceResponseFormat(tools, o.thought === "required", o.speechCap) };
 }
 
 /** TRACE_THOUGHT=required: why a reply whose call came without a thought is not used (the turn is lost, as for any unreadable reply) */

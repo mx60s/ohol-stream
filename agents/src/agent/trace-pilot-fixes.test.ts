@@ -4,6 +4,7 @@
 // and three smaller things (the scheduled nudge on a first turn, go with a name and x,y, the adapters record).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { sayLimit } from "../game/body.ts";
 import { GameData } from "../game/gameData.ts";
 import { sideModel, sideModelOptions, traceCallOptions, traceProbeRequest, TRACE_NUDGE_MIN_TURNS } from "./agent.ts";
 import { controlReason } from "./router.ts";
@@ -37,6 +38,27 @@ function lena(decisions: Parameters<typeof traceRig>[0]["decisions"], over: Reco
 }
 const body = (R: TraceRig, i: number) => R.world(i).replace(/^<tool_response>\n|\n<\/tool_response>$/g, "");
 const res = (text: string): LlmResult => ({ text, finishReason: "stop", completionTokens: 20, promptTokens: 100, costUsd: 0, latencyMs: 1 }) as unknown as LlmResult;
+
+test("speech composition uses the current age and changes only the hidden say argument", async () => {
+  const cfg = { traceThought: "required" } as const;
+  for (const age of [0, 2.99, 3, 5.99, 8, 9, 15.99, 16, 18, 21.99, 22, 59.99]) {
+    const tools = traceTools({ age, thinkTurns: 6 });
+    const stock = traceCallOptions(cfg, tools);
+    const bounded = traceCallOptions(cfg, tools, age);
+    const tags = (bounded.extra as any).response_format.format.elements[1].tags;
+    const speech = tags.find((t: {begin: string}) => t.begin.includes('"name": "say"')).content.json_schema;
+    assert.equal(speech.properties.text.maxLength, sayLimit(age));
+    delete speech.properties.text.maxLength;
+    assert.deepEqual(bounded, stock);
+    assert.ok(!JSON.stringify(tools).includes("maxLength"));
+  }
+  const R = lena([call("say", { text: "HI" }, "I will say hello."), call("look", {}, "I will look around.")], cfg);
+  await R.until(() => R.lines.some((line) => line.reply?.includes("HI")));
+  const line = R.lines.find((line) => line.reply?.includes("HI"))!;
+  assert.ok(line.decisionAge >= 23 && line.decisionAge < 24);
+  assert.deepEqual(R.calls[0].opts.extra, traceCallOptions({ ...traceCfg, ...cfg } as never,
+      traceTools({ age: line.decisionAge, thinkTurns: 6 }), line.decisionAge).extra);
+});
 
 // --- 1. a required thought
 

@@ -105,10 +105,11 @@ export function traceProblems(r: LlmResult, c: Pick<Config, "llmReplyMaxTokens">
  * TRACE_FORMAT=1: the agents' requests for a small real situation, as agent.ts sends them: the opening message alone,
  * and a second turn (the opening, a call, its result), so both the first request and one with history are tried.
  */
-export function traceProbe(cfg: Config): { tools: ToolDef[]; system: string; first: ChatMessage[]; second: ChatMessage[]; opening: string } {
+export function traceProbe(cfg: Config): { age: number; tools: ToolDef[]; system: string; first: ChatMessage[]; second: ChatMessage[]; opening: string } {
   const gd = new GameData();
   const g = new FakeGame(gd, 1, 0);
-  g.addPlayer({ id: 1, x: 0, y: 0, age: 21, held: 0, female: true });
+  const age = 21;
+  g.addPlayer({ id: 1, x: 0, y: 0, age, held: 0, female: true });
   g.addPlayer({ id: 2, x: 1, y: 0, age: 0.5, held: 0, female: false, motherId: 1 });
   for (const [x, y, name] of [[2, 1, "Wild Gooseberry Bush"], [-1, 3, "Big Hard Rock"], [0, 1, "Stone"]] as const) {
     const id = gd.idByName(name);
@@ -120,13 +121,13 @@ export function traceProbe(cfg: Config): { tools: ToolDef[]; system: string; fir
   const c = { w, gd, pv: new PeopleView(w, gd, null, undefined, false, true), clock: turnClock(cfg) };
   const t = thinkPromptOptions(cfg);
   const thoughtArg = cfg.traceThought === "arg";
-  const tools = traceTools({ age: 21, thinkTurns: t ? t.turns : null, thoughtArg });
+  const tools = traceTools({ age, thinkTurns: t ? t.turns : null, thoughtArg });
   const system = traceSystem(cfg.traceThought);
   const opening = `${identityText(c)}\n${lookText(c)}\n\n${statusLine(c)}`;
   const result = "You picked up the Stone.\n\nHands: Stone. Food: 9 of 20. Heat: comfortable.";
   const first: ChatMessage[] = [{ role: "system", content: system }, { role: "user", content: opening }];
   const second: ChatMessage[] = [...first, { role: "assistant", content: callText({ thought: "The Stone is right there. I will pick it up.", name: "use", args: { target: "Stone" } }, thoughtArg) }, { role: "user", content: cfg.traceToolResponse === false ? result : `<tool_response>\n${result}\n</tool_response>` }];
-  return { tools, system, first, second, opening };
+  return { age, tools, system, first, second, opening };
 }
 
 /** the agents' prompt for a small real situation: their system prompt and an observation built by observe.ts */
@@ -236,8 +237,8 @@ async function main() {
       const tp = cfg.traceFormat ? traceProbe(cfg) : null;
       if (tp) {
         // TRACE_FORMAT=1: the calls the agents make are tool calls under a grammar (docs/trace-format.md "Talking to the model")
-        await run("trace decision (opening)", (llm, deadline) => llm.chat(tp.first, { ...traceCallOptions(cfg, tp.tools), deadline }), (r) => traceProblems(r, cfg, tp.tools));
-        await run("trace decision (with history)", (llm, deadline) => llm.chat(tp.second, { ...traceCallOptions(cfg, tp.tools), deadline }), (r) => traceProblems(r, cfg, tp.tools));
+        await run("trace decision (opening)", (llm, deadline) => llm.chat(tp.first, { ...traceCallOptions(cfg, tp.tools, tp.age), deadline }), (r) => traceProblems(r, cfg, tp.tools));
+        await run("trace decision (with history)", (llm, deadline) => llm.chat(tp.second, { ...traceCallOptions(cfg, tp.tools, tp.age), deadline }), (r) => traceProblems(r, cfg, tp.tools));
         if (t) {
           const ask = `You are thinking. Your body stands still.\n\nYou have saved nothing yet.\n\nYou have no goal.\n\n${tp.opening}\n\n${thinkSuffix(t)}`;
           const think: ChatMessage[] = [...tp.first, { role: "assistant", content: callText({ thought: "I need a plan.", name: "think", args: {} }, cfg.traceThought === "arg") }, { role: "user", content: cfg.traceToolResponse === false ? ask : `<tool_response>\n${ask}\n</tool_response>` }];
