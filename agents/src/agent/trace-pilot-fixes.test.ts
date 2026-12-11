@@ -509,7 +509,12 @@ test("trace repeat guard reopens the same physical call on weaning, newly hungry
     gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }],
     decisions: four("use", args), over: { traceRepeatGuard: true },
   });
-  const [weaned, ate, ...picked] = await Promise.all([
+  const carried = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 2, held: 0, motherId: 2, female: true }, { id: 2, x: 0, y: 0, age: 25, held: -1, female: true }],
+    decisions: four("go", { x: 2, y: 0 }), over: { traceRepeatGuard: true },
+  });
+  carried.game.world.self!.ageRate = 0;
+  const [weaned, ate, walked, ...picked] = await Promise.all([
     run(child, () => {
       const me = child.game.players.get(1)!;
       me.age = 3.01;
@@ -519,6 +524,11 @@ test("trace repeat guard reopens the same physical call on weaning, newly hungry
       hungry.game.food = 7;
       hungry.game.world.handle((hungry.game as any).fx());
     }),
+    run(carried, () => {
+      const mother = carried.game.players.get(2)!;
+      mother.held = 0;
+      carried.game.world.handle({ type: "PU", updates: [(carried.game as any).pu(mother)] });
+    }),
     ...[stock({ x: 1, y: 0 }), stock({ target: "Stone" })].map((R) => run(R, () => {
       R.game.setTile(1, 0, gd.idByName("Stone")!);
       R.game.world.handle((R.game as any).mx(1, 0));
@@ -526,5 +536,7 @@ test("trace repeat guard reopens the same physical call on weaning, newly hungry
   ]);
   assert.match(weaned, /you ate (?:the |a )?Gooseberry/i);
   assert.match(ate, /you ate (?:the |a )?Gooseberry/i);
+  assert.deepEqual(carried.game.world.posOf(carried.game.world.self!), [2, 0]);
+  assert.match(walked, /walked|arrived|reached/i);
   for (const message of picked) assert.match(message, /Hands: Stone/);
 });
