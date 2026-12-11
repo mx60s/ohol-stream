@@ -742,6 +742,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.ok(RESUME_FIELDS.includes("exclusiveActions"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, exclusiveActions: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, exclusiveActions: true }, false).problems[0], /exclusiveActions false/);
+  assert.ok(RESUME_FIELDS.includes("traceRepeatGuard"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceRepeatGuard: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceRepeatGuard: true }, false).problems[0], /traceRepeatGuard false/);
   assert.ok(RESUME_FIELDS.includes("memoryYearThinking"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, memoryYearThinking: true }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, memoryYearThinking: false }, false).problems[0], /memoryYearThinking true; the settings now say false/);

@@ -28,7 +28,7 @@ import { isHungryBabyCry } from "./salience.ts";
 export const BABY_CRY_HELD_RESULT = "not said: you were being nursed";
 import { nearDuplicate } from "./kept.ts";
 import { trimObservation } from "./trims.ts";
-import { decisionQuestion, foodBonusOf, REMEMBER_TEXT, systemPromptFor, thinkPromptOptions, thinkSuffix, THINK_TEXT } from "./prompt.ts";
+import { decisionQuestion, foodBonusOf, SPEECH_RADIUS_TILES, REMEMBER_TEXT, systemPromptFor, thinkPromptOptions, thinkSuffix, THINK_TEXT } from "./prompt.ts";
 import { firstNameKey, mergeSurnames, namingMissNote, namingSayAfterStep, reviewSpeech, surnameOf, type NamingContext } from "./naming.ts";
 import { parseReply, parseExclusiveReply, parseRemember, parseForget, checkActions, checkExclusiveAction, sanitizeAction, ONE_ACTION_TEXT, type Action } from "./reply.ts";
 import { parseIssue } from "./tester.ts";
@@ -41,7 +41,7 @@ import { search, searchSection, searchSummary, type SearchResult } from "../game
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, shownName, compass, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -962,6 +962,13 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** emit an event attributed to this agent's current character */
   emit(kind: Parameters<EventLog["emitEvent"]>[0], text: string, data?: Record<string, unknown>) {
+    // The population collects real server speech receipts, including the agents who heard this utterance.
+    const guard = this.cfg.traceRepeatGuard && this.trace?.repeatGuard;
+    if (kind === "say" && guard && data && data.playerId === this.world?.selfId && guard.spoken === text && Array.isArray(data.heardBy)) {
+      const hearers = data.heardBy.filter((id): id is string => typeof id === "string");
+      if (guard.heardBy && hearers.some((id) => !guard.heardBy!.includes(id))) guard.count = 0;
+      guard.heardBy = [...new Set([...(guard.heardBy ?? []), ...hearers])];
+    }
     this.ev(kind, text, data);
   }
 
@@ -2062,6 +2069,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   /** Apply a trace decision: the thought, then the one call (goal and memory calls need no body step). */
   private async applyTrace(d: Decision) {
     if (d.kind === "unparseable") {
+      if (this.cfg.traceRepeatGuard && this.trace) delete this.trace.repeatGuard;
       this.repeatRun = null;
       this.cycleTrail = [];
       const cut = d.cut ? "; it was cut off: keep it short" : "";
@@ -2073,7 +2081,45 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.decisionTrimmed = !!d.trimmed;
     const at = d.obsWorldT ?? this.world?.now() ?? Date.now();
     this.applyThought(cleanText(reply.thought, 400), at, true);
+    // traceCommit kept the actual chosen call, before trace target resolution can modify the action's coordinates.
+    const tr = this.cfg.traceRepeatGuard ? this.trace : null;
+    const call = tr?.turns.at(-1);
+    let guard: TraceSaved["repeatGuard"];
+    if (tr && call) {
+      const key = traceCallKey(call);
+      if (call.name === "wait" || tr.repeatGuard?.key !== key) delete tr.repeatGuard;
+      if (call.name !== "wait") {
+        guard = tr.repeatGuard ??= { key, count: 0 };
+        const w = this.world;
+        if (w?.self && call.name === "look") {
+          // Being carried to another tile is a different view, including before the child can walk.
+          const at = w.posOf(w.self).join(",");
+          if (guard.lookAt !== at) guard.count = 0;
+          guard.lookAt = at;
+        }
+        if (w?.self && call.name === "say") {
+          const [x, y] = w.posOf(w.self);
+          const listeners = [...w.players.values()].filter((p) => {
+            const [px, py] = w.posOf(p);
+            return p.id !== w.selfId && Math.hypot(px - x, py - y) <= SPEECH_RADIUS_TILES;
+          }).map((p) => p.id);
+          // A new person in earshot can receive these words for the first time. A direct reply also reopens the exchange.
+          if (listeners.some((id) => !guard!.listeners?.includes(id)) ||
+              d.consumed?.some((s) => s.addressed && /said your name|spoke to you/.test(s.reason))) guard.count = 0;
+          guard.listeners = listeners;
+        }
+        if (guard.count >= 3) {
+          guard.count++;
+          this.lastAction = reply.action ? describeAction(reply.action) : call.name;
+          this.record(this.lastAction, TRACE_REPEAT_NOTICE, true, TRACE_REPEAT_NOTICE);
+          this.ev("system", TRACE_REPEAT_NOTICE, { repeatSuppressed: true, tool: call.name, args: call.args, consecutive: guard.count, ...this.roundField() });
+          if (reply.extraCalls) this.record("(one action)", "only one call is considered per turn", false, "Only one call is considered per turn.");
+          return;
+        }
+      }
+    }
     if (typeof reply.invalid === "string") {
+      if (guard) guard.count++;
       this.repeatRun = null;
       this.cycleTrail = [];
       this.record("(no valid action)", reply.invalid);
@@ -2082,17 +2128,20 @@ export class Agent implements TurnAgent<TurnPlan> {
       return;
     }
     const a = reply.action as Action;
+    let progressed: boolean;
     if (a.type === "goal" || a.type === "remember") {
       this.repeatRun = null;
       this.cycleTrail = [];
       this.lastAction = describeAction(a);
       if (a.type === "goal") {
         const goalChanged = this.applyGoal(a.text!, at);
+        progressed = goalChanged;
         const result = goalChanged ? "goal set" : "already your goal";
         this.record(this.lastAction, result, false);
         this.ev("action", `${this.lastAction} -> ${result}`, { action: a, goalChanged });
-      } else this.applyRemember({ texts: [a.text!], unusable: false }, at);
-    } else await this.runSteps([a], [], d.obsBuiltAt);
+      } else progressed = this.applyRemember({ texts: [a.text!], unusable: false }, at);
+    } else progressed = await this.runSteps([a], [], d.obsBuiltAt);
+    if (guard) guard.count = progressed ? 0 : guard.count + 1;
     if (reply.extraCalls) this.record("(one action)", "only the first call was done: one tool each turn", false, "Only your first call was done: one tool each turn.");
     const job = this.thinkJob;
     if (job && !job.ended && job.life === this.lifeSeq) await this.thinkOut(job);
@@ -2444,6 +2493,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** a reply's "remember": kept verbatim in THINGS YOU CHOSE TO REMEMBER (kept.ts), each with its own result line */
   private applyRemember(remembered: { texts: string[]; unusable: boolean }, madeAt: number) {
+    let changed = false;
     if (remembered.unusable) {
       // never dropped silently: what wasn't text is reported like an empty entry
       this.record("remember", "not kept: no words to keep", false);
@@ -2452,6 +2502,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     for (const remember of remembered.texts) {
       const dedup = !!this.cfg.rememberDedup;
       const r = this.kept.remember(remember, madeAt, dedup);
+      if (r.kind === "kept" || r.kind === "updated") changed = true;
       // REMEMBER_DEDUP=1: a near-duplicate replaces the note it is like, and a full list says only that the oldest went
       let result = r.kind === "already" ? REMEMBER_TEXT.already : r.kind === "empty" ? "not kept: no words to keep" : r.kind === "updated" ? REMEMBER_TEXT.updated
         : r.dropped != null ? (dedup ? REMEMBER_TEXT.droppedOldest : `kept; you forgot the oldest: "${r.dropped}"`) : "kept";
@@ -2460,10 +2511,14 @@ export class Agent implements TurnAgent<TurnPlan> {
       // a name stated for someone in view ("the woman with the red rose is LIRA"): this character's own name for them
       const pv = this.people();
       const named = pv ? rememberedName(remember, pv) : null;
-      if (named && this.acq.learn(named.id, named.name, true)) result += `; you'll know ${named.who} as ${named.name}`;
+      if (named && this.acq.learn(named.id, named.name, true)) {
+        result += `; you'll know ${named.who} as ${named.name}`;
+        changed = true;
+      }
       this.record(`remember "${remember}"`, result, false);
       this.ev("action", `remember "${remember}" -> ${result}`, { remember, ...(r.kind === "kept" && r.dropped != null ? { dropped: r.dropped } : {}), ...(r.kind === "updated" ? { replaced: r.old, note: r.index } : {}) });
     }
+    return changed;
   }
 
   /**
@@ -2475,6 +2530,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   private async runSteps(steps: Action[], notes: string[] = [], obsBuiltAt = Date.now(), deferredSay?: { after: number; say: string }) {
     const listStart = Date.now();
     const n = steps.length;
+    let progressed = false;
     // the connection this list runs on: a drop ends it (the drop is told to the agent once, in playLife: listCut), and
     // after a reconnect it never runs on the new connection
     const gen = this.lifeSeq;
@@ -2503,6 +2559,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       const desc = describeAction(action);
       this.lastAction = desc;
       const before = this.actionContext();
+      const guard = this.cfg.traceRepeatGuard && this.trace?.repeatGuard;
+      const nameBefore = guard && action.type === "say" ? this.world?.self?.name ?? null : null;
       const babyBefore = this.heldBaby();
       const startedAt = this.startAction();
       this.stepNow = action.type;
@@ -2526,7 +2584,26 @@ export class Agent implements TurnAgent<TurnPlan> {
       // a thinking turn started (always the last step): recorded when it ends
       if (this.thinkStartedNow) {
         this.thinkStartedNow = false;
+        progressed = true;
         break;
+      }
+      if (guard) {
+        if (action.type === "say") {
+          const said = /^said "([^"]*)"/.exec(result);
+          guard.spoken = said?.[1];
+          // Only inspect the receipt after the quotation, never the model's own description of a success.
+          const suffix = said ? result.slice(said[0].length) : "";
+          progressed = !!said && (nameBefore !== (this.world?.self?.name ?? null) || /; (?:this (?:named|exiled|redeemed) |you now follow |it was written on |the order went to your )/.test(suffix));
+        } else if (action.type === "emote") progressed = result.startsWith("you made the ");
+        else if (action.type === "jump") progressed = result === "wiggled out of their arms";
+        else if (["go", "use", "drop", "give", "pick_up_baby", "eat"].includes(action.type)) {
+          const after = this.actionData(before);
+          const moved = !!before.from && !!after.to && (before.from[0] !== after.to[0] || before.from[1] !== after.to[1]);
+          // A body receipt can change a tile/container or feed someone while leaving our hands and position unchanged.
+          progressed = moved || before.heldBefore !== after.heldAfter ||
+            /^(?:use|drop|swap|take out|use on self): (?:tile |holding )|^ate .+; food |^gave\/used |^put .+ down next to |^picked up |^you put on the /.test(result);
+        }
+        // look and recall only read; a refused think only reports why it did not start.
       }
       // TRACE_FORMAT: a say with the words of her previous say, that did nothing but be heard: told as "again", and counted
       // as a step that changed nothing (noteRepeat)
@@ -2598,11 +2675,12 @@ export class Agent implements TurnAgent<TurnPlan> {
         break;
       }
     }
-    if (this.lifeSeq !== gen || lost()) return;
+    if (this.lifeSeq !== gen || lost()) return false;
     // the list stopped before the pickup: still say it
     await sayDeferred();
     for (const note of notes) this.record(this.cfg.actionList === false ? ONE_ACTION_TEXT.label : "(actions list)", note);
     if (!this.stopped) this.stepsLeft = [];
+    return progressed;
   }
 
   // --- life stages (LIFE_STAGES=1; lifestages.ts)

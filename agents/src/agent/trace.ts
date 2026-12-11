@@ -172,6 +172,15 @@ export interface TraceCall {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
+/** A literal model choice. JSON object order and the optional private thought do not identify an action. */
+export function traceCallKey(call: Pick<TraceCall, "name" | "args">): string {
+  const { thought: _thought, ...args } = call.args;
+  return JSON.stringify([call.name, args], (_, v) =>
+    isObj(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+}
+
+export const TRACE_REPEAT_NOTICE = "You already tried that exact action three times without a change. This repeat was skipped. Choose a different action.";
+
 /** the first balanced {...} in `s` from index `from` (strings and escapes respected), or null */
 function firstObject(s: string, from = 0): string | null {
   const start = s.indexOf("{", from);
@@ -411,6 +420,8 @@ export interface TraceSaved {
   mem: TraceMemory;
   /** the token gauge as of her last answered message (TokenGauge), so a restart goes on from it */
   gauge?: { ratio: number; margin: number };
+  /** Consecutive unproductive choices for this life, independent of the size of the model's history window. */
+  repeatGuard?: { key: string; count: number; lookAt?: string; listeners?: number[]; spoken?: string; heardBy?: string[] };
 }
 
 export const emptyTrace = (): TraceSaved => ({ v: 1, opening: null, turns: [], dropped: 0, cuts: 0, results: [], mem: emptyMemory() });
@@ -427,7 +438,14 @@ export function readTrace(v: unknown): TraceSaved | null {
   if (turns.slice(0, -1).some((t) => t.world == null)) return null;
   const results = Array.isArray(v.results) ? v.results.filter((x): x is string => typeof x === "string") : [];
   const g = isObj(v.gauge) && Number(v.gauge.ratio) > 0 && Number(v.gauge.margin) > 0 ? { gauge: { ratio: Math.min(0.6, Math.max(0.15, Number(v.gauge.ratio))), margin: Math.min(1.5, Math.max(1.03, Number(v.gauge.margin))) } } : {};
-  return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g };
+  const r = v.repeatGuard;
+  const repeatGuard = isObj(r) && typeof r.key === "string" && typeof r.count === "number" && Number.isSafeInteger(r.count) && r.count >= 0
+    ? { key: r.key, count: r.count, ...(typeof r.spoken === "string" ? { spoken: r.spoken } : {}),
+        ...(typeof r.lookAt === "string" ? { lookAt: r.lookAt } : {}),
+        ...(Array.isArray(r.listeners) ? { listeners: r.listeners.filter((id): id is number => typeof id === "number") } : {}),
+        ...(Array.isArray(r.heardBy) ? { heardBy: r.heardBy.filter((id): id is string => typeof id === "string") } : {}) }
+    : undefined;
+  return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g, ...(repeatGuard ? { repeatGuard } : {}) };
 }
 
 /** "Your earlier years:" as the opening and recall show it ("" when there are none) */

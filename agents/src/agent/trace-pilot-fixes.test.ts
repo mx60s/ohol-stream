@@ -8,7 +8,7 @@ import { sayLimit } from "../game/body.ts";
 import { GameData } from "../game/gameData.ts";
 import { sideModel, sideModelOptions, traceCallOptions, traceProbeRequest, TRACE_NUDGE_MIN_TURNS } from "./agent.ts";
 import { controlReason } from "./router.ts";
-import { emptyTrace, saidAgain, sayKey, thoughtJustNow, traceRequest, traceResponseFormat, traceSystem, traceTools, TRACE_NO_THOUGHT, TRACE_SYSTEM, TRACE_SYSTEM_THOUGHT_REQUIRED } from "./trace.ts";
+import { emptyTrace, readTrace, traceCallKey, TRACE_REPEAT_NOTICE, saidAgain, sayKey, thoughtJustNow, traceRequest, traceResponseFormat, traceSystem, traceTools, TRACE_NO_THOUGHT, TRACE_SYSTEM, TRACE_SYSTEM_THOUGHT_REQUIRED } from "./trace.ts";
 import { resultText } from "./traceview.ts";
 import { reviewSpeech } from "./naming.ts";
 import { traceProbe, traceProblems } from "../tools/mode-probe.ts";
@@ -368,4 +368,113 @@ test("adapters.jsonl: a control-arm life on a served model that is not 'base' is
   assert.equal(controlReason(false, "base"), "control arm, no control adapter: plain base");
   assert.equal(controlReason(false, "trace-p150"), 'control arm, no control adapter: LLM_MODEL=trace-p150, a served model other than "base"');
   assert.equal(controlReason(true, "concise"), "control arm");
+});
+
+test("trace repeat guard suppresses the fourth and fifth look before dispatch and sends the real alert and status", async () => {
+  const looks = Array.from({ length: 5 }, (_, i) => call("look", {}, `Thought ${i + 1}.`));
+  const R = lena([...looks, call("recall"), call("look"), call("wait")], { traceRepeatGuard: true });
+  const execute = R.A.traceExecute.bind(R.agent);
+  let executedLooks = 0;
+  R.A.traceExecute = (action: { type: string }) => {
+    if (action.type === "look") executedLooks++;
+    return execute(action);
+  };
+  const apply = R.A.applyTrace.bind(R.agent);
+  R.A.applyTrace = async (d: unknown) => {
+    await apply(d);
+    if (R.calls.length === 3) R.A.trace = readTrace(JSON.parse(JSON.stringify(R.A.trace)));
+    if (R.calls.length === 4) R.game.world.handle({ type: "PS", says: [{ id: 3, isCurse: false, text: "F" }] } as never);
+  };
+  await R.until(() => R.calls.length >= 8);
+  assert.equal(executedLooks, 4);
+  for (const i of [1, 2, 3, 7]) assert.match(body(R, i), /^You are at .+\nPeople:/m);
+  for (const i of [4, 5]) {
+    const wire = R.world(i);
+    assert.ok(wire.startsWith(`<tool_response>\n${TRACE_REPEAT_NOTICE}`));
+    assert.match(wire, /Hands: empty\. Food: \d+ of \d+\. Heat: .*\n<\/tool_response>$/);
+    assert.doesNotMatch(wire, /You are at|People:|Stone|Thought \d/);
+    assert.ok(R.calls[i].messages.at(-2)!.content?.includes(call("look", {}, `Thought ${i}.`)));
+  }
+  assert.match(body(R, 4), /your baby .*crying for food/i);
+  assert.deepEqual(R.events.filter((e) => e.data?.repeatSuppressed).map((e) => [e.data.tool, e.data.consecutive]), [["look", 4], ["look", 5]]);
+  assert.equal(R.thinkCalls.length, 0);
+});
+
+test("trace repeat guard leaves waits alone, counts failed actions, and resets after real material or memory changes", async () => {
+  const go = (i: number) => call("go", i % 2 ? { y: 0, x: 0 } : { x: 0, y: 0 });
+  const note = call("remember", { text: "Meet at the Stone." });
+  const R = lena([
+    ...Array(5).fill(call("wait", { turns: 1 })),
+    ...Array.from({ length: 4 }, (_, i) => go(i)),
+    ...Array(4).fill(call("drop")),
+    ...Array(5).fill(note),
+    call("use", { target: "Stone" }), call("drop"), call("wait"),
+  ], { traceRepeatGuard: true });
+  await R.until(() => R.calls.length >= 21, 30_000);
+  assert.deepEqual(R.events.filter((e) => e.data?.repeatSuppressed).map((e) => [e.data.tool, e.data.consecutive]), [["go", 4], ["drop", 4], ["remember", 4]]);
+  assert.match(body(R, 14), /^Saved\./);
+  assert.match(body(R, 19), /Hands: Stone/);
+  assert.match(body(R, 20), /Hands: empty/);
+  assert.deepEqual(traceCallKey({ name: "go", args: { x: 1, y: 3, thought: "new" } }), traceCallKey({ name: "go", args: { y: 3, x: 1 } }));
+  assert.notEqual(traceCallKey({ name: "go", args: { x: 1 } }), traceCallKey({ name: "go", args: { x: 2 } }));
+  assert.equal(emptyTrace().repeatGuard, undefined);
+});
+
+test("trace repeat guard permits a look from a carried baby's new tile and starts fresh in an independent life", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 1, held: 0, motherId: 2, female: false }, { id: 2, x: 0, y: 0, age: 24, held: -1, female: true }],
+    decisions: [...Array(7).fill(call("look")), call("wait")], over: { traceRepeatGuard: true },
+  });
+  const apply = R.A.applyTrace.bind(R.agent);
+  R.A.applyTrace = async (d: unknown) => {
+    await apply(d);
+    if (R.calls.length === 3) R.game.world.players.get(2)!.x = 4;
+    R.agent.noteSalient({ reason: "your mother spoke to you", urgent: false, t: Date.now() });
+  };
+  await R.until(() => R.calls.length >= 8, 35_000);
+  assert.match(body(R, 4), /You are at \(4, 0\)/);
+  assert.deepEqual(R.events.filter((e) => e.data?.repeatSuppressed).map((e) => e.data.consecutive), [4]);
+  const off = lena([...Array(5).fill(call("look")), call("wait")]);
+  await off.until(() => off.calls.length >= 6);
+  assert.equal(off.events.filter((e) => e.data?.repeatSuppressed).length, 0);
+  assert.match(body(off, 5), /You are at/);
+});
+
+test("trace repeat guard allows a new listener to hear the same words, then counts uneventful rebroadcasts", async () => {
+  const R = lena([...Array(7).fill(call("say", { text: "Hello" })), call("wait")], { traceRepeatGuard: true });
+  R.game.world.players.get(4)!.x = 30;
+  const apply = R.A.applyTrace.bind(R.agent);
+  R.A.applyTrace = async (d: unknown) => {
+    await apply(d);
+    if (R.calls.length === 3) R.game.world.players.get(4)!.x = 6;
+  };
+  await R.until(() => R.calls.length >= 8, 30_000);
+  assert.equal(R.game.sent.filter((s) => s === "SAY 0 0 HELLO").length, 6);
+  assert.match(body(R, 4), /You said "HELLO" again/);
+  assert.ok(body(R, 7).startsWith(TRACE_REPEAT_NOTICE));
+});
+
+test("trace repeat guard resets the same drop after a material change and preserves confirmed naming and visible emotes", async () => {
+  const R = lena([...Array(7).fill(call("drop")), call("wait")], { traceRepeatGuard: true });
+  const apply = R.A.applyTrace.bind(R.agent);
+  R.A.applyTrace = async (d: unknown) => {
+    await apply(d);
+    if (R.calls.length === 2) {
+      const me = R.game.players.get(1)!;
+      me.held = gd.idByName("Stone")!;
+      R.game.world.handle({ type: "PU", updates: [(R.game as any).pu(me)] });
+    }
+  };
+  await R.until(() => R.calls.length >= 8, 20_000);
+  assert.equal(R.game.sent.filter((s) => s.startsWith("DROP ")).length, 1);
+  assert.match(body(R, 3), /Stone/);
+  assert.deepEqual(R.events.filter((e) => e.data?.repeatSuppressed).map((e) => e.data.consecutive), [4]);
+  assert.ok(body(R, 7).startsWith(TRACE_REPEAT_NOTICE));
+
+  const F = founder([...Array(5).fill(call("say", { text: "I AM AOI" })), ...Array(5).fill(call("emote", { name: "happy" })), call("wait")], { traceRepeatGuard: true });
+  await F.until(() => F.calls.length >= 11, 30_000);
+  assert.equal(F.game.world.self!.name?.split(" ")[0], "AOI");
+  assert.equal(F.game.sent.filter((s) => s.startsWith("SAY ")).length, 4);
+  assert.equal(F.game.sent.filter((s) => s.startsWith("EMOT ")).length, 5);
+  assert.deepEqual(F.events.filter((e) => e.data?.repeatSuppressed).map((e) => [e.data.tool, e.data.consecutive]), [["say", 4]]);
 });
