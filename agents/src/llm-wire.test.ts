@@ -41,6 +41,41 @@ const fullReply = {
   },
 };
 
+test("strict trace decisions inspect the full assistant reply before selecting a choice", async () => {
+  const normal = { role: "assistant", content: "One decision." };
+  const choice = (message: unknown) => ({ message, finish_reason: "stop" });
+  let choices: unknown[] = [choice(normal)];
+  let reasoningTokens = 0;
+  const provider = await fakeProvider(() => ({ choices, usage: { cost: 0.002, completion_tokens_details: { reasoning_tokens: reasoningTokens } } }));
+  try {
+    const llm = new Llm(cfg(provider.base, { llmStream: true, llmCaptureReasoning: false }));
+    const call = () => llm.chat(msgs, { strictTraceEnvelope: true });
+    assert.equal((await call()).traceEnvelopeError, undefined);
+    assert.equal(provider.bodies[0].stream, false);
+    assert.equal(provider.bodies[0].stream_options, undefined);
+    const invalid = [
+      [], [choice(normal), choice(normal)], [choice({ ...normal, role: "user" })],
+      [choice({ ...normal, content: [{ type: "text", text: normal.content }] })],
+      [choice({ ...normal, reasoning: "hidden" })], [choice({ ...normal, reasoning_details: [{ type: "encrypted" }] })],
+      [choice({ ...normal, tool_calls: {} })], [choice({ ...normal, function_call: { name: "say" } })],
+      [choice({ ...normal, refusal: "declined" })],
+    ];
+    for (choices of invalid) {
+      const result = await call();
+      assert.ok(result.traceEnvelopeError);
+      assert.equal(llmLogFields(result).traceEnvelopeError, result.traceEnvelopeError);
+      assert.equal(result.costUsd, 0.002);
+    }
+    choices = [choice({ ...normal, reasoning: null, reasoning_details: [], tool_calls: [] })];
+    assert.equal((await call()).traceEnvelopeError, undefined);
+    reasoningTokens = 1;
+    assert.match((await call()).traceEnvelopeError!, /reasoning tokens/);
+    assert.equal(provider.bodies.length, 3 + invalid.length);
+  } finally {
+    provider.close();
+  }
+});
+
 test("Gemini/Claude: the static system prompt gets a cache_control breakpoint; the dynamic observation doesn't", async () => {
   const p = await fakeProvider(() => fullReply);
   try {

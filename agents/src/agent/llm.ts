@@ -25,6 +25,8 @@ export interface LlmResult {
   latencyMs: number;
   model: string;
   finishReason: string | null;
+  /** Why the provider's complete response could not be used as one plain-text assistant decision. */
+  traceEnvelopeError?: string;
   /** prompt tokens read from the provider's cache (usage.prompt_tokens_details.cached_tokens); 0 if not reported */
   cachedTokens?: number;
   /** prompt tokens written to the cache (usage.prompt_tokens_details.cache_write_tokens); 0 if not reported */
@@ -83,6 +85,7 @@ export function llmLogFields(r: LlmResult, runDir: string | null = null) {
     ...(r.route?.via ? { servedVia: r.route.via } : {}),
     ...(r.route?.adapter ? { controlAdapter: r.route.adapter } : {}),
     ...(r.retries?.length ? { retries: r.retries } : {}),
+    ...(r.traceEnvelopeError ? { traceEnvelopeError: r.traceEnvelopeError } : {}),
     ...(r.reasoningText ? { reasoning: r.reasoningText } : {}),
     ...(r.thinkCut ? { thinkCut: r.thinkCut } : {}),
     ...replayFields(r, runDir),
@@ -129,6 +132,25 @@ export function reasoningOf(message: any): string | null {
     if (parts.length) return parts.join("\n");
   }
   return null;
+}
+
+/** Inspect the original response before the generic chat client selects the first choice and extracts its text. */
+function checkTraceEnvelope(response: any): string | undefined {
+  if (!Array.isArray(response?.choices) || response.choices.length !== 1) return "expected one assistant choice";
+  const message = response.choices[0]?.message;
+  if (message?.role !== "assistant" || typeof message.content !== "string") return "expected a text assistant message";
+  if (message.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length !== 0))
+    return "unexpected native tool call";
+  if (message.function_call != null) return "unexpected native function call";
+  if (message.refusal != null && message.refusal !== "") return "provider returned a refusal";
+  if (message.audio != null) return "provider returned audio";
+  for (const field of ["reasoning", "reasoning_content", "reasoning_details"]) {
+    const value = message[field];
+    if (value == null || value === "" || (Array.isArray(value) && value.length === 0)) continue;
+    return "provider returned a separate reasoning channel";
+  }
+  if (Number(response.usage?.completion_tokens_details?.reasoning_tokens) > 0) return "provider reported reasoning tokens";
+  return undefined;
 }
 
 /** Optional spend hooks shared across runs (rolling daily cap, ledger). */
@@ -452,7 +474,7 @@ export class Llm {
     const model = route?.model ?? opts.model ?? this.cfg.llmModel;
     const agentModel = route != null || model === this.cfg.llmModel;
     const baseUrl = route?.baseUrl ?? this.cfg.llmBaseUrl;
-    const stream = opts.stream ?? this.cfg.llmStream === true;
+    const stream = !opts.strictTraceEnvelope && (opts.stream ?? (this.cfg.llmStream === true));
     const body: Record<string, unknown> = {
       model,
       messages: opts.wire ?? wireMessages(messages, model, this.cfg.llmPromptCache ?? true),
@@ -465,6 +487,7 @@ export class Llm {
       ...(stream ? { stream: true, stream_options: opts.onReasoning ? { include_usage: true, continuous_usage_stats: true } : { include_usage: true } } : {}),
       // agent-supplied fields (e.g. the reasoning cap) win over config defaults
       ...(opts.extra ?? {}),
+      ...(opts.strictTraceEnvelope ? { stream: false } : {}),
     };
     let lastErr: unknown;
     const deadline = opts.deadline ?? Infinity;
@@ -501,7 +524,7 @@ export class Llm {
           const errText = await res.text();
           // some providers reject response_format; retry without it
           const extraKeys = Object.keys(opts.extra ?? {}).filter((k) => k in body);
-          if (res.status === 400 && !opts.noFallback && (body.response_format || extraKeys.length)) {
+          if (res.status === 400 && !opts.noFallback && !opts.strictTraceEnvelope && (body.response_format || extraKeys.length)) {
             delete body.response_format;
             for (const k of extraKeys) delete body[k];
             lastErr = new LlmHttpError(400, errorMessage(errText));
@@ -510,9 +533,10 @@ export class Llm {
           throw new LlmHttpError(res.status, errorMessage(errText), retryAfterMs(res.headers.get("retry-after")));
         }
         const { j, ttftMs, stopped } = stream ? await readStream(res, t0, opts.onReasoning, () => ctl.abort(), opts.streamIdleMs, opts.onProgress) : { j: (await res.json()) as any, ttftMs: null, stopped: false };
-        const message = j.choices?.[0]?.message;
-        const text: string = message?.content ?? "";
-        const u = j.usage ?? {};
+        const traceEnvelopeError = opts.strictTraceEnvelope ? checkTraceEnvelope(j) : undefined;
+        const message = j?.choices?.[0]?.message;
+        const text: string = traceEnvelopeError && typeof message?.content !== "string" ? "" : (message?.content ?? "");
+        const u = j?.usage ?? {};
         const cost = typeof u.cost === "number" ? u.cost : 0;
         this.totalCost += cost;
         this.gate?.onCost(cost);
@@ -524,23 +548,24 @@ export class Llm {
         }
         return {
           text,
+          ...(traceEnvelopeError ? { traceEnvelopeError } : {}),
           promptTokens: u.prompt_tokens ?? 0,
           completionTokens: u.completion_tokens ?? 0,
           costUsd: cost,
           latencyMs: elapsed(),
           // the served id ("m") is reported under its real name (LLM_MODEL_NAME)
-          model: (j.model ?? model) === this.cfg.llmModel && this.cfg.llmModelName ? this.cfg.llmModelName : j.model ?? model,
-          finishReason: j.choices?.[0]?.finish_reason ?? null,
+          model: (j?.model ?? model) === this.cfg.llmModel && this.cfg.llmModelName ? this.cfg.llmModelName : j?.model ?? model,
+          finishReason: j?.choices?.[0]?.finish_reason ?? null,
           cachedTokens: Number(u.prompt_tokens_details?.cached_tokens) || 0,
           cacheWriteTokens: Number(u.prompt_tokens_details?.cache_write_tokens) || 0,
           reasoningTokens: Number(u.completion_tokens_details?.reasoning_tokens) || 0,
           reasoningText: this.cfg.llmCaptureReasoning === false ? null : reasoningOf(message),
           ...(opts.onReasoning ? { cutReasoning: reasoningOf(message) ?? "" } : {}),
           ttftMs,
-          provider: typeof j.provider === "string" ? j.provider : null,
+          provider: typeof j?.provider === "string" ? j.provider : null,
           sentMessages: body.messages as unknown[],
           request: requestForLog(body),
-          servedModel: typeof j.model === "string" ? j.model : null,
+          servedModel: typeof j?.model === "string" ? j.model : null,
           ...(retries.length ? { retries } : {}),
           ...(route ? { route: { model: route.model, pod: route.pod ?? null, ...(route.adapter ? { adapter: route.adapter } : {}), ...(route.kind ? { kind: route.kind } : {}), ...(route.via ? { via: route.via } : {}) } } : {}),
           ...(stopped ? { stoppedByClient: true } : {}),
@@ -761,6 +786,8 @@ export interface ChatOptions {
   deadline?: number;
   /** stream this call (default LLM_STREAM); never sent as such */
   stream?: boolean;
+  /** Inspect the complete, non-streamed reply for extra choices, structured calls and hidden channels. */
+  strictTraceEnvelope?: boolean;
   /**
    * Streamed calls: called after each reasoning delta (before any content) with the reasoning so far and the
    * completion tokens reported so far (continuous usage stats are requested); true = close the stream now and
