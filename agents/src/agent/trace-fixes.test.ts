@@ -8,7 +8,7 @@ import { GameData } from "../game/gameData.ts";
 import type { Heard, SeenEvent, World } from "../game/world.ts";
 import { dangerEvents } from "./salience.ts";
 import { emptyTrace, readTrace, TokenGauge, traceTools } from "./trace.ts";
-import { heardText, NOTICE, newInView, alertText, babyLines, compassDestination, deathText, kinTarget, meanwhileText, namedText, noticesDue, personText, resultText, emptyMemory, keptMarked, speechLetters, tellNotices, type ViewCtx } from "./traceview.ts";
+import { heardText, NOTICE, newInView, alertText, babyLines, compassDestination, deathText, kinTarget, meanwhileText, namedText, namesCuedFood, noticesDue, personText, resultText, emptyMemory, keptMarked, speechLetters, tellNotices, type ViewCtx } from "./traceview.ts";
 import { call, sleep, traceRig, type TraceRig } from "./trace-rig.ts";
 
 const gd = new GameData();
@@ -202,6 +202,73 @@ test("hunger assist limits targetless eat to 20 tiles and uses the player's own 
   R.A.traceCommit(near, { name: "look", args: {}, thought: "" });
   me.x = -1;
   assert.match(draft().text, /within 20 tiles\. You saw a Wild Gooseberry Bush at \(20,0\), 21 tiles away, earlier \(it may have changed since\)/);
+});
+
+// AUDRIE, round 431: the empty bush was 7 tiles away in the ordinary view, the fruiting bush 15 away on her map.
+const berryBush = (stock: number) => [...gd.objects.keys()].find(id => gd.name(id) === `Wild Gooseberry Bush (${stock}/6 left)`)!;
+function audrie(target: Record<string, unknown>, food = 3, assist = true) {
+  return traceRig({
+    gd, players: [{ id: 1, x: -314, y: 458, age: 6, held: 0, female: true }],
+    tiles: [[-312, 465, "Empty Wild Gooseberry Bush"]], food,
+    setup: g => { g.cap = 10; g.setTile(-322, 443, berryBush(5)); },
+    decisions: [call("go", target), call("look")], over: { traceHungerAssist: assist, traceRepeatGuard: true },
+  });
+}
+
+test("a hungry player's bare plant name reaches the fruiting bush shown in this decision, despite the closer empty bush", async () => {
+  const R = audrie({ target: "Wild Gooseberry Bush" });
+  await R.until(() => R.calls.length >= 2);
+  assert.match(body(R, 0), /Wild Gooseberry Bush \(5\/6 left\) 15 south-west\./);
+  const walk = R.events.find(e => e.data?.action?.type === "go")!;
+  assert.deepEqual(walk.data.action, { type: "go", target: "Wild Gooseberry Bush", x: -322, y: 443 });
+  assert.deepEqual(walk.data.to, [-322, 443]);
+  assert.match(body(R, 1), /to the Wild Gooseberry Bush \(5\/6 left\) at \(-322, 443\)/);
+  assert.deepEqual(R.agent.trace!.turns[0].args, { target: "Wild Gooseberry Bush" });
+});
+
+test("a cued walk checks the same tile when the act window opens, even if someone has picked fruit since the decision", async () => {
+  for (const [id, available] of [[berryBush(4), true], [gd.idByName("Empty Wild Gooseberry Bush")!, false], [gd.idByName("Wild Onion")!, false], [0, false]] as const) {
+    const R = audrie({ target: "Wild Gooseberry Bush (5/6 left) 15 south-west" });
+    const d = await R.agent.decideTurn();
+    assert.ok(d && d.kind === "reply" && d.cuedWalk);
+    R.game.world.handle({ type: "MX", changes: [{ x: -322, y: 443, floor: 0, obj: { id, contained: [] }, responsibleId: 3 }] });
+    const action = d.reply.action;
+    const result = await R.A.traceExecute(action, d.cuedWalk);
+    if (available) {
+      assert.equal(result, null);
+      assert.deepEqual([action.x, action.y], [-322, 443]);
+      assert.equal(R.A.traceReached, "the Wild Gooseberry Bush (4/6 left)");
+    } else {
+      assert.match(result, /you were shown at \(-322, 443\) no longer offers that food there/);
+      assert.deepEqual([action.x, action.y], [undefined, undefined]);
+    }
+  }
+});
+
+test("only a name that identifies the current cue binds a walk; other coordinates, names, and decisions use normal navigation", async () => {
+  const matched = (q: string) => namesCuedFood(q, "Wild Gooseberry Bush (5/6 left)", "15 south-west");
+  assert.ok(matched("Wild Gooseberry Bush") && matched("Wild Gooseberry Bush (5/6 left)"));
+  assert.ok(matched("the Wild Gooseberry Bush, 15 tiles south-west") && matched("Wild Gooseberry Bush (5/6 left) 15 south-west"));
+  for (const q of ["Gooseberry", "Bush", "Empty Wild Gooseberry Bush", "Wild Gooseberry Bush (0/6 left)", "Wild Gooseberry Bush (4/6 left)", "Wild Gooseberry Bush 14 south-west", "15 south-west"]) assert.equal(matched(q), false, q);
+  assert.ok(namesCuedFood("Wild Onion", "Wild Onion (plant)", "here"));
+  assert.ok(namesCuedFood("Wild Onion (plant) here", "Wild Onion (plant)", "here"));
+  assert.equal(namesCuedFood("Wild Onion (not edible yet)", "Wild Onion (plant)", "here"), false);
+  for (const [target, food, assist, expected] of [
+    [{ target: "Wild Gooseberry Bush" }, 10, true, [-312, 465]],
+    [{ target: "Wild Gooseberry Bush" }, 3, false, [-312, 465]],
+    [{ target: "Empty Wild Gooseberry Bush" }, 3, true, [-312, 465]],
+    [{ target: "Wild Gooseberry Bush", x: -312, y: 465 }, 3, true, [-312, 465]],
+    [{ x: -311, y: 459 }, 3, true, [-311, 459]],
+    [{ target: "15 south-west" }, 3, true, [-329, 443]],
+  ] as const) {
+    const R = audrie(target, food, assist);
+    R.game.world.foodShown.set("-322,443", { x: -322, y: 443, id: berryBush(5) });
+    const d = await R.agent.decideTurn();
+    assert.ok(d && d.kind === "reply" && !d.cuedWalk);
+    const action = d.reply.action;
+    assert.equal(await R.A.traceExecute(action, d.cuedWalk), null);
+    assert.deepEqual([action.x, action.y], expected);
+  }
 });
 
 // --- 2. her own child by the words the look uses

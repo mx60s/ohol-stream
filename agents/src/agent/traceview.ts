@@ -702,6 +702,15 @@ const single = (s: string) => s.split(" ").map((w) => (w.length > 3 ? w.replace(
 /** a thing's own name: without what it holds, who owns it, or whose grave it is ("Basket of Soil" is its own name) */
 const bare = (name: string) => name.replace(/ containing .*$/, "").replace(/ \(owned by .*\)$/, "").replace(/^(.*\bGrave\b.*?) of .*$/, "$1");
 
+/** A name from this turn's food suggestion, optionally with its displayed stock, plant label or relative location. */
+export function namesCuedFood(target: string, name: string, where: string): boolean {
+  const full = normFull(name);
+  const plain = normFull(name.replace(/ \((?:\d+\/\d+ left|plant)\)$/i, ""));
+  const query = normFull(target).replace(/(\d+) tiles? /g, "$1 ");
+  const location = normFull(where);
+  return [full, plain].some(n => query === n || query === `${n} ${location}`);
+}
+
 /** how well `query` names a thing called `name`: 2 = it is its name, 1 = its words are all in the name, 0 = no */
 export function nameMatch(query: string, name: string): 0 | 1 | 2 {
   const q = norm(query), qf = normFull(query);

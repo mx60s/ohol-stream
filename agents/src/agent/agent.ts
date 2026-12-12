@@ -4,7 +4,7 @@
 import { Connection } from "../protocol/connection.ts";
 import { parseMessage } from "../protocol/messages.ts";
 import { World, GraveBook, EMOTE_WORDS, homesickNotice, type Heard, type Player, type SeenEvent, type TriedNothing } from "../game/world.ts";
-import { Body, sayLimit } from "../game/body.ts";
+import { Body, handFood, sayLimit } from "../game/body.ts";
 import type { GameData } from "../game/gameData.ts";
 import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
 import { nurses, trackBabyCare } from "./babycare.ts";
@@ -42,7 +42,7 @@ import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
 import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
-import { alertText, babyHungry, babyLines, shownName, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
+import { alertText, babyHungry, babyLines, shownName, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
 import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, saveResumeState, shiftResumeTimes, type ResumeState } from "./resumestate.ts";
@@ -307,9 +307,12 @@ interface ThinkJob {
 /** A decision waiting for the act window (turn clock): the parsed reply, or the starving reflex. */
 export type TurnPlan = { kind: "reflex" } | Decision;
 
+/** One hand-food tile this decision's world message actually named, with its relative location at the time. */
+type CuedFood = { x: number; y: number; id: number; where: string };
+
 /** What the model said, parsed (or why it couldn't be). */
 type Decision =
-  | { kind: "reply"; reply: Record<string, any>; obsBuiltAt: number; obsWorldT?: number; consumed?: Salient[]; trimmed?: boolean }
+  | { kind: "reply"; reply: Record<string, any>; obsBuiltAt: number; obsWorldT?: number; consumed?: Salient[]; trimmed?: boolean; cuedWalk?: CuedFood }
   | { kind: "unparseable"; reason: string; cut: boolean; consumed?: Salient[] };
 
 /** Per-process memory of models that ignore the reasoning cap (see cappedDecision). */
@@ -1879,7 +1882,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   }
 
   /** What this player can do about critically low food on this decision. A source is on this player's own map. */
-  private traceHungerAdvice(world: World): { text: string; source?: { x: number; y: number; id: number } } | null {
+  private traceHungerAdvice(world: World): { text: string; source?: CuedFood } | null {
     const me = world.self!;
     const { food, foodCapacity: capacity } = world;
     if (!this.cfg.traceHungerAssist || capacity <= 0 || food >= capacity || world.currentAge(me) < BABY_AGE ||
@@ -1892,7 +1895,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const nearest = body.foodSources(20)[0];
     if (nearest) {
       const where = thingWhere(world.posOf(me), [nearest.x, nearest.y]);
-      return { text: `${need} Use eat with no target now. The nearest food you can pick by hand on your map is ${this.gd.name(nearest.id)} ${where}.`, source: nearest };
+      return { text: `${need} Use eat with no target now. The nearest food you can pick by hand on your map is ${this.gd.name(nearest.id)} ${where}.`, source: { x: nearest.x, y: nearest.y, id: nearest.id, where } };
     }
     return { text: `${need} You know of no food you can pick by hand within 20 tiles. ${body.noFoodNext(20)}` };
   }
@@ -2139,8 +2142,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     }
     this.traceCommit(draft, parsed.call);
     if (this.cfg.traceStrictReply) this.log.write('trace-decisions.jsonl', {t:Date.now(),agentId:this.id,playerId:world.selfId,...this.roundField()});
-    const reply: Record<string, any> = { thought: parsed.call.thought, ...(acted && "action" in acted ? { action: acted.action } : { invalid: (acted as { error: string }).error }), ...(parsed.extra ? { extraCalls: parsed.extra } : {}) };
-    return { kind: "reply", reply, obsBuiltAt, obsWorldT, consumed, ...(trimmedFor ? { trimmed: true } : {}) };
+    const action = acted && "action" in acted ? acted.action : null;
+    const reply: Record<string, any> = { thought: parsed.call.thought, ...(action ? { action } : { invalid: (acted as { error: string }).error }), ...(parsed.extra ? { extraCalls: parsed.extra } : {}) };
+    let cuedWalk: CuedFood | undefined;
+    const source = draft.foodShown;
+    if (source && action?.type === "go" && action.target && action.x === undefined && action.y === undefined &&
+        namesCuedFood(action.target, this.gd.name(source.id), source.where)) cuedWalk = source;
+    return { kind: "reply", reply, obsBuiltAt, obsWorldT, consumed, cuedWalk, ...(trimmedFor ? { trimmed: true } : {}) };
   }
 
   /** llm.jsonl: where the conversation stands (turns in the window, turns dropped so far, times it was cut) */
@@ -2178,7 +2186,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       if (tool !== "wait") {
         guard = tr.repeatGuard ??= { key, count: 0, stage };
         if (w?.self && action && TRACE_PHYSICAL.has(tool)) {
-          const conditions = this.tracePhysicalConditions(w, action);
+          const conditions = this.tracePhysicalConditions(w, action, d.cuedWalk);
           if (guard.conditions !== conditions) guard.count = 0;
           guard.conditions = conditions;
         }
@@ -2231,7 +2239,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         this.record(this.lastAction, result, false);
         this.ev("action", `${this.lastAction} -> ${result}`, { action: a, goalChanged });
       } else progressed = this.applyRemember({ texts: [a.text!], unusable: false }, at);
-    } else progressed = await this.runSteps([a], [], d.obsBuiltAt);
+    } else progressed = await this.runSteps([a], [], d.obsBuiltAt, undefined, d.cuedWalk);
     if (guard) guard.count = progressed ? 0 : guard.count + 1;
     if (reply.extraCalls) this.record("(one action)", "only the first call was done: one tool each turn", false, "Only your first call was done: one tool each turn.");
     const job = this.thinkJob;
@@ -2239,10 +2247,14 @@ export class Agent implements TurnAgent<TurnPlan> {
   }
 
   /** Only locally observed facts that can change the outcome of this particular physical action. */
-  private tracePhysicalConditions(w: World, a: Action): string {
+  private tracePhysicalConditions(w: World, a: Action, cuedWalk?: CuedFood): string {
     const me = w.self!;
     let tile: [number, number] | null = Number.isFinite(a.x) && Number.isFinite(a.y) ? [a.x!, a.y!] : null;
     let q = a.target;
+    if (cuedWalk) {
+      tile = [cuedWalk.x, cuedWalk.y];
+      q = undefined;
+    }
     if (a.type === "go" && q) {
       const dest = compassDestination(w.posOf(me), q);
       if (dest !== null) {
@@ -2346,7 +2358,7 @@ export class Agent implements TurnAgent<TurnPlan> {
    * The trace tools that are not one of the page's actions as it stands. null = run the page's action of the same name
    * (with the tile a name resolved to). look and recall word their own result (traceNative) and change nothing.
    */
-  private async traceExecute(a: Action): Promise<string | null> {
+  private async traceExecute(a: Action, cuedWalk?: CuedFood): Promise<string | null> {
     const b = this.body!, w = this.world!, me = w.self!;
     const tr = this.trace!;
     const c = this.viewCtx(w);
@@ -2393,6 +2405,18 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
       case "go": {
         if (hasXY()) return null;
+        if (cuedWalk) {
+          const { x, y, id } = cuedWalk;
+          const current = w.objAt(x, y).id;
+          // Someone may already have picked some or all of the food while we waited for the act window.
+          if (this.gd.base(current) !== this.gd.base(id) || !handFood(this.gd, current)) {
+            return `nothing happened (the ${this.gd.name(id)} you were shown at (${x}, ${y}) no longer offers that food there)`;
+          }
+          a.x = x;
+          a.y = y;
+          this.traceReached = `the ${this.gd.name(current)}`;
+          return null;
+        }
         const r = this.traceTarget(a, "go");
         // the name fitted nothing and the coordinates sent with it were not used: said, so she knows which of the two counted
         return r && xyDropped && /^nothing happened \(you see nothing called /.test(r) ? `${r.slice(0, -1)}; the x and y sent with the name were not used: to walk to a place, give x and y alone)` : r;
@@ -2661,7 +2685,7 @@ export class Agent implements TurnAgent<TurnPlan> {
    * a step fails or a salient event arrives (it is listed under JUST
    * HAPPENED next turn), and the skip is recorded with its reason.
    */
-  private async runSteps(steps: Action[], notes: string[] = [], obsBuiltAt = Date.now(), deferredSay?: { after: number; say: string }) {
+  private async runSteps(steps: Action[], notes: string[] = [], obsBuiltAt = Date.now(), deferredSay?: { after: number; say: string }, cuedWalk?: CuedFood) {
     const listStart = Date.now();
     const n = steps.length;
     let progressed = false;
@@ -2704,7 +2728,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         const stale = this.seen ? staleness(this.world!, this.gd, this.seen, action, i === 0) : null;
         this.body?.takeNotes();
         if (this.body) this.body.lastNoop = null;
-        result = stale?.skip ? stale.text : `${stale?.text ?? ""}${await this.execute(action)}`;
+        result = stale?.skip ? stale.text : `${stale?.text ?? ""}${await this.execute(action, cuedWalk)}`;
         const notes = this.body?.takeNotes() ?? [];
         if (notes.length) result += ` (${notes.join("; ")})`;
       } finally {
@@ -3652,12 +3676,12 @@ export class Agent implements TurnAgent<TurnPlan> {
     }
   }
 
-  private async execute(a: Action): Promise<string> {
+  private async execute(a: Action, cuedWalk?: CuedFood): Promise<string> {
     const b = this.body!;
     // TRACE_FORMAT: names become tiles, and the tools that differ from the page's actions run here (null: as below)
     if (this.cfg.traceFormat && this.trace) {
       try {
-        const r = await this.traceExecute(a);
+        const r = await this.traceExecute(a, cuedWalk);
         if (r != null) return r;
       } catch (e) {
         return `error: ${(e as Error).message}`;
