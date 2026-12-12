@@ -763,8 +763,39 @@
     };
   }
 
+  function renderNotebook(box, full) {
+    const entry = full.notebook;
+    if (!entry) return;
+    const heading = el("h3", null, "Thinking");
+    box.append(heading);
+    if (entry.thought) {
+      const pre = el("pre", "tall");
+      pre.append(linked(entry.thought, full.t, full.agent));
+      box.append(pre);
+    }
+    const status = {
+      "interrupted-kept": "Interrupted",
+      interrupted: "Interrupted before a notebook entry was kept",
+      deadline: "The thinking call timed out",
+      dropped: "The life ended or disconnected before this entry could be kept",
+      unreadable: "The thinking reply could not be read",
+      error: "The thinking call failed",
+    }[entry.outcome];
+    if (status) box.append(el("div", "res", status + (entry.interruptedBy ? " — " + entry.interruptedBy : "") + "."));
+    else if (!entry.thought) box.append(el("div", "res", "No notebook thought was recorded."));
+    const show = (label, text) => {
+      const pre = el("pre");
+      pre.append(linked(text, full.t, full.agent));
+      box.append(el("h3", null, label), pre);
+    };
+    if (entry.error && full.error !== entry.error) show("Call error", entry.error);
+    if (entry.goal) show("Goal", entry.goal);
+    if (entry.memories.length) show("Remembered", entry.memories.join("\n"));
+  }
+
   function fillAnswer(box, full) {
     const tr = full.trace;
+    if (tr.call?.name === "think") renderNotebook(box, full);
     box.append(el("h3", null, "The world's answer"));
     if (tr.answer != null) renderWorld(box, tr.answer, tr.call?.name, full);
     else if (!tr.call && full.result) box.append(el("div", "res", full.result));
@@ -784,32 +815,20 @@
       box.append(el("pre", null, full.error));
     }
     if (full.kind === "think") {
-      // the thinking turn's own call: its reasoning and what it concluded
-      const h = el("h3", null, "Thinking ");
-      box.append(h);
-      if (full.reasoning) {
-        if (full.reply == null) h.append(el("span", "note", "(cut short, what it had so far)"));
+      renderNotebook(box, full);
+      // Older models recorded a separate reasoning stream. Keep its existing side-row access separate from the notebook.
+      if (full.reasoning && full.reasoning !== full.notebook?.thought) {
+        const d = el("details");
         const pre = el("pre", "tall");
-        pre.append(linked(full.reasoning.trim(), full.t, full.agent));
-        box.append(pre);
-      } else box.append(el("div", "res", "No reasoning text was recorded for this thinking turn."));
-      box.append(el("h3", null, "Conclusion"));
-      const set = full.meta?.set;
-      const wrap = el("div", "world");
-      const part = (label, body) => {
-        if (!body) return;
-        const row = el("div", "wp");
-        row.append(el("div", "wl", label));
-        const b = el("div", "wb");
-        b.append(linked(String(body), full.t, full.agent));
-        row.append(b);
-        wrap.append(row);
-      };
-      part("Outcome", full.meta?.outcome + (full.meta?.interruptedBy ? `, interrupted by ${typeof full.meta.interruptedBy === "string" ? full.meta.interruptedBy : JSON.stringify(full.meta.interruptedBy)}` : ""));
-      part("Thought", set?.thought);
-      part("Goal", set?.goal ?? (set ? "kept as it was" : null));
-      if (!set && full.reply) part("Reply", full.reply);
-      box.append(wrap);
+        pre.append(linked(full.reasoning, full.t, full.agent));
+        d.append(el("summary", null, "Recorded reasoning"), pre);
+        box.append(d);
+      }
+      if (full.reply && ["dropped", "unreadable", "error", "deadline"].includes(full.meta?.outcome)) {
+        const raw = el("details");
+        raw.append(el("summary", null, "Recorded reply (not kept)"), el("pre", null, full.reply));
+        box.append(raw);
+      }
       if (tr.told) {
         const d = el("details");
         d.append(el("summary", null, "What she was asked"), el("pre", null, tr.told));
@@ -878,8 +897,9 @@
       box.append(el("h3", null, full.kind === "held" ? "Turn held, no call made" : "The call failed"));
       box.append(el("pre", null, full.error));
     }
+    if (full.kind === "think") renderNotebook(box, full);
     if (full.reasoning) {
-      const h = el("h3", null, "Thinking ");
+      const h = el("h3", null, full.kind === "think" && full.notebook ? "Recorded reasoning " : "Thinking ");
       h.append(el("span", "note", full.kind === "think" && full.reply == null ? "(cut short, what it had so far)" : ""));
       const pre = el("pre", "tall");
       pre.append(linked(full.reasoning.trim(), full.t, full.agent));
@@ -1028,7 +1048,7 @@
         cur.pending.push(s);
         continue;
       }
-      const changed = have.result !== s.result || have.marks.join() !== s.marks.join() || have.say !== s.say;
+      const changed = have.result !== s.result || have.marks.join() !== s.marks.join() || have.say !== s.say || have.thinkingSeq !== s.thinkingSeq;
       if (!changed) continue;
       Object.assign(have, s);
       if (!have.row) continue;

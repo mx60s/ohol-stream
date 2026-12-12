@@ -1,4 +1,4 @@
-// The project turn reader, bundled from logreader commit 07fe2bbec8a925564513a36c82af5dea2771e0b9.
+// The project turn reader, bundled from logreader commit 8b34eda095761fdeadf842367db0413ab23657b9.
 
 // agents/src/turnlog.ts
 import { closeSync, openSync, promises as fsp, readdirSync as readdirSync2, readFileSync, readSync, statSync as statSync2 } from "node:fs";
@@ -183,6 +183,25 @@ function parseReplyObject(reply) {
   } catch {
     return null;
   }
+}
+function thinkingNotebook(d) {
+  const outcome = str(d.outcome);
+  const kept = outcome === "kept" || outcome === "interrupted-kept";
+  const set = kept && isObj(d.set) ? d.set : null;
+  const reply = kept ? parseReplyObject(d.content ?? d.reply) : null;
+  const thought = str(set?.thought);
+  const written = str(reply?.thought);
+  const original = thought && written && thought.replace(/\s+/g, " ").trim() === written.replace(/\s+/g, " ").trim() ? written : thought;
+  const notes = (set ?? reply)?.remember;
+  return {
+    // An interrupted-kept excerpt is exactly the historical text recorded for the player. partialThought is not.
+    outcome,
+    thought: original ?? (!set ? written : null) ?? (outcome === "interrupted-kept" ? str(d.excerpt) : null),
+    goal: str((set ?? reply)?.goal),
+    memories: (Array.isArray(notes) ? notes : [notes]).filter((n) => typeof n === "string" && !!n.trim()),
+    interruptedBy: str(d.interruptedBy),
+    error: str(d.error)
+  };
 }
 function describeTurnAction(a) {
   const parts = [String(a.type ?? "?")];
@@ -599,6 +618,13 @@ var TurnLog = class {
       ix.lastDecision.set(agent, e.seq);
       ix.lastTold.set(agent, obs);
     }
+    if (kind === "think") {
+      const start = num(d.startRound) ?? e.round;
+      const prev = ix.lastDecision.get(agent);
+      const decision = prev == null ? null : ix.turns[prev];
+      if (start != null && decision?.tool === "think" && decision.round === start && decision.playerId === e.playerId)
+        decision.thinkingSeq = e.seq;
+    }
     ix.turns.push(e);
     push(ix.byLife, agent, e.seq);
     push(ix.bySlot, d.agentId, e.seq);
@@ -834,6 +860,8 @@ var TurnLog = class {
       const ev = this.readAt(r.file, r.off, r.len);
       if (ev) events.push({ seq: num(ev.seq), t: Number(ev.t), kind: String(ev.kind), text: String(ev.text ?? ""), ...ev.data && typeof ev.data === "object" ? { data: ev.data } : {} });
     }
+    const side = e.thinkingSeq == null ? null : ix.turns[e.thinkingSeq];
+    const notebook = e.kind === "think" ? d : side ? this.readAt(side.file, side.off, side.len) : null;
     return {
       ...this.summary(e),
       run: ix.runId,
@@ -844,6 +872,7 @@ var TurnLog = class {
       error: typeof d.error === "string" ? d.error : typeof d.held === "string" ? d.held : null,
       meta,
       events,
+      ...notebook ? { notebook: thinkingNotebook(notebook) } : {},
       ...trace ? { trace } : {}
     };
   }
