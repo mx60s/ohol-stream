@@ -8,10 +8,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-async function startViewer(t, root, archive = '') {
+async function startViewer(t, root, archive = '', lineage = '') {
   const script = fileURLToPath(new URL('../study/teacher-phone.mjs', import.meta.url));
   const child = spawn(process.execPath, [script], {
-    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:'', TEACHER_ARCHIVE_RUN_DIR:archive},
+    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:'', TEACHER_ARCHIVE_RUN_DIR:archive, TEACHER_LINEAGE_RUN_DIR:lineage},
     stdio:['ignore','pipe','inherit'],
   });
   t.after(async () => { const done=once(child,'exit'); child.kill(); await done; });
@@ -86,7 +86,11 @@ test('the longer run and its archive share an invitation while preserving separa
   }
   await writeFile(path.join(archive,'lifecycle','finished.json'),'{"reason":"round-limit"}');
   await writeFile(path.join(archive,'phone-token'),key);
-  const { request } = await startViewer(t, current, archive);
+  const lineage = path.join(root,'previous');
+  await mkdir(path.join(lineage,'lifecycle'), {recursive:true});
+  await writeFile(path.join(lineage,'lifecycle','finished.json'),'{"reason":"owner-stop"}');
+  await writeFile(path.join(current,'lifecycle','started.json'),JSON.stringify({collectionId:'matched',runIdPrefix:'matched-game',maxRounds:1700}));
+  const { request } = await startViewer(t, current, archive, lineage);
   const oldSession = createHmac('sha256',key).update('teacher-phone-session-v1\0'+archive).digest('base64url');
   const headers = {Cookie:'pilot_dinner_session='+oldSession};
   const post = {method:'POST',headers:{...headers,'X-Confirm-Colony-Stop':'yes'}};
@@ -94,15 +98,20 @@ test('the longer run and its archive share an invitation while preserving separa
   const fresh = await (await request('/pilot/status?colony=current',{headers})).json();
   assert.deepEqual([old.phase,old.round,old.maxRounds,old.reason],['stopped',300,300,'round-limit']);
   assert.deepEqual([fresh.phase,fresh.round,fresh.maxRounds],['running',312,1700]);
+  assert.deepEqual([fresh.collectionId,fresh.runIdPrefix],['matched','matched-game']);
+  const previous = await (await request('/pilot/status?colony=lineage',{headers})).json();
+  assert.deepEqual([previous.phase,previous.reason,previous.collectionId],['stopped','owner-stop','previous']);
   const page = await (await request('/logs',{headers})).text();
   assert.match(page,/data-dinner-archive="true"/);
   assert.match(page,/Original 300 rounds/);
+  assert.match(page,/Previous continuation/);
   for (const [suffix,agent] of [['','a01'], ['?colony=dinner','a01'], ['?colony=current','a02']]) {
     const rows = await (await request('/api/turns/agents'+suffix,{headers})).json();
     assert.deepEqual(rows.agents.map(r => r.agentId),[agent]);
   }
   assert.equal((await request('/pilot/stop?colony=unknown',post)).status,404);
   assert.equal((await request('/pilot/stop?colony=dinner',post)).status,409);
+  assert.equal((await request('/pilot/stop?colony=lineage',post)).status,409);
   assert.equal((await request('/pilot/stop',post)).status,409);
   await assert.rejects(readFile(path.join(current,'lifecycle','stop-request.json')), {code:'ENOENT'});
   assert.equal((await request('/pilot/stop?colony=current',post)).status,200);

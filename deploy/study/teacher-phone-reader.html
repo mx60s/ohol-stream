@@ -1096,7 +1096,7 @@
   const label = document.getElementById('pilot-state');
   const selected = document.getElementById('colony').value;
   const query = '?colony=' + encodeURIComponent(selected);
-  const archive = selected === 'dinner';
+  const archive = selected !== 'current';
   if (archive) button.hidden = true;
   async function show() {
     try {

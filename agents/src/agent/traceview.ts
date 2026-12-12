@@ -4,9 +4,9 @@
 // character's own World: nothing here knows more than her client was sent.
 
 import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
-import { withArticle, type GameData } from "../game/gameData.ts";
-import { handFood } from "../game/body.ts";
-import { walkBack, search } from "../game/search.ts";
+import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
+import { handFood, sayLimit } from "../game/body.ts";
+import { walkBack, search, type SearchResult } from "../game/search.ts";
 import { BIOMES, conditionLine, thingName, THINKING_MARK } from "./observe.ts";
 import { heatWord, personAge } from "./compact.ts";
 import { sexWord, type PeopleView } from "./people.ts";
@@ -1184,7 +1184,57 @@ const PLACE_KINDS: Record<string, { label: string; test: (gd: GameData, id: numb
   food: { label: "Food you can pick by hand", test: (gd, id) => handFood(gd, id) > 0 },
   warmth: { label: "Warmth", test: (gd, id) => gd.heatOf(id) > 0 && !gd.isPerson(id) },
 };
-const KIND_WORDS: Record<string, string> = { water: "water", pond: "water", well: "water", food: "food", eat: "food", fire: "warmth", warmth: "warmth", heat: "warmth", warm: "warmth" };
+const KIND_WORDS: Record<string, string> = { water: "water", pond: "water", well: "water", food: "food", eat: "food", warmth: "warmth", heat: "warmth", warm: "warmth" };
+
+// Only the wording changes. Recipes and wearable examples always come from this world's game data.
+function recipeWords(topic: string): string {
+  const words = normFull(topic)
+    .replace(/^(?:recipe for|how (?:to|(?:can|do) i) (?:make|build|craft|start|light)|(?:make|making|build|building|craft|crafting|start|starting|light|lighting)) (?:an? |the )?/, "")
+    .replace(/ (?:recipe|making|start|starting)$/, "");
+  return /^(?:fire|fires|campfire|campfires|camp fire|firestarter|fire starter|fire kit)$/.test(words) ? "Fire" : words;
+}
+
+const clothingSlots: Record<string, string> = {
+  clothing: "hbts", clothes: "hbts", garments: "hbts", garment: "hbts", outfit: "hbts", outfits: "hbts",
+  footwear: "s", headwear: "h", pants: "b", trousers: "b",
+};
+/** One accessible catalog example per requested clothing slot, by the game's crafting depth. */
+function clothingExamples(gd: GameData, slots: string): string[] {
+  const simplest = new Map<string, { name: string; depth: number }>();
+  for (const o of gd.objects.values()) {
+    if (o.parent || o.person || !o.clothing || !slots.includes(o.clothing) || o.rValue <= 0 || gd.isPlaceholder(o.id)) continue;
+    const depth = gd.depth(o.id);
+    if (Number.isFinite(depth) && depth < (simplest.get(o.clothing)?.depth ?? Infinity)) simplest.set(o.clothing, { name: cleanName(o.name), depth });
+  }
+  return [...simplest.values()].sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name)).map((x) => x.name);
+}
+
+/** Try the actual client search first. If it misses, require matching whole catalog words, in any order. */
+function recipeSearch(gd: GameData, topic: string, words: string): SearchResult {
+  const direct = search(gd, topic);
+  if (direct.kind !== "none") return direct;
+  if (words && words !== normFull(topic)) {
+    const alias = search(gd, words);
+    if (alias.kind !== "none") return alias;
+  }
+  const terms = (name: string) => single(normFull(name)).split(" ").filter((w) => w && !["of", "with", "and", "the", "a", "an"].includes(w));
+  const requested = terms(words);
+  if (!requested.length) return direct;
+  const matches = new Map<string, number>();
+  for (const o of gd.objects.values()) {
+    if (o.parent || o.person || gd.isPlaceholder(o.id)) continue;
+    const name = cleanName(o.name);
+    const parts = terms(name);
+    if (requested.every((w) => parts.includes(w))) matches.set(name, parts.length);
+  }
+  if (!matches.size) return direct;
+  const best = Math.min(...matches.values());
+  const names = [...matches].filter(([, size]) => size === best).map(([name]) => name).sort();
+  // A single generic word may fit only part of an unrelated item ("sparks" -> Spark Terminal).
+  // Offer the full name for confirmation instead of presenting that item's recipe as the answer.
+  if (names.length === 1 && (best === requested.length || requested.length > 1)) return search(gd, names[0]);
+  return names.length <= 6 ? { kind: "several", query: topic, names } : { kind: "tooMany", query: topic, names: names.slice(0, 6), count: names.length };
+}
 
 /**
  * What she knows about one topic: a person (who they are and where she last saw them), a kind of place ("water",
@@ -1251,8 +1301,13 @@ export function recallTopic(topic: string, c: RecallCtx, age: number): string {
     if (notesPart) L.push(notesPart);
     return L.join("\n");
   }
-  // a kind of place
-  const kind = KIND_WORDS[key] ?? KIND_WORDS[single(key)];
+  // A person may mean where to find a fire or how to make one. Preserve remembered places and show its catalog recipe.
+  const where = /^(?:where (?:is|are|to find|can i find)|find|location of|nearest|closest) (?:an? |the )?(.+)$/.exec(t.toLowerCase().trim());
+  const placeKey = where ? normFull(where[1]) : key;
+  const wordsForRecipe = recipeWords(t);
+  const fireLocation = /^(?:fire|fires|campfire|campfires|camp fire)$/.test(placeKey);
+  const placeWord = [placeKey, single(placeKey)].find((word) => Object.hasOwn(KIND_WORDS, word));
+  const kind = fireLocation ? "warmth" : placeWord ? KIND_WORDS[placeWord] : undefined;
   if (kind) {
     const k = PLACE_KINDS[kind];
     const found: { name: string; at: Pos }[] = [];
@@ -1261,11 +1316,14 @@ export function recallTopic(topic: string, c: RecallCtx, age: number): string {
     const seen = new Set<string>();
     const near = found.filter((f) => (seen.has(f.name) ? false : (seen.add(f.name), true))).slice(0, 6);
     L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
-    if (notesPart) L.push(notesPart);
-    return L.join("\n");
+    if (!fireLocation || where) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
   }
   // a thing
-  const r = search(c.gd, t, "agent");
+  const clothingTopic = wordsForRecipe.replace(/^(?:warm|simple|basic) /, "");
+  const slots = Object.hasOwn(clothingSlots, clothingTopic) ? clothingSlots[clothingTopic] : "";
+  const garments = slots ? clothingExamples(c.gd, slots) : [];
+  if (garments.length) L.push(`Things you can wear include ${garments.join(", ")}. Recall a name for its recipe.`);
+  const r = garments.length ? search(c.gd, garments[0]) : recipeSearch(c.gd, t, wordsForRecipe);
   if (r.kind === "none") {
     const place = rememberedPlace(t, c.places, pos);
     if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}.`);
@@ -1278,7 +1336,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number): string {
   const names = r.kind === "unmakeable" ? r.names : [...new Set(r.goals.map((id) => c.gd.name(id)))];
   const title = names.join(", ");
   const madeIt = names.some((n) => c.held.some((h) => nameMatch(n, h) === 2));
-  const first = c.lookups[normFull(t)] ??= Math.floor(age);
+  const first = c.lookups[normFull(r.query)] ??= Math.floor(age);
   L.push(`${title}. ${madeIt ? "You have held one." : "You have not made one."}`);
   if (r.kind === "unmakeable") L.push("It cannot be made from things found in the wild.");
   else {
@@ -1294,15 +1352,15 @@ export function recallTopic(topic: string, c: RecallCtx, age: number): string {
   if (r.kind === "steps") {
     for (const s of walkBack(c.gd, r.goals, "agent")) for (const id of [s.t.actor, s.t.target]) if (id > 0) parts.add(c.gd.name(id));
   }
-  const where: string[] = [];
+  const locations: string[] = [];
   for (const n of parts) {
     const p = c.places[n];
     if (!p?.at.length) continue;
     const nearest = [...p.at].sort((x, y) => dist(pos, x) - dist(pos, y))[0];
-    where.push(`${shownName(n)} at (${nearest[0]}, ${nearest[1]})`);
-    if (where.length >= 10) break;
+    locations.push(`${shownName(n)} at (${nearest[0]}, ${nearest[1]})`);
+    if (locations.length >= 10) break;
   }
-  if (where.length) L.push(`Where you have seen ${r.kind === "steps" ? "the parts" : "one"}: ${where.join(". ")}.`);
+  if (locations.length) L.push(`Where you have seen ${r.kind === "steps" ? "the parts" : "one"}: ${locations.join(". ")}.`);
   return L.join("\n");
 }
 
@@ -1453,6 +1511,17 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
       if (d.age < 3) out.push({ key: "", text: NOTICE.bornDead(d.female ?? null) });
     }
   }
+  // The server assigns a name at age two. Give nearby people a chance after the first birthday.
+  if (!told("nearbyNaming") && sayLimit(age) >= "YOU ARE ANA".length) {
+    const [x, y] = w.posOf(me);
+    const eligible = [...w.players.values()].some(p => {
+      if (p.id === me.id || !p.ancestors.length || p.name || w.names.get(p.id) || w.currentAge(p) < 1) return false;
+      if (me.held.id !== 0) return me.held.id === -p.id;
+      const [px, py] = w.posOf(p);
+      return Math.hypot(px - x, py - y) <= 3.5;
+    });
+    if (eligible) out.push({ key: "nearbyNaming", text: 'Someone near you still has no name. Anyone can name an unnamed child by saying "YOU ARE" and a first name while holding them or standing close with empty arms.' });
+  }
   // hunger: told when it happens, in words that say what to do (the closing line has only the number). The words are
   // of her food as it is now: she may have eaten since the alert (her own eat, or the reflex's meal), and then a lower
   // band, or none, is true
@@ -1516,6 +1585,8 @@ export function tellNotices(mem: TraceMemory, notices: readonly Notice[]): void 
   for (const n of notices) {
     if (n.key && !mem.told.includes(n.key)) mem.told.push(n.key);
     if (!n.learn) continue;
+    // On milestone birthdays the capability has its own key. Retire the previous plain age as well.
+    if (n.learn.startsWith("age:")) mem.learned = mem.learned.filter(l => l.key !== "age");
     const i = mem.learned.findIndex((l) => l.key === n.learn);
     if (i >= 0) mem.learned.splice(i, 1);
     mem.learned.push({ key: n.learn, text: n.text });

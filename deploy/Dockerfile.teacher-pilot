@@ -2,6 +2,7 @@
 FROM registry.fly.io/artificial-selection-pilot@sha256:99610c8f2f476963d11f3409b96876310501b08ea3da3a3fe35a2e30cd9de926
 RUN test "$(cat /app/STUDY_COMMIT)" = 506914101e75d2f699993cea676119701e884d25
 COPY agents/src /app/agents/src
+COPY deploy/study/shared.env deploy/study/control.env deploy/study/pilot.env deploy/study/fly-pilot.env deploy/study/pilot-repeat.env /app/deploy/study/
 COPY deploy/study/teacher-* /app/deploy/study/
 ARG STUDY_COMMIT
 RUN test -n "$STUDY_COMMIT" && printf '%s\n' "$STUDY_COMMIT" > /app/STUDY_COMMIT \

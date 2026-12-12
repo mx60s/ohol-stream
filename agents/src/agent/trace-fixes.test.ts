@@ -538,6 +538,37 @@ test("every birth says how to name the baby; the first keeps its long notice", (
   assert.deepEqual(first.kids, [2, 3]);
 });
 
+test("an unrelated speaker learns once that the unnamed one-year-old nearby can be named", () => {
+  const R = lena([]);
+  const w = R.game.world, c = ctx(R), baby = w.players.get(3)!;
+  baby.ancestors = [4];
+  baby.name = null;
+  w.names.delete(3);
+  const mem = emptyMemory();
+  const naming = () => noticesDue(c, mem, {newLife:false, alerts:[], heard:[], foreign:() => false, assignedSurnames:true}).notices.filter(n => n.key === "nearbyNaming");
+  baby.age = 0.5;
+  assert.equal(naming().length, 0);
+  baby.age = 1.5;
+  place(w, 3, 5, 0);
+  assert.equal(naming().length, 0);
+  place(w, 3, 2, 0);
+  w.self!.held.id = 3;
+  assert.equal(naming().length, 0);
+  w.self!.held.id = 0;
+  assert.match(naming()[0].text, /Anyone can name/);
+  tellNotices(mem, naming());
+  assert.equal(naming().length, 0);
+});
+
+test("a birthday replaces the old age in recall, including when a milestone falls between ordinary birthdays", () => {
+  const mem = emptyMemory();
+  const learned = (age: number, key: string) => tellNotices(mem, [{key:"", text:NOTICE.birthday(age,true), learn:key}]);
+  learned(1,"age:1"); learned(2,"age"); learned(3,"age:3");
+  assert.deepEqual(mem.learned.map(n => n.key), ["age:1", "age:3"]);
+  learned(4,"age"); learned(5,"age");
+  assert.deepEqual(mem.learned.filter(n => n.key === "age").map(n => n.text), ["You are now 5."]);
+});
+
 test("a birth is told only for a live baby she does not know of: not again after a restart, and a baby that died at once is told as both", () => {
   const R = lena([]);
   const w = R.game.world;
