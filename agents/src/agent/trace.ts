@@ -478,12 +478,19 @@ export interface TraceTurn {
   world: string | null;
   /** who she is and one look as of that world message, with its closing line: the opening if the window is cut here */
   snap: string | null;
+  /** A recipe selection changed at this call. Null means she closed it. */
+  recipe?: TraceRecipe | null;
 }
+
+export interface TraceRecipe { title: string; steps: string[] }
 
 /** What is saved with the life (resumestate.ts) so a restart continues the same conversation. */
 export interface TraceSaved {
   v: 1;
   opening: string | null;
+  /** Her actively consulted recipe, and the one known at the start of this particular window. */
+  recipe?: TraceRecipe;
+  openingRecipe?: TraceRecipe;
   turns: TraceTurn[];
   /** turns dropped from the window so far, and how many times it was cut */
   dropped: number;
@@ -500,13 +507,28 @@ export interface TraceSaved {
 
 export const emptyTrace = (): TraceSaved => ({ v: 1, opening: null, turns: [], dropped: 0, cuts: 0, results: [], mem: emptyMemory() });
 
+/** Record a deliberate lookup (or close) on its own turn. Returns true when the selection was already in effect. */
+export function selectTraceRecipe(t: TraceSaved, recipe: TraceRecipe | null): boolean {
+  const turn = t.turns.at(-1);
+  if (t.recipe?.title === recipe?.title) return true;
+  if (!turn || turn.name !== "recall") throw new Error("Only a recall turn can change the open recipe");
+  turn.recipe = recipe;
+  if (recipe) t.recipe = recipe;
+  else delete t.recipe;
+  return false;
+}
+
+function isTraceRecipe(r: unknown): r is TraceRecipe {
+  return isObj(r) && typeof r.title === "string" && !!r.title && Array.isArray(r.steps) && r.steps.length > 0 && r.steps.every(s => typeof s === "string");
+}
+
 /** a saved conversation read back: null unless it has the shape this build writes */
 export function readTrace(v: unknown): TraceSaved | null {
   if (!isObj(v) || v.v !== 1 || !Array.isArray(v.turns) || !(v.opening === null || typeof v.opening === "string")) return null;
   const turns: TraceTurn[] = [];
   for (const t of v.turns) {
     if (!isObj(t) || typeof t.name !== "string" || !isObj(t.args)) return null;
-    turns.push({ thought: typeof t.thought === "string" ? t.thought : "", name: t.name, args: t.args, world: typeof t.world === "string" ? t.world : null, snap: typeof t.snap === "string" ? t.snap : null });
+    turns.push({ thought: typeof t.thought === "string" ? t.thought : "", name: t.name, args: t.args, world: typeof t.world === "string" ? t.world : null, snap: typeof t.snap === "string" ? t.snap : null, ...(t.recipe === null || isTraceRecipe(t.recipe) ? { recipe: t.recipe } : {}) });
   }
   // only the last turn may still wait for its world message
   if (turns.slice(0, -1).some((t) => t.world == null)) return null;
@@ -521,7 +543,7 @@ export function readTrace(v: unknown): TraceSaved | null {
         ...(Array.isArray(r.listeners) ? { listeners: r.listeners.filter((id): id is number => typeof id === "number") } : {}),
         ...(Array.isArray(r.heardBy) ? { heardBy: r.heardBy.filter((id): id is string => typeof id === "string") } : {}) }
     : undefined;
-  return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g, ...(repeatGuard ? { repeatGuard } : {}) };
+  return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g, ...(repeatGuard ? { repeatGuard } : {}), ...(isTraceRecipe(v.recipe) ? { recipe: v.recipe } : {}), ...(isTraceRecipe(v.openingRecipe) ? { openingRecipe: v.openingRecipe } : {}) };
 }
 
 /** "Your earlier years:" as the opening and recall show it ("" when there are none) */
@@ -629,6 +651,21 @@ export class TokenGauge {
   }
 }
 
+function openRecipeText(recipe: TraceRecipe): string {
+  return `Your open recipe: ${recipe.title}.\n${recipe.steps.join("\n")}\n\n`;
+}
+
+/** A switch between two long recipes can exceed context even after all completed turns
+ * were cut. At that boundary the previous recipe was deliberately superseded; release
+ * its reconstructed copy so the player can see and act on the new lookup. */
+export function releaseSupersededRecipe(t: TraceSaved): boolean {
+  const old = t.openingRecipe;
+  if (!old || !t.opening || t.recipe?.title === old.title || t.turns.at(-1)?.recipe === undefined) return false;
+  t.opening = t.opening.replace(openRecipeText(old), "");
+  delete t.openingRecipe;
+  return true;
+}
+
 /**
  * Cut the window until the request fits: `estimate()` is the prompt tokens of the request as it would go out now,
  * `budget` the room its reply needs (400 for an ordinary turn, the full thinking budget for a thinking turn), `limit` the
@@ -640,7 +677,10 @@ export function fitWindow(t: TraceSaved, o: { limit: number; budget: number; est
   let dropped = 0;
   for (let i = 0; i < 12 && o.estimate() + o.budget > o.limit; i++) {
     const done = t.turns.filter((x) => x.world != null).length;
-    if (done < 1) break;
+    if (done < 1) {
+      releaseSupersededRecipe(t);
+      break;
+    }
     const keep = Math.floor((done * 2) / 3);
     const n = cutWindow(t, { max: keep, keep, years: o.years });
     if (!n) break;
@@ -656,7 +696,15 @@ export function cutWindow(t: TraceSaved, o: { max: number; keep: number; years: 
   const n = done - Math.max(0, Math.min(o.keep, o.max));
   const gone = t.turns.splice(0, n);
   const snap = gone.at(-1)!.snap ?? gone.at(-1)!.world ?? "";
-  t.opening = o.years ? `${o.years}\n\n${snap}` : snap;
+  // Replay selection changes up to this historical boundary. A lookup on a surviving
+  // (or future) turn must never put its recipe in an earlier opening.
+  for (const turn of gone) if (turn.recipe !== undefined) {
+    if (turn.recipe) t.openingRecipe = turn.recipe;
+    else delete t.openingRecipe;
+  }
+  const recipe = t.openingRecipe;
+  const opening = recipe ? openRecipeText(recipe) + snap : snap;
+  t.opening = o.years ? `${o.years}\n\n${opening}` : opening;
   t.dropped += n;
   t.cuts++;
   return n;

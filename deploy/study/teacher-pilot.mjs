@@ -39,7 +39,7 @@ for (const filename of settingsFiles) {
 if (night) {
   const overrides = nightSettings(night);
   for (const name of Object.keys(overrides)) {
-    if (!teacherOverrides.has(name) && !(night.playMinutes && name === 'TRACE_HUNGER_ASSIST'))
+    if (!teacherOverrides.has(name) && !(night.playMinutes && name === 'TRACE_HUNGER_ASSIST') && !(night.craftingHelp && name === 'TRACE_CRAFTING_HELP'))
       throw Error('Night colony overrides a game or decision setting: '+name);
   }
   Object.assign(settings,overrides);
@@ -156,6 +156,7 @@ function identity() {
     throw Error('teacher pilot must run on its dedicated Fly machine and volume');
   return { app: process.env.FLY_APP_NAME, machine: process.env.FLY_MACHINE_ID, runIdPrefix: settings.RUN_ID, collectionId,
     ...(matched?{endpoint:settings.LLM_BASE_URL}:{}),
+    ...(night?.playMinutes ? {playMinutes:night.playMinutes,hungerAssist:settings.TRACE_HUNGER_ASSIST==='1',craftingHelp:settings.TRACE_CRAFTING_HELP==='1'} : {}),
     commit: fs.readFileSync(path.join(repo, 'STUDY_COMMIT'), 'utf8').trim(), model: settings.LLM_MODEL,
     maxRounds: Number(settings.MAX_WORLD_TURNS), maxCostUsd: Number(settings.MAX_COST_USD),
     // Keep a margin for provider requests already in flight when the supervisor stops new decisions.

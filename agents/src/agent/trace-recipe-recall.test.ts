@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { GameData } from "../game/gameData.ts";
 import { search } from "../game/search.ts";
-import { call, traceRig } from "./trace-rig.ts";
+import { call, traceRig, type Step } from "./trace-rig.ts";
+import { commitTurn, cutWindow, emptyTrace, readTrace, selectTraceRecipe, traceMessages, traceNativeMessages, type TraceSaved } from "./trace.ts";
 import { recallTopic, type RecallCtx } from "./traceview.ts";
 
 const gd = new GameData();
@@ -63,6 +67,128 @@ test("an ordinary recall action places the actual recipe in the agent's next wor
   await r.until(() => r.calls.length >= 2);
   assert.match(r.world(1), /Fire\. You have not made one\.\nHow it is made/);
   assert.match(r.world(1), /Kindling on Burning Tinder: .*it becomes Fire/);
+});
+
+function stepsFor(title: string) {
+  const recipe = search(gd, title);
+  assert.equal(recipe.kind, "steps");
+  return { title, steps: recipe.steps };
+}
+
+function craftingLife(decisions: Step[], over: Record<string, unknown> = {}) {
+  return traceRig({ gd, decisions, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }],
+    over: { traceCraftingHelp: true, traceTurnsMax: 3, traceTurnsKeep: 1, ...over } });
+}
+
+test("the full chosen recipe appears once, survives unrelated recall, and can be switched or closed", async () => {
+  const fire = stepsFor("Fire").steps.join("\n");
+  const hatchet = stepsFor("Stone Hatchet").steps.join("\n");
+  assert.equal(fire.split("\n").length, 21);
+  const recall = (topic: string) => call("recall", { topic });
+  const r = craftingLife([recall("fire"), recall("me"), recall("fire making"), call("look"), recall("warmth"),
+    recall("clothes"), call("look"), recall("Stone Hatchet"), call("look"), recall("clear recipe"),
+    call("look"), call("look"), call("look"), call("look"), call("look")]);
+  await r.until(() => r.calls.length >= 15);
+  assert.equal(r.calls.length >= 15, true);
+  const messages = r.calls.map(c => c.messages.map(m => m.content).join("\n"));
+  assert.ok(!messages[0].includes(fire));
+  assert.ok(r.world(1).includes(fire));
+  assert.match(r.world(1), /keep this recipe open/);
+  assert.match(r.world(3), /keeping the Fire recipe open/);
+  for (const prompt of messages.slice(1, 8)) assert.equal(prompt.split(fire).length - 1, 1);
+  assert.ok(r.world(8).includes(hatchet));
+  assert.match(r.world(10), /You closed the Stone Hatchet recipe/);
+  assert.ok(!messages[14].includes(fire) && !messages[14].includes(hatchet));
+  assert.equal(r.agent.trace?.recipe, undefined);
+  const selections = r.lines.filter(l => l.trace && l.observation).slice(0, 11).map(l => l.trace.openRecipe);
+  assert.deepEqual(selections, [undefined, "Fire", "Fire", "Fire", "Fire", "Fire", "Fire", "Fire", "Stone Hatchet", "Stone Hatchet", undefined]);
+  const control = life([recall("Fire"), call("look")]);
+  await control.until(() => control.calls.length >= 2);
+  assert.match(control.world(1), /First, 9 earlier steps/);
+  assert.ok(!control.world(1).includes(fire));
+  assert.equal(control.agent.trace?.recipe, undefined);
+});
+
+test("compaction anchors the recipe known at that boundary on both wires, never a later lookup", () => {
+  const t = emptyTrace();
+  const fire = stepsFor("Fire"), hatchet = stepsFor("Stone Hatchet");
+  const commit = (name: string, world: string, snap: string) =>
+    commitTurn(t, world, snap, { name, args: {}, thought: "I will decide." }, { max: 50, keep: 25, years: "" });
+  const cut = (keep: number) => cutWindow(t, { max: keep, keep, years: "" });
+  commit("look", "Opening", "Opening");
+  commit("recall", "I looked.", "Before fire");
+  selectTraceRecipe(t, fire);
+  commit("look", fire.steps.join("\n"), "After fire");
+  commit("recall", "I looked again.", "Before hatchet");
+  selectTraceRecipe(t, hatchet);
+  commit("look", hatchet.steps.join("\n"), "After hatchet");
+  function verifyBothWires(state: TraceSaved, fireCount: number, hatchetCount: number) {
+    for (const options of [{ toolResponse: false }, { toolResponse: true }, { toolResponse: true, thoughtArg: true }]) {
+      const messages = traceMessages("System", state, "Next", options);
+      assert.equal(messages.filter(m => m.content.includes(fire.steps.join("\n"))).length, fireCount);
+      assert.equal(messages.filter(m => m.content.includes(hatchet.steps.join("\n"))).length, hatchetCount);
+    }
+    for (const cache of [false, true]) {
+      const raw = traceNativeMessages("System", state, "Next", { cache }) as { content: string | { text: string }[] | null }[];
+      const texts = raw.map(m => Array.isArray(m.content) ? m.content[0].text : m.content ?? "");
+      assert.equal(texts.filter(m => m.includes(fire.steps.join("\n"))).length, fireCount);
+      assert.equal(texts.filter(m => m.includes(hatchet.steps.join("\n"))).length, hatchetCount);
+    }
+  }
+  assert.equal(cut(3), 1);
+  assert.equal(t.opening, "Before fire");
+  verifyBothWires(t, 1, 1);
+  assert.equal(cut(2), 1);
+  assert.ok(t.opening!.includes(fire.steps.join("\n")));
+  assert.ok(!t.opening!.includes(hatchet.steps.join("\n")));
+  verifyBothWires(readTrace(JSON.parse(JSON.stringify(t)))!, 1, 1);
+  assert.equal(cut(0), 2);
+  verifyBothWires(t, 0, 1);
+  commit("recall", "Now", "Before closing");
+  selectTraceRecipe(t, null);
+  commit("look", "You closed it.", "After closing");
+  assert.equal(cut(0), 2);
+  assert.equal(t.opening, "After closing");
+  verifyBothWires(readTrace(JSON.parse(JSON.stringify(t)))!, 0, 0);
+  verifyBothWires(emptyTrace(), 0, 0);
+});
+
+test("a saved life keeps its open recipe after the original result leaves the window; a different life has none", async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "trace-open-recipe-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const options = { logDir: dir, runId: "test-recipe", traceTurnsMax: 2, traceTurnsKeep: 1 };
+  const turns = [call("recall", { topic: "Fire" }), ...Array(6).fill(call("look"))];
+  const original = craftingLife(turns, options);
+  await original.until(() => original.calls.length >= 6);
+  const all = stepsFor("Fire").steps.join("\n");
+  assert.ok(original.agent.trace?.opening?.includes(all));
+  original.A.saveState(true);
+  const resumed = craftingLife([call("look")], options);
+  assert.ok(resumed.A.restoreState(resumed.game.world, 1).st);
+  await resumed.until(() => resumed.calls.length >= 1);
+  assert.equal(resumed.calls[0].messages.filter(m => m.content.includes(all)).length, 1);
+  assert.equal(resumed.agent.trace?.recipe?.title, "Fire");
+  assert.equal(resumed.A.restoreState(resumed.game.world, 2).st, null);
+  assert.equal(resumed.agent.trace?.recipe, undefined);
+  assert.equal(resumed.agent.trace?.opening, null);
+});
+
+test("even two long endgame lookups in a row allow another decision and can be closed", async () => {
+  const photograph = stepsFor("Photograph").steps.join("\n");
+  const radio = stepsFor("Low Frequency Marconi Receiver").steps.join("\n");
+  const decision = (topic: string) => call("recall", { topic });
+  const r = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }],
+    over: { traceCraftingHelp: true, llmMaxModelLen: 16384 }, server: { limit: 16384, tokensPerChar: 0.27 },
+    decisions: [decision("Photograph"), decision("Low Frequency Marconi Receiver"), decision("clear recipe"), call("look")],
+  });
+  await r.until(() => r.calls.length >= 4);
+  assert.ok(r.world(1).includes(photograph));
+  assert.ok(r.world(2).includes(radio));
+  assert.ok(!r.calls[2].messages.some(m => m.content.includes(photograph)));
+  assert.match(r.world(3), /You closed the Low Frequency Marconi Receiver recipe/);
+  assert.equal(r.refused, 0);
+  assert.equal(r.agent.trace?.recipe, undefined);
 });
 
 test("using the shaft on the rope reports how to reverse them without making the bow", async () => {

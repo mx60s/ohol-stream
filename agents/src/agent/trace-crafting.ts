@@ -1,0 +1,103 @@
+import type { GameData, Transition } from "../game/gameData.ts";
+import { stepLine, walkBack, type SearchResult } from "../game/search.ts";
+import type { Since } from "../game/world.ts";
+import { decayTimer, useResult } from "./observe.ts";
+import { gameSecondsFor } from "./turns.ts";
+import { thingsAround, type Thing, type ViewCtx } from "./traceview.ts";
+
+// Keep the immediately usable part of the old hint panel. Its off-screen
+// ingredients and catalog entries belong in a deliberate recipe lookup.
+const TARGET_RADIUS = 12;
+const MAX_OPTIONS = 3;
+const MAX_TIMERS = 2;
+const recipeItems = new WeakMap<SearchResult, Set<number>>();
+
+/** Match the actual ingredients and intermediate items of the chosen recipe, even when their decay is a dead end. */
+function partsOf(gd: GameData, recipe?: SearchResult | null): Set<number> | undefined {
+  if (recipe?.kind !== "steps") return;
+  const cached = recipeItems.get(recipe);
+  if (cached) return cached;
+  const parts = new Set(recipe.goals.map((id) => gd.base(id)));
+  for (const { t, makes } of walkBack(gd, recipe.goals, "agent")) {
+    for (const id of [t.actor, t.target, makes]) if (id > 0) parts.add(gd.base(id));
+  }
+  recipeItems.set(recipe, parts);
+  return parts;
+}
+
+function visibleUse(gd: GameData, held: number, target: number, age: number): Transition | undefined {
+  const t = gd.transition(held, target);
+  if (!t || t.move || t.lastUseActor || t.lastUseTarget) return;
+  if (age < (gd.get(t.newActor)?.minPickupAge ?? 0)) return;
+  if ([t.newActor, t.newTarget].some(id => id !== 0 && (!gd.get(id) || gd.isPlaceholder(id) || gd.isPerson(id)))) return;
+  return t;
+}
+
+function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: ReadonlySet<string>) {
+  const { gd, w } = c;
+  const target = gd.get(thing.id);
+  // A container uses its own slot rules. Its contents are not loose items
+  // on this tile. Property and people have additional interaction rules.
+  if (!target || target.numSlots || gd.isOwnable(thing.id) || gd.isPlaceholder(thing.id) || gd.isPerson(thing.id) || gd.condition(thing.id)) return;
+  const where = `${thing.name} at (${thing.x}, ${thing.y})`;
+  const t = visibleUse(gd, held, thing.id, age);
+  if (t) {
+    const result = useResult(gd, t, held, thing.id);
+    if (result === "something happens") return;
+    return { matched: recipe.has(stepLine(gd, t)), line: `Use ${held ? gd.name(held) : "bare hands"} on ${where}: ${result}.` };
+  }
+  if (!held || target.permanent || age < target.minPickupAge) return;
+  // The trace's existing drop(x,y) swaps two loose things. Swapping changes
+  // the hands; the reverse recipe takes a separate, player-chosen use.
+  const reverse = visibleUse(gd, thing.id, held, age);
+  if (!reverse || w.objAt(thing.x, thing.y).contained.length) return;
+  const result = useResult(gd, reverse, thing.id, held);
+  if (result === "something happens") return;
+  const hand = gd.name(held);
+  return { matched: recipe.has(stepLine(gd, reverse)), line: `Drop ${hand} on ${where} to swap. Then use ${thing.name} on ${hand}: ${result}.` };
+}
+
+/** Only the current hand and visible ground. Rendering never acts or changes the world. */
+export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): string {
+  const { w, gd, clock } = c;
+  const me = w.self;
+  if (!me) return "";
+  const now = w.now();
+  const things = thingsAround(c, TARGET_RADIUS);
+  const held = me.held.id;
+  const age = w.currentAge(me);
+  const lines: string[] = [];
+  if (age >= 3 && held >= 0 && !w.carrierOf(me) && !gd.condition(held) && !gd.isOwnable(held) && !me.held.contained.length && !gd.get(held)?.numSlots) {
+    const recipeSteps = new Set(recipe?.kind === "steps" ? recipe.steps : []);
+    const seen = new Set<number>();
+    const options = [];
+    for (const thing of things) {
+      if (seen.has(thing.id)) continue;
+      seen.add(thing.id);
+      const use = option(c, age, held, thing, recipeSteps);
+      if (use) options.push(use);
+    }
+    // Otherwise retain nearest-first order, including when there is no lookup.
+    options.sort((a, b) => Number(b.matched) - Number(a.matched));
+    if (options.length) lines.push("Possible uses nearby:", ...options.slice(0, MAX_OPTIONS).map(x => x.line));
+  }
+  const parts = partsOf(gd, recipe);
+  const timers: { forRecipe: boolean; seconds: number; text: string }[] = [];
+  function addTimer(id: number, where: string, since: Since | null) {
+    if (!since) return;
+    const timer = decayTimer(gd, id, since, now, clock);
+    if (!timer) return;
+    const forRecipe = parts?.has(gd.base(id)) ?? false;
+    const seconds = forRecipe ? Math.max(0, gd.transition(-1, id)!.autoDecaySeconds - gameSecondsFor(now - since.t, clock)) : 0;
+    timers.push({ forRecipe, seconds, text: `${where} ${timer}.` });
+  }
+  if (held > 0 && !gd.condition(held)) addTimer(held, `${gd.name(held)} in your hands`, w.heldSince);
+  for (const t of things) {
+    if (!parts && timers.length >= MAX_TIMERS) break;
+    addTimer(t.id, `${t.name} at (${t.x}, ${t.y})`, w.sinceAt(t.x, t.y));
+  }
+  // A short-lived ingredient can be across the screen while the two nearest objects are unrelated.
+  // Stable ties retain the held item, then the nearest things in the current view.
+  timers.sort((a, b) => Number(b.forRecipe) - Number(a.forRecipe) || a.seconds - b.seconds);
+  return [...lines, ...timers.slice(0, MAX_TIMERS).map((t) => t.text)].join("\n");
+}

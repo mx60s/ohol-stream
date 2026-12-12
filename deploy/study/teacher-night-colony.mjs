@@ -10,9 +10,11 @@ export function nightColony(key, attempt = '1') {
   if (!spec) return null;
   if (!/^[1-9]\d?$/.test(attempt)) throw Error('Pilot attempt must be an integer from 1 through 99');
   const runId = spec.id + (attempt === '1' ? '' : '-attempt-' + attempt);
-  const hungerPilot = key === 'sentence-student' && attempt === '2';
+  const timedStudent = key === 'sentence-student' && ['2','3'].includes(attempt);
+  const craftingHelp = key === 'sentence-student' && attempt === '3';
   return {...spec,key,attempt,runId,root:path.join('/data',runId),
-    ...(hungerPilot ? {name:'32B student · hunger assistance',playMinutes:120} : {})};
+    ...(timedStudent ? {name:craftingHelp ? '32B student · hunger and crafting help' : '32B student · hunger assistance',playMinutes:120} : {}),
+    ...(craftingHelp ? {craftingHelp:true} : {})};
 }
 
 export function nightSettings(colony) {
@@ -21,5 +23,6 @@ export function nightSettings(colony) {
     WORLD_DIR:path.join(colony.root,'world'),LOG_DIR:logs,MONITOR_LOG_LINK:logs+'/{logPath}',
     MONITOR_PAUSE_COMMAND:'touch '+logs+'/research/pause.flag',MONITOR_RESUME_COMMAND:'rm '+logs+'/research/pause.flag',
     LLM_MODEL:colony.model,LLM_MODEL_NAME:colony.modelName,LLM_SIDE_MODEL:colony.side,
-    ...(colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {})};
+    ...(colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {}),
+    ...(colony.craftingHelp ? {TRACE_CRAFTING_HELP:'1'} : {})};
 }

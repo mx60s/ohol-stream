@@ -12,7 +12,7 @@ import { noFoodNextStep, sayLimit } from "../game/body.ts";
 import { takenList } from "./naming.ts";
 import { NOTE_HEADINGS, yearLabel, type YearLine } from "./memory.ts";
 import { keptLines, type KeptEntry } from "./kept.ts";
-import { turnsAgo, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
+import { turnsAgo, turnsFor, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
 import { ACTION_CHUNK, layoutV2, RECENT_TURNS } from "./layout.ts";
 import { ageText, playerLabel, PeopleView, type Acquaintances } from "./people.ts";
 import { testTaskLine } from "./tester.ts";
@@ -727,7 +727,8 @@ export function decayTimer(gd: GameData, id: number, since: Since, now: number, 
   if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S) || t.move !== 0) return null;
   if (t.newTarget > 0 && gd.name(t.newTarget) === gd.name(id)) return null;
   const left = Math.max(0, t.autoDecaySeconds - Math.max(0, now - since.t) / 1000 / clock.timeScale);
-  const when = since.exact ? `in ${turnsText(left, clock)}` : `within ${turnsText(t.autoDecaySeconds, clock).replace("about ", "")}`;
+  const upper = Math.max(1, Math.ceil(turnsFor(left, clock)));
+  const when = since.exact ? `in ${turnsText(left, clock)}` : `within ${upper} turn${upper === 1 ? "" : "s"}`;
   return t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)} ${when}` : `gone ${when}`;
 }
 
@@ -837,7 +838,7 @@ function dist(a: [number, number], b: [number, number]) {
 }
 
 /** what a use does, from the hand's point of view: "get Ember Leaf, it becomes Long Straight Shaft" */
-function useResult(gd: GameData, t: { newActor: number; newTarget: number }, held: number, target: number): string {
+export function useResult(gd: GameData, t: { newActor: number; newTarget: number }, held: number, target: number): string {
   const results: string[] = [];
   if (t.newActor !== held) results.push(t.newActor ? `get ${gd.name(t.newActor)}` : held ? `uses up ${gd.name(held)}` : "");
   // "it becomes Maple Tree" (same name, branch gone) says nothing; skip it

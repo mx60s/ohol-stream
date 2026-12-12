@@ -518,6 +518,21 @@ or "warmth", the nearest such places she has seen; for a thing, how it is made (
 that mention it and where she has seen the thing and its parts. A recipe longer than 14 steps shows its last 12 and
 says how many came before. "mother" also asks the game where her mother is. A topic that fits nothing says so.
 
+With `TRACE_CRAFTING_HELP=1`, looking up a particular craftable item gives every step from the game's
+recipe search. The recipe stays in the conversation until she chooses another or calls
+`recall {"topic":"clear recipe"}`. Looking up people, places, or broad categories keeps her current
+selection. When the original lookup leaves the conversation window, the new opening carries the recipe
+she had actually selected at that moment. A saved life retains its selection. A new life starts without one.
+Turn logs record the selection in `trace.openRecipe`, and the complete recipe text is in the recorded
+messages shown by the log viewer's conversation view. The switch defaults to 0.
+
+The same switch shows up to three combinations of the item in hand with objects visible within 12 tiles,
+favoring steps in the selected recipe. Each gives the tile and the expected changes. A combination that
+requires switching the items describes both decisions. Up to two timers show a held or stationary object
+whose next named stage falls within 300 game seconds. The open recipe's materials take priority, with the
+shortest time first. A timer gives an upper bound for an item first seen
+in that state and an approximate countdown for a witnessed change. Both count game turns.
+
 For recall the harness keeps, per life, the places of things she has seen (up to 6 per name, dropped when she sees
 the tile again without the thing) and where she last saw each person. They are saved with the conversation.
 

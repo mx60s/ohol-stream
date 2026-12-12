@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { GameData } from "../game/gameData.ts";
+import { FakeGame } from "../game/fakeGame.ts";
+import { search } from "../game/search.ts";
+import { PeopleView } from "./people.ts";
+import { traceCraftingScene } from "./trace-crafting.ts";
+import { turnClock } from "./turns.ts";
+import type { ViewCtx } from "./traceview.ts";
+
+const gd = new GameData();
+const clock = turnClock({ turnClock: true, turnGameS: 2.4, timeScale: 0.33 });
+const id = (name: string) => {
+  const object = gd.idByName(name);
+  assert.ok(object, name);
+  return object;
+};
+
+function scene(hand: string | number, tiles: [number, number, string][], age = 20) {
+  let now = 1_000;
+  const game = new FakeGame(gd, 1, 1, () => now);
+  game.addPlayer({ id: 1, x: 0, y: 0, female: true, age, held: typeof hand === "string" ? id(hand) : hand });
+  for (const [x, y, name] of tiles) game.setTile(x, y, id(name));
+  game.start();
+  const w = game.world;
+  const c: ViewCtx = { w, gd, clock, pv: new PeopleView(w, gd) };
+  return { game, c, advance: (seconds: number) => { now += seconds * clock.timeScale * 1_000; } };
+}
+
+test("nearby options use the real hand, tile and recipe and only describe the visible scene", () => {
+  const tiles: [number, number, string][] = [[1, 0, "Burning Tinder"], [2, 2, "Kindling"], [13, 0, "Adobe Oven"]];
+  const { c, game } = scene("Kindling", tiles);
+  const before = [...game.tiles];
+  const help = traceCraftingScene(c, search(gd, "Fire"));
+  assert.match(help, /^Possible uses nearby:\nUse Kindling on Burning Tinder at \(1, 0\): uses up Kindling, it becomes Fire\./);
+  assert.doesNotMatch(help, /Adobe Oven|do this next/);
+  assert.deepEqual([...game.tiles], before);
+  assert.equal(game.world.self!.held.id, id("Kindling"));
+  assert.deepEqual(game.sent, []);
+});
+
+test("the reverse combination labels a swap and a separate use", () => {
+  const { c } = scene("Small Curved Shaft", [[1, 0, "Rope"], [2, 0, "Rope"]]);
+  const help = traceCraftingScene(c);
+  assert.match(help, /Drop Small Curved Shaft on Rope at \(1, 0\) to swap\. Then use Rope on Small Curved Shaft: uses up Rope, it becomes Bow Drill Bow/);
+  assert.doesNotMatch(help, /\(2, 0\)|Use Small Curved Shaft on Rope/);
+});
+
+test("hands blocked by age, a baby, a wound or a filled container never advertise crafting", () => {
+  const tiles: [number, number, string][] = [[1, 0, "Milkweed"]];
+  for (const { c } of [scene(0, tiles, 1), scene(-2, tiles), scene("Hog Cut", tiles), scene("Basket", tiles)]) {
+    assert.doesNotMatch(traceCraftingScene(c), /Possible uses/);
+  }
+  const { game, c } = scene(0, [[1, 0, "Basket"]]);
+  game.world.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: id("Basket"), contained: [{ id: id("Rope"), sub: [] }] }, responsibleId: -1 }] });
+  assert.doesNotMatch(traceCraftingScene(c), /Rope|Possible uses/);
+});
+
+test("a first sighting gives an upper bound; an observed stage change counts down on the game clock", () => {
+  const { c, advance } = scene("Kindling", [[1, 0, "Smoldering Tinder"]]);
+  assert.match(traceCraftingScene(c), /Smoldering Tinder at \(1, 0\) becomes Burning Tinder within 3 turns/); // 5 / 2.4, rounded up
+  c.w.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: id("Burning Tinder"), contained: [] }, responsibleId: -1 }] });
+  const start = traceCraftingScene(c);
+  assert.match(start, /Burning Tinder at \(1, 0\) becomes Spent Tinder in about 4 turns/);
+  assert.equal(traceCraftingScene(c), start);
+  advance(2.4);
+  assert.match(traceCraftingScene(c), /becomes Spent Tinder in about 3 turns/);
+  const { c: held } = scene("Ember Leaf", []);
+  assert.match(traceCraftingScene(held), /Ember Leaf in your hands becomes Leaf within/);
+});
+
+test("the two shortest-lived recipe materials remain visible among unrelated closer timers", () => {
+  const { c } = scene("Leaf", [[0, 1, "Unripe Wheat"], [0, 2, "Fresh Grave"], [5, 0, "Burning Tinder"], [6, 0, "Ember Shaft"]]);
+  const withRecipe = traceCraftingScene(c, search(gd, "Fire"));
+  assert.match(withRecipe, /Burning Tinder at \(5, 0\) becomes Spent Tinder within 5 turns/);
+  assert.match(withRecipe, /Ember Shaft at \(6, 0\) becomes Long Straight Shaft within 5 turns/);
+  assert.equal(withRecipe.split("\n").filter((s) => s.includes(" within ")).length, 2);
+  assert.doesNotMatch(withRecipe, /Unripe Wheat at|Fresh Grave at|Leaf in your hands/);
+  const noRecipe = traceCraftingScene(c);
+  assert.match(noRecipe, /Leaf in your hands/);
+  assert.match(noRecipe, /Unripe Wheat at/);
+});

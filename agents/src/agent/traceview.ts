@@ -1257,7 +1257,7 @@ function recipeSearch(gd: GameData, topic: string, words: string): SearchResult 
  * "food", "warmth"), or a thing (how it is made, by the game's hint search; her notes about it; where she has seen the
  * parts). `age`: her age now, kept with a first look-up. Never a guess: a topic that fits nothing says so.
  */
-export function recallTopic(topic: string, c: RecallCtx, age: number): string {
+export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe?: (title: string, steps: string[]) => boolean): string {
   const w = c.w, me = w.self!;
   const pos = w.posOf(me);
   const t = topic.trim();
@@ -1356,9 +1356,15 @@ export function recallTopic(topic: string, c: RecallCtx, age: number): string {
   L.push(`${title}. ${madeIt ? "You have held one." : "You have not made one."}`);
   if (r.kind === "unmakeable") L.push("It cannot be made from things found in the wild.");
   else {
-    // a long chain: its last steps, nearest the thing itself (a part recalled by name gives the steps before)
-    const steps = r.steps.length > RECALL_STEPS + 2 ? [`- First, ${r.steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...r.steps.slice(-RECALL_STEPS)] : r.steps;
-    if (steps.length) L.push(`How it is made${first < Math.floor(age) ? ` (you looked this up at ${first})` : ""}:\n${steps.map((l) => (l.startsWith("-") ? l : `- ${l}`)).join("\n")}`);
+    // Only looking up a specific, craftable thing changes the recipe she keeps open.
+    const selected = keepRecipe && r.steps.length > 0 && names.length === 1 && !garments.length;
+    const alreadyKept = selected && keepRecipe(title, r.steps);
+    const steps = !selected && r.steps.length > RECALL_STEPS + 2 ? [`- First, ${r.steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...r.steps.slice(-RECALL_STEPS)] : r.steps;
+    if (alreadyKept) L.push(`You are keeping the ${title} recipe open. Its steps are above.`);
+    else if (steps.length) {
+      L.push(`How it is made${first < Math.floor(age) ? ` (you looked this up at ${first})` : ""}:\n${steps.map((l) => (l.startsWith("-") ? l : `- ${l}`)).join("\n")}`);
+      if (selected) L.push('You will keep this recipe open. Look up another recipe to switch, or recall "clear recipe" to close it.');
+    }
     else L.push(r.goals.some((id) => c.gd.depth(id) === 0) ? "It is found in the wild; it is not made." : "You do not know how it is made.");
   }
   if (notesPart) L.push(notesPart);

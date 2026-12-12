@@ -50,3 +50,13 @@ test('the hunger pilot runs from the game start for two hours and can end when t
   assert.equal(stopReason({...status,requestedStop:true}),'owner-stop');
   assert.equal(stopReason({...status,now:deadline}),'time-limit');
 });
+
+test('the crafting pilot inherits the two-hour hunger experiment with a fresh world and its own help flag',()=>{
+  const hunger=nightColony('sentence-student','2'),craft=nightColony('sentence-student','3');
+  assert.equal(craft.runId,'pilot-qwen32b-adapter-sentence-20261212-attempt-3');
+  assert.equal(craft.playMinutes,120);
+  const expected=Object.fromEntries(Object.entries(nightSettings(hunger)).map(([k,v])=>[k,v.replaceAll(hunger.runId,craft.runId).replace(hunger.name,craft.name)]));
+  assert.deepEqual(nightSettings(craft),{...expected,TRACE_CRAFTING_HELP:'1'});
+  for(const [key,attempt] of [['sentence-student','1'],['sentence-student','2'],['sentence-teacher','3']])
+    assert.equal(nightSettings(nightColony(key,attempt)).TRACE_CRAFTING_HELP,undefined);
+});

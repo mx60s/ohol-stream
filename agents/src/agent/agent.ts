@@ -41,7 +41,8 @@ import { search, searchSection, searchSummary, type SearchResult } from "../game
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { traceCraftingScene } from "./trace-crafting.ts";
+import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, shownName, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -642,6 +643,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   private lifeSeq = 0;
   /** TRACE_FORMAT: this life's conversation and what the harness keeps beside it (trace.ts); saved with the life */
   trace: TraceSaved | null = null;
+  private craftingRecipe: SearchResult | null = null;
   /** TRACE_FORMAT: this is a new life whose first message is still to be answered (the birth or founder notice) */
   private traceNew = false;
   /** TRACE_FORMAT: heard lines and seen events already told in a message */
@@ -1222,6 +1224,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.lastThought = this.lastAction = this.lastSaid = null;
     this.recentThoughts = [];
     this.trace = this.cfg.traceFormat ? emptyTrace() : null;
+    this.craftingRecipe = null;
     this.traceNew = !!this.cfg.traceFormat;
     this.traceNotices = [];
     const nudge = this.nudgeRecord(me.id);
@@ -1937,10 +1940,20 @@ export class Agent implements TurnAgent<TurnPlan> {
     const babies = babyLines(c, mem, { heard, seen, round: this.round() });
     const mw = meanwhileText(c, { heard, seen: first ? [] : seen, alerts, othersActions: !!this.cfg.traceOthersActions, skip: due.skip, babies, told: tr.results.join("\n") });
     if (mw) L.push(mw);
+    const craft = this.craftingScene(c);
+    if (craft) L.push(craft);
     if (hint) L.push(hint);
     if (hunger) L.push(hunger.text);
     const body = L.join("\n");
-    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, hunger?.text), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters };
+    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [craft, hunger?.text].filter(Boolean).join("\n")), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters };
+  }
+
+  private craftingScene(c: ViewCtx): string {
+    if (!this.cfg.traceCraftingHelp) return "";
+    const recipe = this.trace?.recipe;
+    if (!recipe) this.craftingRecipe = null;
+    else if (this.craftingRecipe?.query !== recipe.title) this.craftingRecipe = search(this.gd, recipe.title);
+    return traceCraftingScene(c, this.craftingRecipe);
   }
 
   /** "Your goal, set at 22: ..." for an opening message (the goal is not shown each turn); null without a goal */
@@ -2065,6 +2078,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         const done = tr.turns.filter((x) => x.world != null).length;
         const keep = Math.floor(done / 2);
         if (cutWindow(tr, { max: keep, keep, years: this.traceYears() })) this.traceBudgetCut = true;
+        releaseSupersededRecipe(tr);
         // the estimate was too low: a wider margin from now on (kept when the next reply reports its tokens)
         this.traceGauge.refused();
         messages = traceMessages(system, tr, draft.text, wire);
@@ -2147,9 +2161,9 @@ export class Agent implements TurnAgent<TurnPlan> {
   }
 
   /** llm.jsonl: where the conversation stands (turns in the window, turns dropped so far, times it was cut) */
-  private traceField(): { turns: number; dropped: number; cuts: number } {
+  private traceField(): { turns: number; dropped: number; cuts: number; openRecipe?: string } {
     const tr = this.trace;
-    return { turns: tr?.turns.length ?? 0, dropped: tr?.dropped ?? 0, cuts: tr?.cuts ?? 0 };
+    return { turns: tr?.turns.length ?? 0, dropped: tr?.dropped ?? 0, cuts: tr?.cuts ?? 0, ...(tr?.recipe && this.cfg.traceCraftingHelp ? { openRecipe: tr.recipe.title } : {}) };
   }
 
   /** Apply a trace decision: the thought, then the one call (goal and memory calls need no body step). */
@@ -2388,7 +2402,12 @@ export class Agent implements TurnAgent<TurnPlan> {
       case "recall": {
         notePlaces(c, tr.mem.places, tr.mem.people);
         const rc = this.recallCtx(c);
-        let text = a.what ? recallTopic(a.what, rc, w.currentAge(me)) : recallAll(rc);
+        const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[]) => selectTraceRecipe(tr, { title, steps }) : undefined;
+        let text: string;
+        if (keep && a.what?.trim().toLowerCase() === "clear recipe") {
+          text = tr.recipe ? `You closed the ${tr.recipe.title} recipe.` : "You have no recipe open.";
+          selectTraceRecipe(tr, null);
+        } else text = a.what ? recallTopic(a.what, rc, w.currentAge(me), keep) : recallAll(rc);
         // her mother: the game's own answer (the client's /MOTHER), which points to her if she lives
         if (a.what && /^(my |your )?(mother|mom|mum|mama)$/i.test(a.what.trim()) && me.ancestors.length) {
           const said = await b.command("MOTHER");
@@ -3116,7 +3135,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       // she remembers, one look, and the question. It is not kept; the conclusion is (finishThinking)
       const c = this.viewCtx(w);
       const { tools, system, wire } = this.traceSetup(w);
-      observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c)}\n\n${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
+      const craft = this.craftingScene(c);
+      observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c)}\n\n${craft ? craft + "\n\n" : ""}${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
       // the token budget: a thinking turn needs room for its whole thought and answer
       const tr = this.trace;
       if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: thinkRequestOptions(this.cfg).maxTokens!, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, observation, wire), tools)) })) this.traceBudgetCut = true;
