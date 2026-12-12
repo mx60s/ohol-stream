@@ -614,6 +614,8 @@ export const config = {
   traceFormat: env.TRACE_FORMAT === "1",
   /** Hold the run on an ordinary reply that violates the required-thought Qwen wire. */
   traceStrictReply: env.TRACE_STRICT_REPLY === "1",
+  /** End the visible thought at its first sentence terminator, then emit the ordinary action. */
+  traceSingleSentence: env.TRACE_SINGLE_SENTENCE === "1",
   /** Intercept a fourth consecutive identical trace call after three outcomes that made no progress. */
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",
   traceTurnsMax: Math.max(2, Math.floor(num("TRACE_TURNS_MAX", 75))),
@@ -841,6 +843,8 @@ export type Config = typeof config;
   if (config.exclusiveActions && config.actionList) problems.push("EXCLUSIVE_ACTIONS=1 requires ACTION_LIST=0");
   if (env.TRACE_FORMAT && !["0", "1"].includes(env.TRACE_FORMAT)) problems.push("TRACE_FORMAT must be 0 or 1");
   if (env.TRACE_STRICT_REPLY && !["0", "1"].includes(env.TRACE_STRICT_REPLY)) problems.push("TRACE_STRICT_REPLY must be 0 or 1");
+  if (env.TRACE_SINGLE_SENTENCE && !["0", "1"].includes(env.TRACE_SINGLE_SENTENCE)) problems.push("TRACE_SINGLE_SENTENCE must be 0 or 1");
+  if (config.traceSingleSentence && !config.traceStrictReply) problems.push("TRACE_SINGLE_SENTENCE requires TRACE_STRICT_REPLY=1");
   if (config.traceStrictReply && !(config.traceFormat && config.traceWire === "qwen" && config.traceThought === "required" &&
       config.traceToolChoice === "none" && config.traceToolResponse && config.llmReasoningStyle === "vllm")) {
     problems.push("TRACE_STRICT_REPLY=1 requires TRACE_FORMAT=1, TRACE_WIRE=qwen, TRACE_THOUGHT=required, TRACE_TOOL_CHOICE=none, TRACE_TOOL_RESPONSE=1 and LLM_REASONING_STYLE=vllm");

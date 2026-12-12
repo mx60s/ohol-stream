@@ -644,7 +644,8 @@ applies from the first token.
   `Nothing happened: your reply had no thought. Write one short thought, then call one tool.` The recovery probe and
   the launch's mode probe count such a reply as a failure. In required mode the shared system prompt says
   "Before the call, write your thought in one short, complete sentence." The 300-character limit still protects the
-  tool call if the model writes a long thought. The thinking call, the recovery probe and the mode
+  tool call if the model writes a long thought. In matched sentence pilots, `TRACE_SINGLE_SENTENCE=1` ends the thought
+  at the first period, question mark or exclamation point (including 。！？) before sampling the tool. The thinking call, the recovery probe and the mode
   probe send the same prompt as the decisions. `TRACE_THOUGHT` is in the resume check, so a run cannot be resumed
   under the other prompt; each `llm.jsonl` line names the prompt it was sent with by its sha, as before. Not with
   `TRACE_WIRE=native`, which sends no grammar: the settings check refuses the pair.

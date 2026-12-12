@@ -16,12 +16,25 @@ const {runTeacherProbe,example} = await import('../study/teacher-turn-probe.mts'
 const {teacherRoute,stopReason} = await import('../study/teacher-pilot.mjs');
 const {collectionTarget} = await import('../study/teacher-collection-target.mjs');
 const {readThinkingResult,visibleGoalThinkFormat} = await import('../../agents/src/agent/thinkturn.ts');
+const {parseStrictTraceReply} = await import('../../agents/src/agent/trace.ts');
 const {thinkRequestOptions,summaryCallOptions} = await import('../../agents/src/agent/agent.ts');
 const {visibleSideReplyProblem} = await import('../../agents/src/agent/memory.ts');
 const {thinkSuffix,thinkPromptOptions} = await import('../../agents/src/agent/prompt.ts');
 const reference=JSON.parse(fs.readFileSync(path.join(study,'teacher-student-render.json'),'utf8'));
 const fixed='0406ee087200fb40a45f';
 const normal=(text:string)=>({text,model:config.llmModel,servedModel:config.llmModel,finishReason:'stop',reasoningTokens:0,latencyMs:1,promptTokens:3,completionTokens:12,costUsd:0});
+test('matched decision decoder and live parser end the thought at its first terminator',()=>{
+  const ex=example(21);
+  assert.equal(config.traceSingleSentence,true);
+  const pattern=(ex.options.extra as any).response_format.format.elements[0].pattern;
+  assert.equal(pattern,String.raw`[^<\n \t.!?。！？][^<\n.!?。！？]{0,298}[.!?。！？]\n`);
+  const grammar=new RegExp('^(?:'+pattern+')$','u');
+  for(const [line,expected] of [['A berry is here.',true],['Where is my baby?',true],['我饿了。',true],['x'.repeat(299)+'!',true],['x'.repeat(300)+'.',false],['I need to:',false],['I need to. Then I',false],['A. B.',false],['!',false]] as const){
+    const raw=line+'\n<tool_call>\n{"name": "look", "arguments": {}}\n</tool_call>';
+    assert.equal(grammar.test(line+'\n'),expected);
+    assert.equal(parseStrictTraceReply(normal(raw),ex.tools,68,true).ok,expected);
+  }
+});
 const okChat=async (ms:any[],opts:any)=>{
   assert.equal(opts.extra.chat_template_kwargs.enable_thinking,false);
   assert.equal(opts.noFallback,true);

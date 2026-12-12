@@ -448,12 +448,13 @@ export function thinkRequestOptions(cfg: Pick<Config, "llmReasoningStyle" | "thi
  * reply-sized budget, the tools, and the fields that guarantee one well-formed call (trace.ts traceRequest). A 400 is a
  * failure: the grammar is never dropped for a retry.
  */
-export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply">>, tools: ToolDef[], age?: number): ChatOptions {
+export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence">>, tools: ToolDef[], age?: number): ChatOptions {
   if (cfg.traceStrictReply && !Number.isFinite(age)) throw new Error("a strict trace request needs the current age for its speech limit");
   const req = traceRequest(tools, {
     toolChoice: cfg.traceToolChoice === "auto" ? "auto" : "none",
     thought: cfg.traceThought === "arg" || cfg.traceThought === "required" ? cfg.traceThought : "text",
     speechCap: age === undefined ? undefined : sayLimit(age),
+    singleSentence: cfg.traceSingleSentence,
   });
   return { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, ...(cfg.traceStrictReply ? { strictTraceEnvelope: true } : {}), extra: { ...(cfg.llmReasoningStyle === "vllm" ? { chat_template_kwargs: { enable_thinking: false } } : {}), ...req } };
 }
@@ -463,7 +464,7 @@ export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" |
  * `sample`, the latest real conversation in its canonical text, or a small one; sent as the agents send theirs, on
  * either wire; valid = one call to a tool of the trace format with arguments that fit.
  */
-export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
+export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
   const think = cfg.thinkTurn && cfg.turnClock ? cfg.thinkTurns ?? 6 : null;
   // A saved text sample does not carry its decision age. A strict probe uses the known adult fixture
   // with exactly that age's tools and speech capacity. Other profiles keep their existing sample-backed probe.
@@ -477,7 +478,7 @@ export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" 
   const opts: ChatOptions = cfg.traceWire === "native" ? { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools) } : traceCallOptions(cfg, tools, cfg.traceStrictReply ? age : undefined);
   const names = tools.map((t) => t.function.name);
   return { messages, opts, valid: (r) => {
-    const p = cfg.traceStrictReply ? parseStrictTraceReply(r, tools, sayLimit(age)) : parseTraceReply(r.text, r.toolCalls);
+    const p = cfg.traceStrictReply ? parseStrictTraceReply(r, tools, sayLimit(age), cfg.traceSingleSentence) : parseTraceReply(r.text, r.toolCalls);
     return p.ok && "action" in traceAction(p.call, names) && (cfg.traceThought !== "required" || !!p.call.thought);
   } };
 }
@@ -2062,7 +2063,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       return null;
     }
     this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
-    let parsed = this.cfg.traceStrictReply ? parseStrictTraceReply(res, tools, sayLimit(age)) : parseTraceReply(res.text, res.toolCalls);
+    let parsed = this.cfg.traceStrictReply ? parseStrictTraceReply(res, tools, sayLimit(age), this.cfg.traceSingleSentence) : parseTraceReply(res.text, res.toolCalls);
     // TRACE_WIRE=native: the call cannot be forced (Claude Sonnet 5.5 refuses a forced tool choice), and the model
     // sometimes answers with words alone, as if reporting to someone. It is asked once more within the same decision, with
     // its words and one line saying that only a tool call acts. Neither is kept: the conversation gets the call alone.

@@ -105,6 +105,9 @@ export function toolStage(age: number): number {
 
 const requiredThoughtPattern = `[^<\\n \\t][^<\\n]{0,${TRACE_THOUGHT_CHARS - 1}}\\n`;
 const requiredThoughtLine = new RegExp(`^${requiredThoughtPattern}`, "u");
+// End the visible field while the model is choosing its next token. The raw reply contains the whole sampled sentence.
+const singleSentencePattern = String.raw`[^<\n \t.!?。！？][^<\n.!?。！？]{0,${TRACE_THOUGHT_CHARS - 2}}[.!?。！？]\n`;
+const singleSentenceLine = new RegExp(`^${singleSentencePattern}`, "u");
 const tagEnd = "}\n</tool_call>";
 const tagBegin = (name: string) => `<tool_call>\n{"name": "${name}", "arguments": `;
 
@@ -125,13 +128,14 @@ function traceParameters(tool: ToolDef, speechCap?: number): ToolDef["function"]
  * vLLM 0.34.0 compiles it with xgrammar (response_format type "structural_tag"). The call's text is exactly what
  * Qwen3's chat template writes for an assistant tool call, so history re-renders to the same tokens.
  */
-export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false, speechCap?: number): Record<string, unknown> {
+export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false, speechCap?: number, singleSentence = false): Record<string, unknown> {
+  const thoughtPattern = singleSentence ? singleSentencePattern : requiredThoughtPattern;
   return {
     type: "structural_tag",
     format: {
       type: "sequence",
       elements: [
-        { type: "regex", pattern: thoughtRequired ? requiredThoughtPattern : `([^<\\n]{1,${TRACE_THOUGHT_CHARS}}\\n)?` },
+        { type: "regex", pattern: thoughtRequired ? thoughtPattern : `([^<\\n]{1,${TRACE_THOUGHT_CHARS}}\\n)?` },
         {
           type: "tags_with_separator", separator: "", at_least_one: true, stop_after_first: true,
           tags: tools.map((t) => ({
@@ -155,14 +159,14 @@ export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false, s
  * - arg (TRACE_THOUGHT=arg): the server's own guarantee, tool_choice "required" with one call; no free text can come
  *   before the call, so the thought is the first argument of every tool. Needs the server's tool flags.
  */
-export function traceRequest(tools: ToolDef[], o: { toolChoice: "none" | "auto"; thought: "text" | "arg" | "required"; speechCap?: number }): Record<string, unknown> {
+export function traceRequest(tools: ToolDef[], o: { toolChoice: "none" | "auto"; thought: "text" | "arg" | "required"; speechCap?: number; singleSentence?: boolean }): Record<string, unknown> {
   if (o.thought === "arg") {
     return {
       tools: tools.map((t) => ({ ...t, function: { ...t.function, strict: true, parameters: { ...t.function.parameters, additionalProperties: false } } })),
       tool_choice: "required", parallel_tool_calls: false,
     };
   }
-  return { tools, tool_choice: o.toolChoice, parallel_tool_calls: false, response_format: traceResponseFormat(tools, o.thought === "required", o.speechCap) };
+  return { tools, tool_choice: o.toolChoice, parallel_tool_calls: false, response_format: traceResponseFormat(tools, o.thought === "required", o.speechCap, o.singleSentence) };
 }
 
 /** TRACE_THOUGHT=required: why a reply whose call came without a thought is not used (the turn is lost, as for any unreadable reply) */
@@ -185,7 +189,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
  */
 export function parseStrictTraceReply(
   r: Pick<LlmResult, "text" | "finishReason" | "toolCalls" | "reasoningText" | "reasoningTokens" | "traceEnvelopeError">,
-  tools: ToolDef[], speechCap: number,
+  tools: ToolDef[], speechCap: number, singleSentence = false,
 ): ReturnType<typeof parseTraceReply> {
   const fail = (reason: string) => ({ ok: false as const, reason });
   if (r.traceEnvelopeError) return fail(r.traceEnvelopeError);
@@ -193,7 +197,7 @@ export function parseStrictTraceReply(
   if (r.toolCalls?.length) return fail("the provider returned native tool calls");
   if (r.reasoningText?.trim() || (r.reasoningTokens ?? 0) > 0) return fail("the provider returned hidden reasoning");
   if (typeof r.text !== "string") return fail("the assistant content was not a string");
-  const line = requiredThoughtLine.exec(r.text)?.[0];
+  const line = (singleSentence ? singleSentenceLine : requiredThoughtLine).exec(r.text)?.[0];
   if (!line) return fail(`expected one visible thought of 1–${TRACE_THOUGHT_CHARS} characters before the call`);
   const thought = cleanText(line, TRACE_THOUGHT_CHARS + 100);
   if (!thought) return fail("the thought had no visible text");

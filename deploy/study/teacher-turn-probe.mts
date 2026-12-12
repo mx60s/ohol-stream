@@ -75,7 +75,7 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
       const r=await chat(ex.messages,{...(challenge?.options ?? ex.options),deadline:Date.now()+20_000});
       assert.equal(r.servedModel,config.llmModel,'wrong served teacher model');
       if (config.llmProviderOrder.length) assert.equal(r.provider?.toLowerCase(),config.llmProviderOrder[0].toLowerCase(),'wrong served teacher provider');
-      const parsed=parseStrictTraceReply(r,ex.tools,sayLimit(ex.age));
+      const parsed=parseStrictTraceReply(r,ex.tools,sayLimit(ex.age),!challenge && config.traceSingleSentence);
       if (!parsed.ok) throw Error('ordinary turn violated student rules: ' + parsed.reason);
       if (challenge) {
         assert.equal(parsed.call.thought,challenge.thought,'backend did not enforce hidden thought constraint');
