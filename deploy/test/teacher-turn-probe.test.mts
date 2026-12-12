@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import os from 'node:os';
+import {fileURLToPath} from 'node:url';
+const study = fileURLToPath(new URL('../study/',import.meta.url));
+for (const name of ['shared.env','control.env','pilot.env','fly-pilot.env','pilot-repeat.env','teacher-matched.env']) {
+  for (const line of fs.readFileSync(path.join(study,name),'utf8').split('\n')) {
+    const m=/^([A-Za-z][A-Za-z0-9_]*)=(.*)$/.exec(line); if(m) process.env[m[1]]=m[2].replace(/^"(.*)"$/,'$1');
+  }
+}
+process.env.OHOL_NO_DOTENV='1';
+const {config} = await import('../../agents/src/config.ts');
+const {runTeacherProbe,example} = await import('../study/teacher-turn-probe.mts');
+const {teacherRoute,stopReason} = await import('../study/teacher-pilot.mjs');
+const {collectionTarget} = await import('../study/teacher-collection-target.mjs');
+const {readThinkingResult} = await import('../../agents/src/agent/thinkturn.ts');
+const {thinkRequestOptions,summaryCallOptions} = await import('../../agents/src/agent/agent.ts');
+const {visibleSideReplyProblem} = await import('../../agents/src/agent/memory.ts');
+const {thinkSuffix,thinkPromptOptions} = await import('../../agents/src/agent/prompt.ts');
+const reference=JSON.parse(fs.readFileSync(path.join(study,'teacher-student-render.json'),'utf8'));
+const fixed='0406ee087200fb40a45f';
+const normal=(text:string)=>({text,model:config.llmModel,servedModel:config.llmModel,finishReason:'stop',reasoningTokens:0,latencyMs:1,promptTokens:3,completionTokens:12,costUsd:0});
+const okChat=async (ms:any[],opts:any)=>{
+  assert.equal(opts.extra.chat_template_kwargs.enable_thinking,false);
+  assert.equal(opts.noFallback,true);
+  if (!opts.extra.response_format) return normal(opts.json===false ? 'I picked up a stone.' : '{"thought":"I can eat.","goal":"Find a gooseberry bush."}');
+  const [thought,call]=opts.extra.response_format.format.elements;
+  const bounded=call.tags.find((t:any)=>t.begin.includes('"say"')).content.json_schema.properties.text;
+  const hidden=bounded.enum?.[0];
+  if (!hidden) return normal('I can look.\n<tool_call>\n{"name": "look", "arguments": {}}\n</tool_call>');
+  assert.ok(!JSON.stringify(ms).includes(fixed));assert.ok(!JSON.stringify(opts.extra.tools).includes(fixed));assert.equal(thought.pattern,fixed+'\\n');
+  return normal(fixed+'\n<tool_call>\n{"name": "say", "arguments": {"text": "'+hidden+'"}}\n</tool_call>');
+};
+const okPost=async(url:string,body:any)=>{
+  if (url.endsWith('/tokenize')) {assert.equal(body.add_special_tokens,false);assert.ok(Object.values(reference.examples).some((x:any)=>x.prompt===body.prompt));return {tokens:[5,6,9]};}
+  assert.ok(url.endsWith('/v1/chat/completions/render')); assert.equal(body.tool_choice,'none');assert.equal(body.chat_template_kwargs.enable_thinking,false);
+  assert.ok(body.messages.every((m:any)=>m.role!=='tool' && typeof m.content==='string')); return {token_ids:[5,6,9]};
+};
+test('shared pilot renders student prompts and exact tags for babies and adults; real and hidden-grammar calls must pass',async()=>{
+  assert.equal(config.traceTurnsMax,75);assert.equal(config.traceTurnsKeep,50);assert.equal(config.traceRepeatGuard,true);
+  assert.equal(config.llmMaxModelLen,16384);
+  const proof=await runTeacherProbe(okPost,okChat,()=>fixed);
+  assert.equal(proof.ok,true);assert.deepEqual(proof.calls.map(c=>c.kind),['decoder','ordinary','decoder','ordinary','think','year']);
+  assert.deepEqual(proof.renderedTokens.map(x=>x.count),[3,3]);assert.equal(reference.templateSha256,'a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8');
+  for (const [age,cap] of [[1,2],[21,68]]) {
+    const e=example(age);const say=(e.options.extra as any).response_format.format.elements[1].tags.find((t:any)=>t.begin.includes('"say"'));
+    assert.equal(say.content.json_schema.properties.text.maxLength,cap);
+  }
+});
+test('unsupported renderer is rejected without generation; a backend ignoring constraints or native postprocessing cannot pass',async()=>{
+  let calls=0;
+  await assert.rejects(()=>runTeacherProbe(async(u,b)=>u.endsWith('/tokenize')?{tokens:[1,2]}:okPost(u,b),async(m,o)=>{calls++;return okChat(m,o)}),/renderer differs/);
+  assert.equal(calls,0);
+  await assert.rejects(()=>runTeacherProbe(okPost,async()=>normal('I see a stone.\n<tool_call>\n{"name": "look", "arguments": {}}\n</tool_call>'),()=>fixed),/hidden thought constraint/);
+  await assert.rejects(()=>runTeacherProbe(okPost,async()=>({...normal('a'),toolCalls:[{}]}),()=>fixed),/violated student rules/);
+});
+test('all matched side calls disable reasoning, preserve six rounds and reject partial or hidden conclusions',()=>{
+  assert.equal(config.thinkTurns,6);assert.equal(config.thinkRememberMax,0);
+  const t=thinkRequestOptions(config);assert.equal(t.maxTokens,500);assert.equal(t.strictTraceEnvelope,true);assert.equal(t.stream,false);assert.deepEqual(t.extra,{chat_template_kwargs:{enable_thinking:false}});
+  for(const years of [false,true])assert.deepEqual(summaryCallOptions(config,years).extra,{chat_template_kwargs:{enable_thinking:false}});
+  assert.match(thinkSuffix(thinkPromptOptions(config)!),/one visible "thought"/);
+  const r=normal('{"thought":"I can eat.","goal":"Find food."}');assert.ok(readThinkingResult(r,config).ok);
+  for(const bad of [{...r,reasoningTokens:5},{...r,reasoningText:'hidden'},{...r,traceEnvelopeError:'second choice'},{...r,text:'{"goal":"Eat."}'},{...r,text:'{"thought":"'+('x'.repeat(301))+'","goal":"eat"}'},{...r,finishReason:'length'}])assert.equal(readThinkingResult(bad,config).ok,false);
+  assert.ok(visibleSideReplyProblem({...r,reasoningTokens:100}));assert.ok(visibleSideReplyProblem({...r,finishReason:'length'}));
+});
+test('dedicated endpoint binding and generation four target use real links and accepted rounds',()=>{
+  const base='https://abcdef-8000.proxy.runpod.net/v1';assert.equal(teacherRoute(base).LLM_BASE_URL,base);assert.throws(()=>teacherRoute('https://openrouter.ai/api/v1'));
+  assert.equal(stopReason({contractError:true,target:true}),'reply-contract-failed');
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'matched-target-'));try{
+    const run='fresh-run';fs.mkdirSync(path.join(tmp,'research'));const dir=path.join(tmp,run+'-2026-12-12');fs.mkdirSync(dir);
+    const lives=[1,2,3,4].map((n)=>({lifeId:'l'+n,lineageId:'l1',motherLifeId:n>1?'l'+(n-1):null,motherPlayerId:n>1?n-1:null,playerId:n,bornAt:n,bornGame:1000+n,generation:n,runId:run}));
+    fs.writeFileSync(path.join(tmp,'research/lives.snapshot.json'),JSON.stringify(lives));const file=path.join(dir,'trace-decisions.jsonl');
+    const lines=Array.from({length:7999},(_,i)=>JSON.stringify({round:i+1,playerId:2,agentId:'a01'}));fs.writeFileSync(file,lines.join('\n')+'\n');
+    assert.equal(collectionTarget(tmp,run,1200),null);fs.appendFileSync(file,lines[0]+'\n');assert.equal(collectionTarget(tmp,run,1200),null);
+    fs.appendFileSync(file,JSON.stringify({round:8000,playerId:2,agentId:'a01'})+'\n');assert.equal(collectionTarget(tmp,run,1183),null);assert.equal(collectionTarget(tmp,run,1184)?.decisions,8000);
+    lives[2].motherPlayerId=90;fs.writeFileSync(path.join(tmp,'research/lives.snapshot.json'),JSON.stringify(lives));assert.equal(collectionTarget(tmp,run,1200),null);
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+});

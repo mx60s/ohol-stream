@@ -25,7 +25,7 @@ import { identityText, lookText, statusLine } from "../agent/traceview.ts";
 import { PeopleView } from "../agent/people.ts";
 import { parseReply, checkActions, parseExclusiveReply, checkExclusiveAction } from "../agent/reply.ts";
 import { decisionQuestion, systemPromptFor, thinkPromptOptions, thinkSuffix } from "../agent/prompt.ts";
-import { readThinkReply } from "../agent/thinkturn.ts";
+import { readThinkingResult } from "../agent/thinkturn.ts";
 import { buildObservation } from "../agent/observe.ts";
 import { trimObservation } from "../agent/trims.ts";
 import { Body } from "../game/body.ts";
@@ -62,13 +62,13 @@ export function ordinaryProblems(r: LlmResult, c: Pick<Config, "llmOrdinaryThink
 }
 
 /** the checks on one thinking-turn reply; [] = fine */
-export function thinkingProblems(r: LlmResult, c: Pick<Config, "thinkTokens" | "thinkAnswerTokens" | "thinkRememberMax"> & { exclusiveActions?: boolean }): string[] {
+export function thinkingProblems(r: LlmResult, c: Pick<Config, "thinkTokens" | "thinkAnswerTokens" | "thinkRememberMax"> & { exclusiveActions?: boolean; llmVisibleSideReplies?: boolean }): string[] {
   const out: string[] = [];
-  if (!(r.reasoningText ?? "").trim()) out.push("no reasoning text came back: the thinking turn did not think");
+  if (!c.llmVisibleSideReplies && !(r.reasoningText ?? "").trim()) out.push("no reasoning text came back: the thinking turn did not think");
   const rt = r.reasoningTokens ?? 0;
   if (rt > 0 ? rt > c.thinkTokens + THINK_MARGIN_TOKENS : r.completionTokens > c.thinkTokens + c.thinkAnswerTokens)
     out.push(rt > 0 ? `${rt} reasoning tokens: more than THINK_TOKENS ${c.thinkTokens} + ${THINK_MARGIN_TOKENS}` : `${r.completionTokens} completion tokens: more than THINK_TOKENS + THINK_ANSWER_TOKENS (${c.thinkTokens + c.thinkAnswerTokens})`);
-  const t = readThinkReply(r.text, c.thinkRememberMax, c.exclusiveActions);
+  const t = readThinkingResult(r, c);
   if (!t.ok) out.push(`the reply is not a thinking reply (${t.reason}): ${JSON.stringify(r.text.slice(0, 160))}`);
   return out;
 }

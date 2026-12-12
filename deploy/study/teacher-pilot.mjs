@@ -6,15 +6,21 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { restoreDinner } from './teacher-checkpoint.mjs';
+import { collectionTarget } from './teacher-collection-target.mjs';
 
 const study = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(study, '../..');
-const settingsFiles = ['shared.env', 'control.env', 'pilot.env', 'fly-pilot.env', 'teacher-pilot.env'];
 const collection = process.env.TEACHER_COLLECTION || 'dinner';
-if (!['dinner','lineage'].includes(collection)) throw Error('unknown teacher collection');
+if (!['dinner','lineage','matched'].includes(collection)) throw Error('unknown teacher collection');
 const continuation = collection === 'lineage';
+const matched = collection === 'matched';
+const settingsFiles = ['shared.env', 'control.env', 'pilot.env', 'fly-pilot.env'];
+settingsFiles.push(...(matched ? ['pilot-repeat.env','teacher-matched.env'] : ['teacher-pilot.env']));
 if (continuation) settingsFiles.push('teacher-lineage.env');
+// A teacher collection may change its serving route, storage and budget. Game/decision settings always come from the student files.
+export const teacherOverrides = new Set(['RUN_ID','RUN_LABEL','DATA_DIR','WORLD_DIR','LOG_DIR','MONITOR_LOG_LINK','MONITOR_PAUSE_COMMAND','MONITOR_RESUME_COMMAND','MONITOR_BASE_URL','PORT',
+  'LLM_MODEL','LLM_MODEL_NAME','LLM_SIDE_MODEL','LLM_BASE_URL','LLM_PODS','LLM_API_KEY_FILE','LLM_PROVIDER_ORDER','LLM_PROVIDER_ALLOW_FALLBACKS',
+  'MAX_WORLD_TURNS','MAX_COST_USD','MAX_TOTAL_COST_USD','DAILY_COST_USD']);
 const settings = {};
 const digest = createHash('sha256');
 for (const filename of settingsFiles) {
@@ -23,15 +29,27 @@ for (const filename of settingsFiles) {
   for (const line of raw.split('\n')) {
     const m = /^\s*([A-Z][A-Za-z0-9_]*)=(.*)$/.exec(line);
     if (!m) continue;
+    if (filename === 'teacher-matched.env' && !teacherOverrides.has(m[1])) throw Error('teacher-specific game or decision setting: ' + m[1]);
     const v = m[2];
     settings[m[1]] = /^(['"]).*\1$/.test(v) ? v.slice(1, -1) : v;
   }
+}
+export function teacherRoute(raw) {
+  const u=new URL(raw);
+  if (u.protocol!=='https:' || u.username || u.password || u.port || u.search || u.hash || u.pathname!=='/v1' || !/^[a-z0-9]+-8000\.proxy\.runpod\.net$/.test(u.hostname))
+    throw Error('TEACHER_BASE_URL must point to the booked teacher pod’s HTTPS /v1 service');
+  return {LLM_BASE_URL:u.href,LLM_PODS:JSON.stringify([{name:'teacher',llm:u.href}])};
+}
+if (matched && process.env.TEACHER_BASE_URL) {
+  const route=teacherRoute(process.env.TEACHER_BASE_URL);
+  Object.assign(settings,route);
+  digest.update(JSON.stringify(route));
 }
 const settingsHash = digest.digest('hex');
 const folder = settings.DATA_DIR, life = path.join(folder, 'lifecycle');
 const archive = '/data/pilot-qwen397b-teacher-20261211-dinner';
 const collectionId = path.basename(folder);
-const hours = continuation ? 3 : 2;
+const hours = continuation || matched ? 3 : 2;
 const research = path.join(settings.LOG_DIR, 'research');
 const current = () => load(path.join(research, 'current-run.json'));
 const iso = (t = Date.now()) => new Date(t).toISOString();
@@ -53,12 +71,14 @@ export function canStart(root, runId) {
     && !fs.existsSync(path.join(root, 'world')) && !fs.existsSync(path.join(root, 'logs', 'research', 'current-run.json'))
     && path.basename(root) === runId;
 }
-export function stopReason({ now, deadline, requestedStop, interrupted, gatewayExit, gameExit, halted, round, maxRounds, extinct, bookedUsd, maxCostUsd }) {
+export function stopReason({ now, deadline, requestedStop, interrupted, gatewayExit, gameExit, contractError, target, halted, round, maxRounds, extinct, bookedUsd, maxCostUsd }) {
   if (requestedStop) return 'owner-stop';
+  if (contractError) return 'reply-contract-failed';
   if (interrupted) return 'machine-shutdown';
   if (gatewayExit) return 'phone-service-exited';
   if (maxCostUsd > 0 && bookedUsd >= maxCostUsd) return 'spend-limit';
   if (halted) return 'game-halted';
+  if (target) return 'collection-target';
   if (round >= maxRounds) return 'round-limit';
   if (extinct) return 'colony-extinct';
   if (now >= deadline) return 'time-limit';
@@ -113,21 +133,43 @@ export function extinction(eventsDir, logDir, runId) {
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 function identity() {
+  const expectedRoot = matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;
   if (process.env.FLY_APP_NAME !== 'artificial-selection-pilot' || process.env.FLY_MACHINE_ID !== '83d492c7de0398'
-      || folder !== (continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive)
-      || settings.RUN_ID !== path.basename(archive) || settings.WORLD_DIR !== folder + '/world' || settings.LOG_DIR !== folder + '/logs')
+      || folder !== expectedRoot || settings.RUN_ID !== path.basename(matched ? expectedRoot : archive)
+      || settings.WORLD_DIR !== folder + '/world' || settings.LOG_DIR !== folder + '/logs')
     throw Error('teacher pilot must run on its dedicated Fly machine and volume');
   return { app: process.env.FLY_APP_NAME, machine: process.env.FLY_MACHINE_ID, runIdPrefix: settings.RUN_ID, collectionId,
+    ...(matched?{endpoint:settings.LLM_BASE_URL}:{}),
     commit: fs.readFileSync(path.join(repo, 'STUDY_COMMIT'), 'utf8').trim(), model: settings.LLM_MODEL,
     maxRounds: Number(settings.MAX_WORLD_TURNS), maxCostUsd: Number(settings.MAX_COST_USD),
     // Keep a margin for provider requests already in flight when the supervisor stops new decisions.
-    stopAtCostUsd: Number(settings.MAX_COST_USD) - (continuation ? .30 : 0), settingsSha256: settingsHash };
+    stopAtCostUsd: Number(settings.MAX_COST_USD) - (continuation || matched ? .30 : 0), settingsSha256: settingsHash };
 }
 function start(id) {
+  if (!matched) throw Error('This historical collection is closed; matched teachers use a fresh world and verified student turn rules.');
   if (!has('ready') || !canStart(folder, collectionId)) throw Error('this colony has already started, stopped, or has an existing world');
-  if (!fs.readFileSync(settings.LLM_API_KEY_FILE, 'utf8').trim() || !fs.readFileSync(settings.CONTROL_TOKEN_FILE, 'utf8').trim())
-    throw Error('hosted-model or game control key is empty');
-  const started = Date.now(), startedRow = { ...id, at: iso(started), deadline: iso(started + hours * 60 * 60_000) };
+  const started = Date.now();
+  const booking = process.env.TEACHER_GPU_DEADLINE ? Date.parse(process.env.TEACHER_GPU_DEADLINE)-120_000 : Infinity;
+  const deadline = Math.min(started+hours*60*60_000,booking);
+  save('checking',{at:iso(started),commit:id.commit},true);
+  let verified;
+  try {
+    if (!process.env.TEACHER_BASE_URL || !Number.isFinite(deadline) || deadline<started+180_000) throw Error('teacher route or sufficient remaining lease time is missing');
+    if (!fs.readFileSync(settings.LLM_API_KEY_FILE, 'utf8').trim() || !fs.readFileSync(settings.CONTROL_TOKEN_FILE, 'utf8').trim())
+      throw Error('teacher or game control key is empty');
+    const proof = execFileSync(process.execPath, [path.join(repo,'agents/node_modules/tsx/dist/cli.mjs'),path.join(study,'teacher-turn-probe.mts')], {
+      cwd:path.join(repo,'agents'), env:{...envPlumbing,...settings,OHOL_NO_DOTENV:'1'}, encoding:'utf8', timeout:160_000,
+    });
+    verified = JSON.parse(proof.trim().split('\n').at(-1));
+    if (verified.ok !== true || verified.model !== settings.LLM_MODEL || verified.endpoint !== settings.LLM_BASE_URL) throw Error('no verified endpoint for the student turn rules');
+  } catch (e) {
+    const row={...id,at:iso(),reason:'verification-failed',runId:null,details:String(e.message).slice(0,600)};
+    if (!has('terminal')) save('terminal',row,true);
+    if (!has('finished')) save('finished',{...load(path.join(life,'terminal.json')),stoppedAt:iso()},true);
+    throw e;
+  } finally { fs.rmSync(path.join(life,'checking.json'),{force:true}); }
+  if (!canStart(folder,collectionId)) throw Error('collection was stopped during verification');
+  const startedRow = { ...id, verification:verified, at: iso(started), deadline: iso(deadline) };
   save('release', startedRow, true);
   console.log(JSON.stringify(startedRow));
 }
@@ -174,35 +216,60 @@ async function main() {
   let interrupted = false;
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { interrupted = true; });
   const phoneEnv = { ...envPlumbing, TEACHER_RUN_DIR: folder, TEACHER_PHONE_PORT: '8787' };
-  if (continuation) phoneEnv.TEACHER_ARCHIVE_RUN_DIR = archive;
+  if (continuation || matched) phoneEnv.TEACHER_ARCHIVE_RUN_DIR = archive;
+  if (matched) phoneEnv.TEACHER_LINEAGE_RUN_DIR='/data/pilot-qwen397b-teacher-20261211-lineage';
   if (process.env.TEACHER_PHONE_TOKEN_FILE) phoneEnv.TEACHER_PHONE_TOKEN_FILE = process.env.TEACHER_PHONE_TOKEN_FILE;
   const phone = gameHandle(process.execPath, [path.join(study, 'teacher-phone.mjs')], { env: phoneEnv });
   try {
-    save('ready', { ...id, at: iso() });
+    if (!has('finished')) save('ready', { ...id, at: iso() });
     if (has('started') && !has('finished')) {
       // A VM or process restart killed the previous game. Leave its data available and do not open a second game.
       const row = { ...id, at: iso(), reason: 'interrupted-before-restart', runId: current()?.runId ?? null };
       if (!has('terminal')) save('terminal', row);
       save('finished', { ...load(path.join(life, 'terminal.json')), stoppedAt: iso() });
     }
-    while (!has('release') && !has('stop-request') && !has('finished') && !interrupted && !phone.ended) await sleep(200);
+    // Fly owns startup after the lease is attached. The model can take minutes to load on the other host.
+    let nextReadinessCheck = 0;
+    while (!has('release') && !has('stop-request') && !has('finished') && !interrupted && !phone.ended) {
+      if (matched && process.env.TEACHER_AUTO_RELEASE === '1' && Date.now() >= nextReadinessCheck && !has('checking')) {
+        const bootEnd = Date.parse(process.env.TEACHER_GPU_BOOT_DEADLINE || '');
+        if (!Number.isFinite(bootEnd) || Date.now() >= bootEnd) {
+          const row = {...id, at:iso(), reason:'teacher-startup-deadline', runId:null};
+          save('terminal',row,true);
+          save('finished',{...row,stoppedAt:iso()},true);
+          break;
+        }
+        nextReadinessCheck = Date.now() + 5_000;
+        let available = false;
+        try {
+          const response = await fetch(settings.LLM_BASE_URL + '/models', {
+            headers: {authorization:'Bearer ' + fs.readFileSync(settings.LLM_API_KEY_FILE,'utf8').trim()},
+            signal:AbortSignal.timeout(3_000), redirect:'error',
+          });
+          if (response.ok) available = (await response.json()).data?.some(m => m.id === settings.LLM_MODEL) === true;
+        } catch { /* the pod may still be fetching its weights */ }
+        if (available && !has('checking') && !has('release') && canStart(folder,collectionId) && !interrupted && !phone.ended) {
+          try { start(id); } catch (e) { console.error('Automatic teacher verification:',e.message); }
+        }
+      }
+      await sleep(200);
+    }
     if (has('stop-request') && !has('started') && !has('finished')) {
       const row = { ...id, at: iso(), reason: 'owner-stop', runId: null };
       save('terminal', row); save('finished', { ...row, stoppedAt: iso() });
     }
-    if (!interrupted && !phone.ended && !has('finished') && has('release')) {
+    if (matched && !interrupted && !phone.ended && !has('finished') && has('release')) {
       const released = load(path.join(life, 'release.json')), end = Date.parse(released.deadline);
       let game, reason, details = null;
       try {
-        if (released.settingsSha256 !== settingsHash || released.commit !== id.commit || !canStart(folder, collectionId))
+        if (released.verification?.ok !== true || released.verification?.model !== settings.LLM_MODEL || released.verification?.endpoint !== settings.LLM_BASE_URL || released.settingsSha256 !== settingsHash || released.commit !== id.commit || !canStart(folder, collectionId))
           throw Error('release identity or fresh-world check failed');
         save('started', released, true);
         if (!Number.isFinite(end) || Date.now() >= end - 45_000) throw Error('booking expired before launch');
-        if (continuation) save('checkpoint', restoreDinner(archive, folder, settings.MAP_SEED), true);
         const env = worldEnv(id);
         if (!has('stop-request') && !interrupted && !phone.ended)
           game = gameHandle(path.join(repo, 'deploy/start.sh'), [], { env, detached: true });
-        let bookedUsd = 0, nextSpendCheck = 0;
+        let bookedUsd = 0, nextSpendCheck = 0, nextTargetCheck=0, target=null;
         while (!reason) {
           const rec = current(), round = load(path.join(research, 'turn-state.json'))?.n ?? 0;
           if (rec && !isOurRun(rec.runId)) throw Error('unexpected game identity');
@@ -210,8 +277,15 @@ async function main() {
             bookedUsd = bookedSpend(path.join(research, 'spend.jsonl'));
             nextSpendCheck = Date.now() + 4_000;
           }
+          if (rec && Date.now()>=nextTargetCheck) {
+            const clock=path.join(settings.WORLD_DIR,'mtsClockGame.txt');
+            if (fs.existsSync(clock)) target=collectionTarget(settings.LOG_DIR,rec.runId,Number(fs.readFileSync(clock,'utf8')));
+            if (target) save('collection-target',target);
+            nextTargetCheck=Date.now()+15_000;
+          }
           reason = stopReason({ now: Date.now(), deadline: end - 45_000, requestedStop: has('stop-request'), interrupted,
-            gatewayExit: phone.ended, gameExit: game?.ended, halted: rec?.halted, round, maxRounds: id.maxRounds,
+            gatewayExit: phone.ended, gameExit: game?.ended, halted: rec?.halted, target, round, maxRounds: id.maxRounds,
+            contractError: rec?.eventsDir && fs.existsSync(path.join(rec.eventsDir,'trace-contract-errors.jsonl')),
             bookedUsd, maxCostUsd: id.stopAtCostUsd, extinct: extinction(rec?.eventsDir, settings.LOG_DIR, rec?.runId) });
           if (!reason) await sleep(400);
         }

@@ -64,6 +64,7 @@ export interface PromptOptions {
 
 export interface ThinkPromptOptions {
   exclusiveActions?: boolean;
+  visibleSideReplies?: boolean;
   /** rounds the body stands still (THINK_TURNS) */
   turns: number;
   /** THINK_COOLDOWN_TURNS */
@@ -119,6 +120,10 @@ export const THINK_QUESTION = "What matters most to you now, and what do you wan
 
 /** The end of the thinking call's user message (after the observation). */
 export function thinkSuffix(t: ThinkPromptOptions): string {
+  if (t.visibleSideReplies && requiresThinkingGoal(t.exclusiveActions,t.rememberMax)) return `${THINK_QUESTION}
+End this turn by writing what you want to work toward in "goal". If your current goal still fits, repeat it exactly.
+Reply with one JSON object. Include one visible "thought" of 1 to 300 characters on one line and your "goal".
+{"thought":"one short conclusion","goal":"your goal or goals and how you plan to achieve them"}`;
   if (requiresThinkingGoal(t.exclusiveActions, t.rememberMax)) {
     return `${THINK_QUESTION}
 End this turn by writing what you want to work toward in "goal". If your current goal still fits, repeat it exactly.
@@ -495,10 +500,10 @@ export function systemPromptFor(cfg: object & ThinkPromptCfg & { craftMacro?: bo
   return p;
 }
 
-type ThinkPromptCfg = { exclusiveActions?: boolean; thinkTurn?: boolean; turnClock?: boolean; thinkTurns?: number; thinkCooldownTurns?: number; thinkRememberMax?: number; dangerAlertTiles?: number };
+type ThinkPromptCfg = { exclusiveActions?: boolean; llmVisibleSideReplies?:boolean; thinkTurn?: boolean; turnClock?: boolean; thinkTurns?: number; thinkCooldownTurns?: number; thinkRememberMax?: number; dangerAlertTiles?: number };
 
 /** the "think" action's prompt options for this config, or null when thinking turns are off (THINK_TURN=0 or no turn clock) */
 export function thinkPromptOptions(cfg: ThinkPromptCfg): ThinkPromptOptions | null {
   if (!cfg.thinkTurn || !cfg.turnClock) return null;
-  return { ...(cfg.exclusiveActions ? { exclusiveActions: true } : {}), turns: cfg.thinkTurns ?? 3, cooldownTurns: cfg.thinkCooldownTurns ?? 25, rememberMax: cfg.thinkRememberMax ?? 2, danger: (cfg.dangerAlertTiles ?? 5) > 0 };
+  return { ...(cfg.exclusiveActions ? { exclusiveActions: true } : {}), ...(cfg.llmVisibleSideReplies ? {visibleSideReplies:true}:{}), turns: cfg.thinkTurns ?? 3, cooldownTurns: cfg.thinkCooldownTurns ?? 25, rememberMax: cfg.thinkRememberMax ?? 2, danger: (cfg.dangerAlertTiles ?? 5) > 0 };
 }

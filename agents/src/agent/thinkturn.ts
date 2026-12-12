@@ -19,6 +19,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { cleanText } from "../safety.ts";
 import { cleanGoal, parseExclusiveReply, parseForget, parseReply, parseRemember } from "./reply.ts";
+import type {LlmResult} from './llm.ts';
+import {visibleSideReplyProblem} from './memory.ts';
 
 /** How a thinking turn ended (llm.jsonl kind "think" outcome). */
 /** interrupted-kept: an interrupt that kept something (the thought so far, or a reply that had already come back) */
@@ -202,6 +204,19 @@ export function requiresThinkingGoal(exclusiveActions: boolean | undefined, reme
 export type ThinkReply =
   | { ok: true; thought: string | null; goal: string | null; remember: string[]; rememberDropped: number; rememberUnusable: boolean; notDone: ("say" | "forget" | "actions")[] }
   | { ok: false; reason: string };
+
+export function readThinkingResult(r: LlmResult, cfg: { llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }): ThinkReply {
+  if (cfg.llmVisibleSideReplies) {
+    const problem = visibleSideReplyProblem(r);
+    if (problem) return {ok:false,reason:problem};
+    try {
+      const raw=JSON.parse(r.text);
+      if (typeof raw?.thought !== 'string' || !raw.thought.trim() || Array.from(raw.thought).length>300 || /[\r\n]/.test(raw.thought))
+        return {ok:false,reason:'the thinking reply needs one visible thought of 1 to 300 characters'};
+    } catch { return {ok:false,reason:'the thinking reply was not a single JSON object'}; }
+  }
+  return readThinkReply(r.text,cfg.thinkRememberMax,cfg.exclusiveActions);
+}
 
 export function readThinkReply(text: string, rememberMax: number, exclusiveActions = false): ThinkReply {
   const p = exclusiveActions ? parseExclusiveReply(text) : parseReply(text);

@@ -265,9 +265,19 @@ export interface YearMemoryOptions {
   cycleMs: number;
   /** the agent's own model writes a plain-text year line or rolling notes */
   call: (messages: ChatMessage[]) => Promise<LlmResult>;
+  /** Accept only complete, visible answers. Applies to both year lines and multi-year blocks. */
+  visibleReply?: boolean;
   /** each finished attempt, for the log */
-  onDone?: (r: ({ ok: true; input: string; result: LlmResult; memory: string[] } | { ok: false; input: string; error: string }) & { block?: boolean }) => void;
+  onDone?: (r: ({ ok: true; input: string; result: LlmResult; memory: string[] } | { ok: false; input: string; error: string; result?:LlmResult }) & { block?: boolean }) => void;
   timeoutMs?: number;
+}
+
+export function visibleSideReplyProblem(r: LlmResult): string | null {
+  if (r.traceEnvelopeError) return r.traceEnvelopeError;
+  if (r.finishReason !== 'stop') return `incomplete visible reply (finish reason ${r.finishReason})`;
+  if (r.reasoningText?.trim() || (r.reasoningTokens ?? 0)>0 || /<\/?think\b/i.test(r.text)) return 'nonthinking call returned reasoning';
+  if (r.toolCalls?.length) return 'auxiliary call returned a tool action';
+  return r.text.trim() ? null : 'empty visible reply';
 }
 
 /** a completed year waiting for its line */
@@ -590,11 +600,14 @@ export class YearMemory {
       timer = setTimeout(() => rej(new Error(`summary timed out after ${timeoutMs} ms`)), timeoutMs);
     });
     const p = (async () => {
+      let result: LlmResult | undefined;
       try {
         // the call is started on a later tick so a synchronous throw can't reach the caller
         await Promise.resolve();
-        const result = await Promise.race([this.o.call(messages), timeout]);
+        result = await Promise.race([this.o.call(messages), timeout]);
         if (gen !== this.gen) return;
+        const problem = this.o.visibleReply && visibleSideReplyProblem(result);
+        if (problem) throw new Error(problem);
         // a reply cut by the token limit or reasoning in place of facts is not stored
         if (cutOff(result)) throw new Error(`summary cut off (finish_reason ${result.finishReason})`);
         if (looksLikeReasoning(result.text)) throw new Error("summary is reasoning, not notes");
@@ -608,7 +621,7 @@ export class YearMemory {
         if (gen !== this.gen) return;
         failed();
         try {
-          this.o.onDone?.({ ok: false, input, error: String((e as Error)?.message ?? e), ...tag });
+          this.o.onDone?.({ ok: false, input, error: String((e as Error)?.message ?? e), ...(this.o.visibleReply && result ? {result}:{}), ...tag });
         } catch {
           // ignore
         }
