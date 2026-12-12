@@ -64,3 +64,15 @@ test("an ordinary recall action places the actual recipe in the agent's next wor
   assert.match(r.world(1), /Fire\. You have not made one\.\nHow it is made/);
   assert.match(r.world(1), /Kindling on Burning Tinder: .*it becomes Fire/);
 });
+
+test("using the shaft on the rope reports how to reverse them without making the bow", async () => {
+  const shaft = gd.idByName("Small Curved Shaft")!;
+  const r = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: shaft, female: true }],
+    tiles: [[1, 0, "Rope"]], decisions: [call("use", { target: "Rope" }), call("look")],
+  });
+  await r.until(() => r.calls.length >= 2);
+  assert.match(r.world(1), /Nothing happened: a Small Curved Shaft does nothing on a Rope\. Hold the Rope and use it on the Small Curved Shaft to make a Bow Drill Bow on the ground\./);
+  assert.equal(r.game.world.self!.held.id, shaft);
+  assert.equal(r.game.world.objAt(1, 0).id, gd.idByName("Rope"));
+});

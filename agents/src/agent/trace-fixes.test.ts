@@ -626,16 +626,20 @@ test("go resolves compass targets from the player's current tile and keeps the u
 test("compass targets accept the world's eight directions and leave other names for the name resolver", () => {
   for (const [target, dx, dy] of [
     ["north", 0, 1], ["13 tiles east", 13, 0], ["south", 0, -1], ["1 west", -1, 0],
-    ["2 north-east", 2, 2], ["3 steps NW", -3, 3], ["southeast", 1, -1], ["south west", -1, -1],
+    ["2 north-east", 2, 2], ["3 steps NW", -3, 3], ["12 tiles north-west", -12, 12], ["southeast", 1, -1], ["south west", -1, -1],
   ] as const) assert.deepEqual(compassDestination([9, -4], target), [9 + dx, -4 + dy]);
   for (const name of ["West Marker", "Juniper Tree 2 north-east", "Turkey", "(3, 4)"]) assert.equal(compassDestination([9, -4], name), null);
   for (const bad of ["-2 east", "1.5 west", "9007199254740992 north"]) assert.match(String(compassDestination([9, -4], bad)), /positive whole number/);
 });
 
-test("go describes the compass default and distinguishes relative targets from absolute x,y", () => {
-  const go = traceTools({ age: 23, thinkTurns: 6 }).find((t) => t.function.name === "go")!.function.description;
-  assert.match(go, /absolute map position x,y/);
-  assert.match(go, /"west" \(one tile\) or "3 tiles north-east"/);
+test("go describes how to explore by compass and how far one call can walk", () => {
+  for (const age of [1, 4, 23]) {
+    const go = traceTools({ age, thinkTurns: 6 }).find((t) => t.function.name === "go")!.function.description;
+    assert.match(go, /named thing or person, or absolute coordinates x,y/);
+    assert.match(go, /"west" aims one tile away/);
+    assert.match(go, /explore new ground, try "12 tiles north-west"/);
+    assert.match(go, /up to 20 steps along the path and may stop early at an obstacle/);
+  }
 });
 
 test("her baby becoming hungry ends a mother's wait early and stops her thinking turn, once per hungry spell", async () => {

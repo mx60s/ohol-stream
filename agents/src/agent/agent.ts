@@ -41,13 +41,13 @@ import { search, searchSection, searchSummary, type SearchResult } from "../game
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, shownName, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
 import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, saveResumeState, shiftResumeTimes, type ResumeState } from "./resumestate.ts";
 
-export { sanitizeAction, type Action };
+export { GO_MAX_TILES, sanitizeAction, type Action };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // One Llm per population. A broken constrained endpoint must hold every life sharing it.
@@ -58,13 +58,6 @@ const shortResult = (r: string) => (r.length > 100 ? `${r.slice(0, 97).trimEnd()
 const FOLLOW_WAIT_MS = 1500;
 /** salient events kept for the next decision (JUST HAPPENED): the latest this many */
 const PENDING_MAX = 12;
-/**
- * TRACE_FORMAT: the most tiles one go walks before it reports back with how far is left. In the first runs a walk
- * covered 4 to 5 tiles a round (the act window, with the waits for the server between legs), so 20 tiles is about 4
- * rounds, the length of the longest wait; it is also a little more than one MOVE leg (15 tiles), so anything in view is
- * reached in one go even around an obstacle.
- */
-export const GO_MAX_TILES = 20;
 /** TRACE_FORMAT: the turns a life has taken before the scheduled thinking nudge (THINK_NUDGE) may be shown */
 export const TRACE_NUDGE_MIN_TURNS = 10;
 /** TRACE_FORMAT: rounds between two pointers to recall after a use that did nothing */

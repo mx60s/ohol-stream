@@ -556,7 +556,8 @@ export class Body {
     }
     const a = await this.approach(x, y);
     if (a !== "arrived") return `couldn't reach (${x},${y}): ${a}`;
-    const target = this.world.objAt(x, y).id;
+    const cell = this.world.cell(x, y);
+    const target = cell?.obj.id ?? 0;
     const heldId = this.world.self?.held.id ?? 0;
     const blocked = this.conditionBlock();
     if (blocked) return `use at (${x},${y}): ${blocked}`;
@@ -573,11 +574,39 @@ export class Body {
     // the game has no transition for this pair (a human sees the same: the click does nothing); say so plainly
     // the client then shows its hint for the clicked thing (what works on it); we say the first few
     const held = heldId;
-    if (/nothing happened$/.test(out) && held > 0 && o && !(o.numSlots > 0) && !this.gd.transition(held, target) && !this.gd.transition(this.gd.base(held), this.gd.base(target)))
-      return `${out} (${withArticle(this.gd.name(held).replace(/ \(\d+\/\d+ left\)$/, ""))} does nothing on ${withArticle(this.gd.name(target))}${this.worksOn(target, held)})`;
+    if (/nothing happened$/.test(out) && held > 0 && o && !(o.numSlots > 0) && !this.gd.transition(held, target) && !this.gd.transition(this.gd.base(held), this.gd.base(target))) {
+      const now = this.world.cell(x, y);
+      // A map chunk may refresh the same cell. A map change records the previous object as well,
+      // even when another player put the same kind of item back before we received the reply.
+      const replaced = now !== cell && (now?.since !== cell?.since || (now?.prev !== undefined && now.prev !== target));
+      if (now?.obj.id !== target || replaced || me?.held.id !== held) return out + this.tileNow(x, y, true);
+      const failure = `${withArticle(this.gd.name(held).replace(/ \(\d+\/\d+ left\)$/, ""))} does nothing on ${withArticle(this.gd.name(target))}`;
+      const reverse = this.resultHints && this.reverseUseHint(held, target, this.world.currentAge(me));
+      if (reverse) return `${out} (${failure}. ${reverse})`;
+      return `${out} (${failure}${this.worksOn(target, held)})`;
+    }
     if (/nothing happened$/.test(out) && held === 0 && o && o.permanent && !(o.numSlots > 0) && !this.gd.transition(0, target))
       return `${out} (bare hands do nothing on ${withArticle(this.gd.name(target))}; it's fixed in place and can't be carried${this.worksOn(target, 0)})`;
     return /nothing happened$/.test(out) ? out + this.tileNow(x, y, r.cellChanged) : out;
+  }
+
+  /** A normal recipe for the same two loose objects with their roles reversed. */
+  private reverseUseHint(held: number, target: number, age: number): string | null {
+    const gd = this.gd;
+    const ingredient = gd.get(target);
+    if (!ingredient || ingredient.permanent || age < ingredient.minPickupAge || gd.condition(target) ||
+      gd.get(held)?.numSlots || gd.isOwnable(target) || gd.isOwnable(held)) return null;
+    // Use exact object states. Skip a conditional last-use recipe or a product the player cannot pick up.
+    const t = gd.transition(target, held);
+    if (!t || t.lastUseActor || t.lastUseTarget || age < (gd.get(t.newActor)?.minPickupAge ?? 0)) return null;
+    if ([t.newActor, t.newTarget].some((id) => id !== 0 && (!gd.get(id) || gd.isPlaceholder(id) || gd.isPerson(id)))) return null;
+    const action = `Hold the ${gd.name(target)} and use it on the ${gd.name(held)}`;
+    const hand = t.newActor > 0 && t.newActor !== target ? withArticle(gd.name(t.newActor)) : "";
+    const tile = t.newTarget > 0 && t.newTarget !== held ? withArticle(gd.name(t.newTarget)) : "";
+    if (hand && tile) return `${action}. That would leave ${hand} in your hand and ${tile} on the ground`;
+    if (hand) return `${action} to get ${hand} in your hand`;
+    if (tile) return `${action} to make ${tile} on the ground`;
+    return null;
   }
 
   /** For an unexplained "nothing happened": what the tile has now, and who changed it just before (under the turn

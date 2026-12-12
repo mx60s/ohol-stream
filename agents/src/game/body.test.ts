@@ -173,6 +173,7 @@ test("a click that does nothing names what works on the clicked thing, as the cl
   g.setTile(-1, 0, id("Big Hard Rock"));
   g.start();
   const body = new Body(g.conn, g.world, gd);
+  body.resultHints = true;
   assert.equal(await body.use(1, 0), "use at (1,0): nothing happened (a Leaf does nothing on a Burning Tinder; what works on it: a Kindling (not found in the wild: it is made; uses up the Kindling, it becomes Fire))");
   assert.equal(await body.use(0, 1), "use at (0,1): nothing happened (a Leaf does nothing on a Smoldering Tinder)", "nothing works on it: it changes on its own");
   await body.drop(0, -1);
@@ -186,6 +187,65 @@ test("what works on it: another of the same kind says 'another'", async () => {
   g.start();
   const body = new Body(g.conn, g.world, gd);
   assert.match(await body.use(1, 0), /what works on it: .*another Milkweed Stalk \(not found in the wild: it is made; uses up the Milkweed Stalk, it becomes Thread\)/);
+});
+
+test("a reversed recipe hint keeps the tool and product in their actual places", async () => {
+  const chip = gd.idByName("Flint Chip")!;
+  const g = setup(chip, [9, 9]);
+  g.setTile(1, 0, SHARP_STONE);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  assert.doesNotMatch(await body.use(1, 0), /Hold the Sharp Stone/);
+  body.resultHints = true;
+  assert.match(await body.use(1, 0), /Hold the Sharp Stone and use it on the Flint Chip to make a Flint Arrowhead on the ground/);
+  assert.equal(g.world.self!.held.id, chip);
+  assert.equal(g.tile(1, 0), SHARP_STONE);
+});
+
+test("a reversed recipe can put the product in hand instead of on the ground", async () => {
+  const g = setup(gd.idByName("Iron Ore")!, [9, 9]);
+  g.setTile(1, 0, gd.idByName("Wooden Tongs")!);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  body.resultHints = true;
+  assert.match(await body.use(1, 0), /Hold the Wooden Tongs and use it on the Iron Ore to get an Iron Ore in Wooden Tongs in your hand/);
+});
+
+test("a refreshed map can still show the reversed recipe, but a replaced ingredient cannot", async () => {
+  const shaft = gd.idByName("Small Curved Shaft")!, rope = gd.idByName("Rope")!;
+  let now = 1_000, replace = false;
+  const g = new FakeGame(gd, 1, 5, () => now);
+  g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: shaft, female: true });
+  g.setTile(1, 0, rope);
+  g.start();
+  const conn = { send(cmd: string) {
+    g.conn.send(cmd);
+    if (replace) g.world.handle({ type: "MX", changes: [
+      { x: 1, y: 0, floor: 0, obj: { id: 0, contained: [] }, responsibleId: 2 },
+      { x: 1, y: 0, floor: 0, obj: { id: rope, contained: [] }, responsibleId: 2 },
+    ] });
+    else g.world.handle({ type: "MC", chunk: { x: 1, y: 0, w: 1, h: 1, cells: [{ biome: 0, floor: 0, obj: { id: rope, contained: [] } }] } });
+  } };
+  const body = new Body(conn, g.world, gd);
+  body.resultHints = true;
+  assert.match(await body.use(1, 0), /Hold the Rope and use it on the Small Curved Shaft/);
+  now += 100;
+  replace = true;
+  const stale = await body.use(1, 0);
+  assert.match(stale, /nothing happened \(the tile .* now has Rope/);
+  assert.doesNotMatch(stale, /Hold the Rope/);
+});
+
+test("a child too young to hold a tool is not told to reverse the ingredients", async () => {
+  const bow = gd.idByName("Yew Bow")!, quiver = gd.idByName("Empty Arrow Quiver")!;
+  const g = new FakeGame(gd);
+  g.addPlayer({ id: 1, x: 0, y: 0, age: 6, held: quiver, female: false });
+  g.setTile(1, 0, bow);
+  g.start();
+  assert.ok(gd.transition(bow, quiver));
+  const body = new Body(g.conn, g.world, gd);
+  body.resultHints = true;
+  assert.doesNotMatch(await body.use(1, 0), /Hold the Yew Bow/);
 });
 
 test("drop with a baby in arms sets it down on your own tile even when every tile around is taken", async () => {
