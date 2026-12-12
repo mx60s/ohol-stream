@@ -526,7 +526,7 @@ she had actually selected at that moment. A saved life retains its selection. A 
 Turn logs record the selection in `trace.openRecipe`, and the complete recipe text is in the recorded
 messages shown by the log viewer's conversation view. The switch defaults to 0.
 
-The same switch shows up to three combinations of the item in hand with objects visible within 12 tiles,
+The same switch shows up to three combinations of the item in hand with objects in the ordinary view,
 favoring steps in the selected recipe. Each gives the tile and the expected changes. A combination that
 requires switching the items describes both decisions. Up to two timers show a held or stationary object
 whose next named stage falls within 300 game seconds. The open recipe's materials take priority, with the

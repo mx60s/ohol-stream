@@ -7,7 +7,6 @@ import { thingsAround, type Thing, type ViewCtx } from "./traceview.ts";
 
 // Keep the immediately usable part of the old hint panel. Its off-screen
 // ingredients and catalog entries belong in a deliberate recipe lookup.
-const TARGET_RADIUS = 12;
 const MAX_OPTIONS = 3;
 const MAX_TIMERS = 2;
 const recipeItems = new WeakMap<SearchResult, Set<number>>();
@@ -63,7 +62,7 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): st
   const me = w.self;
   if (!me) return "";
   const now = w.now();
-  const things = thingsAround(c, TARGET_RADIUS);
+  const things = thingsAround(c);
   const held = me.held.id;
   const age = w.currentAge(me);
   const lines: string[] = [];

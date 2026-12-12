@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { VIEW_RADIUS } from "../config.ts";
 import { GameData } from "../game/gameData.ts";
 import { FakeGame } from "../game/fakeGame.ts";
 import { search } from "../game/search.ts";
@@ -28,12 +29,12 @@ function scene(hand: string | number, tiles: [number, number, string][], age = 2
 }
 
 test("nearby options use the real hand, tile and recipe and only describe the visible scene", () => {
-  const tiles: [number, number, string][] = [[1, 0, "Burning Tinder"], [2, 2, "Kindling"], [13, 0, "Adobe Oven"]];
+  const tiles: [number, number, string][] = [[1, 0, "Burning Tinder"], [2, 2, "Kindling"], [VIEW_RADIUS + 1, 0, "Burning Tinder"], [0, VIEW_RADIUS + 1, "Smoldering Tinder"]];
   const { c, game } = scene("Kindling", tiles);
   const before = [...game.tiles];
   const help = traceCraftingScene(c, search(gd, "Fire"));
   assert.match(help, /^Possible uses nearby:\nUse Kindling on Burning Tinder at \(1, 0\): uses up Kindling, it becomes Fire\./);
-  assert.doesNotMatch(help, /Adobe Oven|do this next/);
+  assert.doesNotMatch(help, /Smoldering Tinder|do this next/);
   assert.deepEqual([...game.tiles], before);
   assert.equal(game.world.self!.held.id, id("Kindling"));
   assert.deepEqual(game.sent, []);
