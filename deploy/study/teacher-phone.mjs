@@ -2,17 +2,25 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { TurnLog, fileLives, handleTurnsApi } from './teacher-phone-reader.mjs';
 
 const dir = process.env.TEACHER_RUN_DIR;
 if (!dir || !path.isAbsolute(dir)) throw new Error('TEACHER_RUN_DIR must name the absolute run directory');
-const lifecycle = path.join(dir, 'lifecycle');
-await mkdir(lifecycle, { recursive: true });
-const logDir = path.join(dir, 'logs');
-await mkdir(logDir, { recursive: true });
-const capFile = process.env.TEACHER_PHONE_TOKEN_FILE || path.join(dir, 'phone-token');
-if (!process.env.TEACHER_PHONE_TOKEN_FILE) {
+const archive = process.env.TEACHER_ARCHIVE_RUN_DIR;
+if (archive && (!path.isAbsolute(archive) || path.resolve(archive) === path.resolve(dir))) {
+  throw new Error('TEACHER_ARCHIVE_RUN_DIR must point to a separate absolute run directory');
+}
+function collection(root) {
+  const logDir = path.join(root, 'logs');
+  return { lifecycle: path.join(root, 'lifecycle'), logDir,
+    reader: new TurnLog(logDir, fileLives(logDir), { chunkBytes: 8 * 1024 * 1024, minRefreshMs: 1000 }) };
+}
+const current = collection(dir);
+const dinner = archive ? collection(archive) : null;
+await mkdir(current.lifecycle, { recursive: true });
+await mkdir(current.logDir, { recursive: true });
+const capFile = process.env.TEACHER_PHONE_TOKEN_FILE || path.join(archive || dir, 'phone-token');
+if (!process.env.TEACHER_PHONE_TOKEN_FILE && !archive) {
   try {
     await writeFile(capFile, randomBytes(32).toString('base64url') + '\n', { flag: 'wx', mode: 0o600 });
   } catch (e) {
@@ -22,11 +30,11 @@ if (!process.env.TEACHER_PHONE_TOKEN_FILE) {
 const cap = (await readFile(capFile, 'utf8')).trim();
 if (!/^[A-Za-z0-9_-]{43,128}$/.test(cap)) throw new Error('The phone access credential must be a high-entropy base64url value');
 const cookie = 'pilot_dinner_session';
-const session = createHmac('sha256', cap).update('teacher-phone-session-v1\0' + dir).digest('base64url');
+const session = createHmac('sha256', cap).update('teacher-phone-session-v1\0' + (archive || dir)).digest('base64url');
 const hash = (s) => createHash('sha256').update(s).digest();
 const same = (a, b) => timingSafeEqual(hash(a), hash(b));
-const reader = new TurnLog(logDir, fileLives(logDir), { chunkBytes: 8 * 1024 * 1024, minRefreshMs: 1000 });
-const html = await readFile(new URL('./teacher-phone-reader.html', import.meta.url));
+const template = await readFile(new URL('./teacher-phone-reader.html', import.meta.url), 'utf8');
+const html = template.replace('data-dinner-archive="false"', 'data-dinner-archive="' + Boolean(archive) + '"');
 const entry = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>397B colony</title><style>html{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-serif;max-width:38em;margin:15vh auto;padding:0 22px}h1{font-size:1.5em}</style><h1>397B colony</h1><p id="message">Opening the private turn log…</p><script>
 (async () => {
   const key = location.hash.slice(1);
@@ -38,7 +46,8 @@ const entry = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="
     } else if (!(await fetch('/pilot/status', {cache:'no-store'})).ok) {
       throw Error('Open the private link from your chat to review this colony.');
     }
-    location.replace('/logs');
+    const selected = new URLSearchParams(location.search).get('colony');
+    location.replace(selected === 'dinner' ? '/logs?colony=dinner' : '/logs?colony=current');
   } catch (e) {message.textContent=e.message;}
 })();
 </script></html>`;
@@ -47,7 +56,7 @@ async function jsonFile(name) {
   try { return JSON.parse(await readFile(name, 'utf8')); }
   catch (e) { if (e.code === 'ENOENT' || e instanceof SyntaxError) return null; throw e; }
 }
-async function runStatus() {
+async function runStatus({ lifecycle, logDir }) {
   const [start, terminal, finished, stop, clock] = await Promise.all([
     jsonFile(path.join(lifecycle, 'started.json')), jsonFile(path.join(lifecycle, 'terminal.json')),
     jsonFile(path.join(lifecycle, 'finished.json')), jsonFile(path.join(lifecycle, 'stop-request.json')),
@@ -85,21 +94,27 @@ const server = http.createServer(async (req, res) => {
     }
     const supplied = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(cookie + '='));
     if (!same(supplied || '', cookie + '=' + session)) return send(401, {error:'Open the private link from your chat'});
+    // A browser still running the old dinner page polls without a selector. Keep its reads on dinner.
+    // New pages always specify the collection, even when its internal game run ID matches the archive.
+    const key = url.searchParams.get('colony');
+    const selected = key === 'current' ? current : key === 'dinner' ? dinner : key == null ? (dinner || current) : null;
+    if (!selected) return send(404, {error:'Unknown colony'});
     if (req.method === 'GET' && p === '/logs') return send(200, html, 'text/html; charset=utf-8');
-    if (req.method === 'GET' && p === '/pilot/status') return send(200, await runStatus());
-    if (req.method === 'GET' && handleTurnsApi(url, res, () => reader)) return;
+    if (req.method === 'GET' && p === '/pilot/status') return send(200, await runStatus(selected));
+    if (req.method === 'GET' && handleTurnsApi(url, res, () => selected.reader)) return;
     if (req.method === 'POST' && p === '/pilot/stop') {
+      if (selected !== current) return send(409, {error:'Only the current run can be stopped'});
       if (req.headers['x-confirm-colony-stop'] !== 'yes') return send(400, {error:'Confirm this stop in the viewer'});
-      const state = await runStatus();
+      const state = await runStatus(current);
       if (state.phase !== 'stopping' && state.phase !== 'stopped') {
         try {
-          await writeFile(path.join(lifecycle,'stop-request.json'), JSON.stringify({
+          await writeFile(path.join(current.lifecycle,'stop-request.json'), JSON.stringify({
             at:new Date().toISOString(), source:'phone', reason:'Owner stopped this colony from the phone viewer',
             runIdPrefix:path.basename(dir)
           }) + '\n', { flag:'wx', mode:0o600 });
         } catch (e) { if (e.code !== 'EEXIST') throw e; }
       }
-      return send(200, await runStatus());
+      return send(200, await runStatus(current));
     }
     return send(404, {error:'Not found'});
   } catch (e) {

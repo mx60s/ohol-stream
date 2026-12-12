@@ -490,6 +490,9 @@ export class Population implements SpeechSink {
       if (this.extras.resume) {
         const saved = readTurnState(c.logDir);
         this.turns.seedCounters(saved?.counters);
+        if (c.resumeWorldTurnNumber && saved?.admissions?.runId === c.runId && Number.isSafeInteger(saved.n) && saved.n >= 0) {
+          this.turns.n = saved.n;
+        }
         this.restoreAdmissions(saved?.admissions?.runId === c.runId ? saved.admissions.state : null);
       }
     }

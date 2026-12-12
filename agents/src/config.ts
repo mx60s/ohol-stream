@@ -286,6 +286,8 @@ export const config = {
    */
   maxPeople: Math.max(0, Math.floor(num("MAX_PEOPLE", 0))),
   maxWorldTurns: Math.max(0, Math.floor(num("MAX_WORLD_TURNS", 0))),
+  /** Keep the saved round number when a single, deliberately resumed research run spans collection segments. */
+  resumeWorldTurnNumber: env.RESUME_WORLD_TURN_NUMBER === "1",
   /** halt after this many minutes */
   maxRuntimeMin: num("MAX_RUNTIME_MIN", 90),
   /** omniscient broadcast narrator; 0 disables */

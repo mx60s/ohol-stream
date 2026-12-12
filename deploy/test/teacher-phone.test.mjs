@@ -1,25 +1,31 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createHmac, randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-test('private phone reader shows real decisions and makes one durable stop without assistance from the game', async (t) => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'teacher-phone-'));
-  t.after(() => rm(root, {recursive:true, force:true}));
+async function startViewer(t, root, archive = '') {
   const script = fileURLToPath(new URL('../study/teacher-phone.mjs', import.meta.url));
   const child = spawn(process.execPath, [script], {
-    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:''},
+    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:'', TEACHER_ARCHIVE_RUN_DIR:archive},
     stdio:['ignore','pipe','inherit'],
   });
   t.after(async () => { const done=once(child,'exit'); child.kill(); await done; });
   const [line] = await once(child.stdout, 'data');
   const base = 'http://127.0.0.1:' + String(line).match(/port (\d+)/)[1];
-  const key = (await readFile(path.join(root,'phone-token'),'utf8')).trim();
+  const key = (await readFile(path.join(archive || root,'phone-token'),'utf8')).trim();
   const request = (route, options = {}) => fetch(base + route, options);
+  return { key, request, base };
+}
+
+test('private phone reader shows real decisions and makes one durable stop without assistance from the game', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'teacher-phone-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const { key, request, base } = await startViewer(t, root);
   assert.equal((await request('/health')).status,200);
   assert.deepEqual(await (await request('/api/state')).json(),{ok:true});
   assert.equal((await request('/api/turns/agents')).status,401);
@@ -57,4 +63,49 @@ test('private phone reader shows real decisions and makes one durable stop witho
   await writeFile(path.join(root,'lifecycle','finished.json'),'{"reason":"phone"}');
   assert.equal((await (await request('/pilot/status',{headers})).json()).phase,'stopped');
   assert.equal((await request('/api/turns/'+turns.turns[0].seq,{headers})).status,200);
+});
+
+
+test('the longer run and its archive share an invitation while preserving separate logs, stop state and controls', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'teacher-collection-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const archive = path.join(root, 'dinner');
+  const current = path.join(root, 'longer');
+  const key = randomBytes(32).toString('base64url');
+  const runName = 'same-world-2026-12-11T20-01-02-003Z';
+  for (const [folder, agent, round, maxRounds] of [[archive, 'a01', 300, 300], [current, 'a02', 312, 1700]]) {
+    await mkdir(path.join(folder,'lifecycle'), {recursive:true});
+    const logs = path.join(folder,'logs');
+    await mkdir(path.join(logs,'research'), {recursive:true});
+    await mkdir(path.join(logs,runName));
+    await writeFile(path.join(logs,'research','turn-state.json'), JSON.stringify({n:round}));
+    await writeFile(path.join(folder,'lifecycle','started.json'), JSON.stringify({maxRounds}));
+    const decision = {agentId:agent,lifeIndex:1,playerId:10,t:300,round,trace:{turns:0,cuts:0},observation:'You are Lina, 14.',
+      reply:'Look around.\n<tool_call>\n{"name":"look","arguments":{}}\n</tool_call>'};
+    await writeFile(path.join(logs,runName,'llm.jsonl'),JSON.stringify(decision)+'\n');
+  }
+  await writeFile(path.join(archive,'lifecycle','finished.json'),'{"reason":"round-limit"}');
+  await writeFile(path.join(archive,'phone-token'),key);
+  const { request } = await startViewer(t, current, archive);
+  const oldSession = createHmac('sha256',key).update('teacher-phone-session-v1\0'+archive).digest('base64url');
+  const headers = {Cookie:'pilot_dinner_session='+oldSession};
+  const post = {method:'POST',headers:{...headers,'X-Confirm-Colony-Stop':'yes'}};
+  const old = await (await request('/pilot/status?colony=dinner',{headers})).json();
+  const fresh = await (await request('/pilot/status?colony=current',{headers})).json();
+  assert.deepEqual([old.phase,old.round,old.maxRounds,old.reason],['stopped',300,300,'round-limit']);
+  assert.deepEqual([fresh.phase,fresh.round,fresh.maxRounds],['running',312,1700]);
+  const page = await (await request('/logs',{headers})).text();
+  assert.match(page,/data-dinner-archive="true"/);
+  assert.match(page,/Original 300 rounds/);
+  for (const [suffix,agent] of [['','a01'], ['?colony=dinner','a01'], ['?colony=current','a02']]) {
+    const rows = await (await request('/api/turns/agents'+suffix,{headers})).json();
+    assert.deepEqual(rows.agents.map(r => r.agentId),[agent]);
+  }
+  assert.equal((await request('/pilot/stop?colony=unknown',post)).status,404);
+  assert.equal((await request('/pilot/stop?colony=dinner',post)).status,409);
+  assert.equal((await request('/pilot/stop',post)).status,409);
+  await assert.rejects(readFile(path.join(current,'lifecycle','stop-request.json')), {code:'ENOENT'});
+  assert.equal((await request('/pilot/stop?colony=current',post)).status,200);
+  assert.equal(JSON.parse(await readFile(path.join(current,'lifecycle','stop-request.json'),'utf8')).source,'phone');
+  await assert.rejects(readFile(path.join(archive,'lifecycle','stop-request.json')), {code:'ENOENT'});
 });

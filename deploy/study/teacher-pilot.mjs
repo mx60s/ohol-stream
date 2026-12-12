@@ -6,10 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { restoreDinner } from './teacher-checkpoint.mjs';
 
 const study = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(study, '../..');
 const settingsFiles = ['shared.env', 'control.env', 'pilot.env', 'fly-pilot.env', 'teacher-pilot.env'];
+const collection = process.env.TEACHER_COLLECTION || 'dinner';
+if (!['dinner','lineage'].includes(collection)) throw Error('unknown teacher collection');
+const continuation = collection === 'lineage';
+if (continuation) settingsFiles.push('teacher-lineage.env');
 const settings = {};
 const digest = createHash('sha256');
 for (const filename of settingsFiles) {
@@ -24,6 +29,9 @@ for (const filename of settingsFiles) {
 }
 const settingsHash = digest.digest('hex');
 const folder = settings.DATA_DIR, life = path.join(folder, 'lifecycle');
+const archive = '/data/pilot-qwen397b-teacher-20261211-dinner';
+const collectionId = path.basename(folder);
+const hours = continuation ? 3 : 2;
 const research = path.join(settings.LOG_DIR, 'research');
 const current = () => load(path.join(research, 'current-run.json'));
 const iso = (t = Date.now()) => new Date(t).toISOString();
@@ -45,16 +53,31 @@ export function canStart(root, runId) {
     && !fs.existsSync(path.join(root, 'world')) && !fs.existsSync(path.join(root, 'logs', 'research', 'current-run.json'))
     && path.basename(root) === runId;
 }
-export function stopReason({ now, deadline, requestedStop, interrupted, gatewayExit, gameExit, halted, round, maxRounds, extinct }) {
+export function stopReason({ now, deadline, requestedStop, interrupted, gatewayExit, gameExit, halted, round, maxRounds, extinct, bookedUsd, maxCostUsd }) {
   if (requestedStop) return 'owner-stop';
   if (interrupted) return 'machine-shutdown';
   if (gatewayExit) return 'phone-service-exited';
+  if (maxCostUsd > 0 && bookedUsd >= maxCostUsd) return 'spend-limit';
   if (halted) return 'game-halted';
   if (round >= maxRounds) return 'round-limit';
   if (extinct) return 'colony-extinct';
-  if (now >= deadline) return 'two-hour-limit';
+  if (now >= deadline) return 'time-limit';
   if (gameExit) return 'game-exited';
   return null;
+}
+function bookedSpend(file) {
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); }
+  catch (e) { if (e.code === 'ENOENT') return 0; throw e; }
+  let amount = 0;
+  // An in-flight append may still be missing its final newline. The next read will include it.
+  for (const line of raw.split('\n').slice(0,-1)) {
+    if (!line.trim()) continue;
+    const { usd } = JSON.parse(line);
+    if (!Number.isFinite(usd) || usd < 0) throw Error('invalid spend entry');
+    amount += usd;
+  }
+  return amount;
 }
 function gameHandle(cmd, args, opts) {
   const proc = spawn(cmd, args, { stdio: 'inherit', ...opts });
@@ -91,17 +114,20 @@ export function extinction(eventsDir, logDir, runId) {
 }
 function identity() {
   if (process.env.FLY_APP_NAME !== 'artificial-selection-pilot' || process.env.FLY_MACHINE_ID !== '83d492c7de0398'
-      || folder !== '/data/' + settings.RUN_ID || settings.WORLD_DIR !== folder + '/world' || settings.LOG_DIR !== folder + '/logs')
+      || folder !== (continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive)
+      || settings.RUN_ID !== path.basename(archive) || settings.WORLD_DIR !== folder + '/world' || settings.LOG_DIR !== folder + '/logs')
     throw Error('teacher pilot must run on its dedicated Fly machine and volume');
-  return { app: process.env.FLY_APP_NAME, machine: process.env.FLY_MACHINE_ID, runIdPrefix: settings.RUN_ID,
+  return { app: process.env.FLY_APP_NAME, machine: process.env.FLY_MACHINE_ID, runIdPrefix: settings.RUN_ID, collectionId,
     commit: fs.readFileSync(path.join(repo, 'STUDY_COMMIT'), 'utf8').trim(), model: settings.LLM_MODEL,
-    maxRounds: Number(settings.MAX_WORLD_TURNS), maxCostUsd: Number(settings.MAX_COST_USD), settingsSha256: settingsHash };
+    maxRounds: Number(settings.MAX_WORLD_TURNS), maxCostUsd: Number(settings.MAX_COST_USD),
+    // Keep a margin for provider requests already in flight when the supervisor stops new decisions.
+    stopAtCostUsd: Number(settings.MAX_COST_USD) - (continuation ? .30 : 0), settingsSha256: settingsHash };
 }
 function start(id) {
-  if (!has('ready') || !canStart(folder, id.runIdPrefix)) throw Error('this colony has already started, stopped, or has an existing world');
+  if (!has('ready') || !canStart(folder, collectionId)) throw Error('this colony has already started, stopped, or has an existing world');
   if (!fs.readFileSync(settings.LLM_API_KEY_FILE, 'utf8').trim() || !fs.readFileSync(settings.CONTROL_TOKEN_FILE, 'utf8').trim())
     throw Error('hosted-model or game control key is empty');
-  const started = Date.now(), startedRow = { ...id, at: iso(started), deadline: iso(started + 2 * 60 * 60_000) };
+  const started = Date.now(), startedRow = { ...id, at: iso(started), deadline: iso(started + hours * 60 * 60_000) };
   save('release', startedRow, true);
   console.log(JSON.stringify(startedRow));
 }
@@ -148,6 +174,7 @@ async function main() {
   let interrupted = false;
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => { interrupted = true; });
   const phoneEnv = { ...envPlumbing, TEACHER_RUN_DIR: folder, TEACHER_PHONE_PORT: '8787' };
+  if (continuation) phoneEnv.TEACHER_ARCHIVE_RUN_DIR = archive;
   if (process.env.TEACHER_PHONE_TOKEN_FILE) phoneEnv.TEACHER_PHONE_TOKEN_FILE = process.env.TEACHER_PHONE_TOKEN_FILE;
   const phone = gameHandle(process.execPath, [path.join(study, 'teacher-phone.mjs')], { env: phoneEnv });
   try {
@@ -167,19 +194,25 @@ async function main() {
       const released = load(path.join(life, 'release.json')), end = Date.parse(released.deadline);
       let game, reason, details = null;
       try {
-        if (released.settingsSha256 !== settingsHash || released.commit !== id.commit || !canStart(folder, id.runIdPrefix))
+        if (released.settingsSha256 !== settingsHash || released.commit !== id.commit || !canStart(folder, collectionId))
           throw Error('release identity or fresh-world check failed');
         save('started', released, true);
         if (!Number.isFinite(end) || Date.now() >= end - 45_000) throw Error('booking expired before launch');
+        if (continuation) save('checkpoint', restoreDinner(archive, folder, settings.MAP_SEED), true);
         const env = worldEnv(id);
         if (!has('stop-request') && !interrupted && !phone.ended)
           game = gameHandle(path.join(repo, 'deploy/start.sh'), [], { env, detached: true });
+        let bookedUsd = 0, nextSpendCheck = 0;
         while (!reason) {
           const rec = current(), round = load(path.join(research, 'turn-state.json'))?.n ?? 0;
           if (rec && !isOurRun(rec.runId)) throw Error('unexpected game identity');
+          if (Date.now() >= nextSpendCheck) {
+            bookedUsd = bookedSpend(path.join(research, 'spend.jsonl'));
+            nextSpendCheck = Date.now() + 4_000;
+          }
           reason = stopReason({ now: Date.now(), deadline: end - 45_000, requestedStop: has('stop-request'), interrupted,
             gatewayExit: phone.ended, gameExit: game?.ended, halted: rec?.halted, round, maxRounds: id.maxRounds,
-            extinct: extinction(rec?.eventsDir, settings.LOG_DIR, rec?.runId) });
+            bookedUsd, maxCostUsd: id.stopAtCostUsd, extinct: extinction(rec?.eventsDir, settings.LOG_DIR, rec?.runId) });
           if (!reason) await sleep(400);
         }
       } catch (e) { reason = 'launch-or-supervision-error'; details = e.message; console.error(details); }

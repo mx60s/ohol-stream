@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-dinner-archive="false">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -133,6 +133,10 @@
 <body>
 <header>
   <h1>397B colony</h1>
+  <select id="colony" hidden aria-label="Choose colony run">
+    <option value="current">Longer run</option>
+    <option value="dinner">Original 300 rounds</option>
+  </select>
   <span id="pilot-state" aria-live="polite">Starting…</span>
   <button type="button" id="stop-pilot">Stop run</button>
   <select id="run" hidden title="Run"></select>
@@ -162,9 +166,22 @@
 "use strict";
 (() => {
   const params = new URLSearchParams(location.search);
-  const API = "";
   const POLL_MS = 10000;
   const $ = (id) => document.getElementById(id);
+  const grouped = document.documentElement.dataset.dinnerArchive === "true";
+  const selector = $("colony");
+  const legacyPerson = /^#[A-Za-z0-9_-]+\.\d+(?:\/\d+)?$/.test(location.hash);
+  const selected = params.get("colony") || (grouped && (params.has("run") || legacyPerson) ? "dinner" : "current");
+  selector.value = selected;
+  selector.hidden = !grouped;
+  if (grouped && !params.has("colony")) {
+    const address = new URL(location.href);
+    address.searchParams.set("colony", selected);
+    history.replaceState(null, "", address);
+  }
+  selector.onchange = () => {
+    location.assign("/logs?colony=" + encodeURIComponent(selector.value));
+  };
   const el = (tag, cls, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -194,8 +211,8 @@
     const u = new URLSearchParams();
     for (const [k, v] of Object.entries(q)) if (v != null && v !== false) u.set(k, v === true ? "1" : String(v));
     if (run) u.set("run", run);
-    const qs = u.toString();
-    const r = await fetch(`${API}${path}${qs ? "?" + qs : ""}`, { cache: "no-store" });
+    u.set("colony", selected);
+    const r = await fetch(`${path}?${u}`, { cache: "no-store" });
     if (!r.ok) throw new Error(`${path}: ${r.status}`);
     return r.json();
   }
@@ -220,6 +237,19 @@
   function ageText(a) {
     return a == null ? "" : `age ${Number.isInteger(a) ? a : a.toFixed(1)}`;
   }
+  function lifeStatus(a) {
+    // For a log with no life journal, the reader derives alive from a recorded death event.
+    if (a.diedAt != null || a.ageAtDeath != null || a.deathReason || (!a.lifeId && a.alive === false && a.lostAt == null)) {
+      const at = a.ageAtDeath != null ? ` at ${ageText(a.ageAtDeath)}` : "";
+      const why = a.deathReason ? ` (${a.deathReason})` : "";
+      return { state: "dead", label: `died${at}${why}` };
+    }
+    if (a.lostAt != null || !a.alive) {
+      const age = a.age != null ? ` at ${ageText(a.age)}` : "";
+      return { state: a.lostAt != null ? "disconnected" : "last seen", label: `last seen${age}` };
+    }
+    return { state: "alive", label: a.age == null ? "alive" : `alive at ${ageText(a.age)}` };
+  }
   function personLabel(a) {
     const name = a.name || "(no name yet)";
     return a.flower ? `${name}, ${a.flower} in hair` : name;
@@ -237,7 +267,10 @@
     const f = $("filter").value.trim().toLowerCase();
     const top = box.scrollTop;
     box.textContent = "";
-    const shown = agents.filter((a) => !f || `${a.name ?? ""} ${a.flower ?? ""} ${a.family ?? ""} ${a.agentId} ${a.alive ? "alive" : "dead"}`.toLowerCase().includes(f));
+    const shown = agents.filter((a) => {
+      const { state, label } = lifeStatus(a);
+      return !f || `${a.name ?? ""} ${a.flower ?? ""} ${a.family ?? ""} ${a.agentId} ${state} ${label}`.toLowerCase().includes(f);
+    });
     const fams = new Map();
     for (const a of shown) {
       const k = a.family || "No family name yet";
@@ -249,7 +282,8 @@
       box.append(el("div", "fam", fam));
       list.sort((x, y) => (x.generation ?? 99) - (y.generation ?? 99) || (x.bornAt ?? x.firstT ?? 0) - (y.bornAt ?? y.firstT ?? 0));
       for (const a of list) {
-        const b = el("button", `ag${a.alive ? "" : " dead"}${cur && cur.key === a.agent ? " cur" : ""}`);
+        const { state, label } = lifeStatus(a);
+        const b = el("button", `ag${state === "dead" ? " dead" : ""}${cur && cur.key === a.agent ? " cur" : ""}`);
         const l1 = el("div");
         const dot = el("span", "dot");
         if (a.flowerHex) dot.style.background = a.flowerHex;
@@ -257,14 +291,14 @@
         if (a.flower) l1.append(el("span", null, `, ${a.flower}`));
         const bits = [];
         const sex = sexWord(a);
-        if (sex || a.age != null) bits.push([sex, a.age != null ? Math.floor(a.age) : null].filter((x) => x != null).join(", "));
+        if (sex) bits.push(sex);
         if (a.generation != null) bits.push(`gen ${a.generation}`);
-        bits.push(a.alive ? "alive" : a.deathReason ? `died (${a.deathReason})` : "dead");
+        bits.push(label);
         bits.push(`${a.turns} turn${a.turns === 1 ? "" : "s"}`);
         const sub = el("div", "sub", bits.join(" · "));
-        if (a.alive && a.lastT && Date.now() - a.lastT < 60000) sub.append(el("span", "fresh", " · now"));
+        if (state === "alive" && a.lastT && Date.now() - a.lastT < 60000) sub.append(el("span", "fresh", " · now"));
         b.append(l1, sub);
-        b.title = `${a.agentId}, life ${a.lifeIndex ?? "?"}${a.motherName ? `, mother ${a.motherName}` : ""}`;
+        b.title = `${a.agentId}, life ${a.lifeIndex ?? "?"} · ${label}${a.motherName ? `, mother ${a.motherName}` : ""}`;
         b.onclick = () => go(a.agent, null, true);
         box.append(b);
       }
@@ -420,11 +454,11 @@
     const bits = [];
     if (a) {
       const sex = sexWord(a);
-      if (sex || a.age != null) bits.push([sex, a.age != null ? Math.floor(a.age) : null].filter((x) => x != null).join(", "));
+      if (sex) bits.push(sex);
       if (a.generation != null) bits.push(`generation ${a.generation}`);
       if (a.family) bits.push(`${a.family} family`);
       if (a.motherName) bits.push(`mother ${a.motherName}`);
-      bits.push(a.alive ? "alive" : a.ageAtDeath != null ? `died at ${a.ageAtDeath.toFixed(1)}${a.deathReason ? ` (${a.deathReason})` : ""}` : "dead");
+      bits.push(lifeStatus(a).label);
       bits.push(`${a.agentId}, life ${a.lifeIndex ?? "?"}`);
       bits.push(`${a.turns} turns`);
     }
@@ -1060,13 +1094,22 @@
 (() => {
   const button = document.getElementById('stop-pilot');
   const label = document.getElementById('pilot-state');
+  const selected = document.getElementById('colony').value;
+  const query = '?colony=' + encodeURIComponent(selected);
+  const archive = selected === 'dinner';
+  if (archive) button.hidden = true;
   async function show() {
     try {
-      const res = await fetch('/pilot/status', {cache:'no-store'});
+      const res = await fetch('/pilot/status' + query, {cache:'no-store'});
       if (!res.ok) throw new Error('Could not read colony status');
       const s = await res.json();
-      label.textContent = ({starting:'Starting',running:'Running',stopping:'Stopping',stopped:'Stopped'})[s.phase]
-        + (s.round == null ? '' : ' · Round ' + s.round + (s.maxRounds ? ' / ' + s.maxRounds : ''));
+      const reachedLimit = s.reason === 'round-limit' || (s.reason === 'game-halted' && s.maxRounds > 0 && s.round >= s.maxRounds);
+      if ((s.phase === 'stopped' || s.phase === 'stopping') && reachedLimit) {
+        label.textContent = s.maxRounds > 0 ? `Reached the ${s.maxRounds}-round limit` : 'Reached the round limit';
+      } else {
+        label.textContent = ({starting:'Starting',running:'Running',stopping:'Stopping',stopped:'Stopped'})[s.phase]
+          + (s.round == null ? '' : ' · Round ' + s.round + (s.maxRounds ? ' / ' + s.maxRounds : ''));
+      }
       if (s.reason) label.title = s.reason;
       button.disabled = s.phase === 'stopped' || s.phase === 'stopping';
       if (s.phase === 'stopped') button.textContent='Run stopped';
@@ -1076,7 +1119,7 @@
     if (!confirm('Stop this colony now? Its logs will stay here for review.')) return;
     button.disabled=true;
     try {
-      const res = await fetch('/pilot/stop', {method:'POST', headers:{'X-Confirm-Colony-Stop':'yes'}});
+      const res = await fetch('/pilot/stop' + query, {method:'POST', headers:{'X-Confirm-Colony-Stop':'yes'}});
       if (!res.ok) throw new Error('Stop request failed');
       await show();
     } catch (e) { label.textContent = 'Stop request failed. Tap to retry.'; button.disabled=false; }
