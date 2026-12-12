@@ -8,10 +8,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-async function startViewer(t, root, archive = '', lineage = '') {
+async function startViewer(t, root, archive = '', lineage = '', env = {}) {
   const script = fileURLToPath(new URL('../study/teacher-phone.mjs', import.meta.url));
   const child = spawn(process.execPath, [script], {
-    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:'', TEACHER_ARCHIVE_RUN_DIR:archive, TEACHER_LINEAGE_RUN_DIR:lineage},
+    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:'', TEACHER_ARCHIVE_RUN_DIR:archive, TEACHER_LINEAGE_RUN_DIR:lineage, ...env},
     stdio:['ignore','pipe','inherit'],
   });
   t.after(async () => { const done=once(child,'exit'); child.kill(); await done; });
@@ -117,4 +117,29 @@ test('the longer run and its archive share an invitation while preserving separa
   assert.equal((await request('/pilot/stop?colony=current',post)).status,200);
   assert.equal(JSON.parse(await readFile(path.join(current,'lifecycle','stop-request.json'),'utf8')).source,'phone');
   await assert.rejects(readFile(path.join(archive,'lifecycle','stop-request.json')), {code:'ENOENT'});
+});
+
+
+test('overnight links stay pinned to their colony and archived pages cannot stop a later pilot',async t=>{
+  const base=await mkdtemp(path.join(os.tmpdir(),'night-colony-'));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  const names=['dinner','lineage','pilot-qwen397b-teacher-matched-20261211','pilot-qwen397b-teacher-sentence-20261212',
+    'pilot-qwen397b-teacher-sentence-20261212-attempt-2','pilot-qwen32b-adapter-sentence-20261212'];
+  const [dinner,lineage,matched,teacher,retry,student]=names.map(n=>path.join(base,n));
+  for(const dir of [dinner,lineage,matched,teacher,retry]) {
+    await mkdir(path.join(dir,'lifecycle'),{recursive:true});
+    await writeFile(path.join(dir,'lifecycle/finished.json'),JSON.stringify({reason:'owner-stop'}));
+  }
+  const key=randomBytes(32).toString('base64url'); await writeFile(path.join(dinner,'phone-token'),key);
+  const {request}=await startViewer(t,student,dinner,lineage,{PILOT_COLLECTION:'sentence-student',PILOT_ATTEMPT:'1'});
+  const auth=await request('/session',{method:'POST',headers:{Authorization:'Bearer '+key}});
+  const headers={Cookie:auth.headers.get('set-cookie').split(';')[0],'X-Confirm-Colony-Stop':'yes'};
+  const page=await (await request('/logs?colony=sentence-student-1',{headers})).text();
+  assert.match(page,/data-current-key="sentence-student-1"/);
+  for(const [key,dir] of [['matched',matched],['sentence-teacher-1',teacher],['sentence-teacher-2',retry],['sentence-student-1',student],['current',student]]) {
+    const status=await (await request('/pilot/status?colony='+key,{headers})).json();assert.equal(status.collectionId,path.basename(dir));
+    if(key!=='sentence-student-1') assert.equal((await request('/pilot/stop?colony='+key,{method:'POST',headers})).status,409);
+  }
+  const entry=await (await request('/')).text();assert.match(entry,/"397b-matched":"matched"/);
+  assert.equal((await request('/pilot/stop?colony=sentence-student-1',{method:'POST',headers})).status,200);
 });

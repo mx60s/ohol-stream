@@ -1,8 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { TurnLog, fileLives, handleTurnsApi } from './teacher-phone-reader.mjs';
+import { nightColony } from './teacher-night-colony.mjs';
 
 const dir = process.env.TEACHER_RUN_DIR;
 if (!dir || !path.isAbsolute(dir)) throw new Error('TEACHER_RUN_DIR must name the absolute run directory');
@@ -19,6 +20,28 @@ function collection(root) {
 const current = collection(dir);
 const dinner = archive ? collection(archive) : null;
 const previous = lineage ? collection(lineage) : null;
+const night = nightColony(process.env.PILOT_COLLECTION, process.env.PILOT_ATTEMPT || '1');
+const currentKey = night ? night.key + '-' + night.attempt : 'current';
+const choices = new Map([[currentKey,{state:current,label:night?.name || (lineage ? 'Matched teacher' : 'Longer run')}]]);
+const invitations = {'397b-collection':lineage ? 'lineage' : currentKey,'397b-matched':night ? 'matched' : currentKey};
+if (night) {
+  if (path.basename(dir)!==night.runId) throw Error('Current invitation and active world differ');
+  const parent=path.dirname(dir);
+  const roots=new Set((await readdir(parent,{withFileTypes:true})).filter(d=>d.isDirectory()).map(d=>d.name));
+  for (const key of ['sentence-student','sentence-teacher']) {
+    const first=nightColony(key);
+    for (const name of roots) {
+      const attempt=name===first.id ? '1' : (new RegExp('^'+first.id+'-attempt-([1-9]\\d?)$')).exec(name)?.[1];
+      if (!attempt) continue;
+      const previousKey=key+'-'+attempt;
+      if (previousKey!==currentKey) choices.set(previousKey,{state:collection(path.join(parent,name)),label:first.name+' · run '+attempt});
+    }
+  }
+  const firstMatched='pilot-qwen397b-teacher-matched-20261211';
+  if (roots.has(firstMatched)) choices.set('matched',{state:collection(path.join(parent,firstMatched)),label:'Previous matched teacher'});
+}
+if (previous) choices.set('lineage',{state:previous,label:'Previous continuation'});
+if (dinner) choices.set('dinner',{state:dinner,label:'Original 300 rounds'});
 await mkdir(current.lifecycle, { recursive: true });
 await mkdir(current.logDir, { recursive: true });
 const capFile = process.env.TEACHER_PHONE_TOKEN_FILE || path.join(archive || dir, 'phone-token');
@@ -36,10 +59,10 @@ const session = createHmac('sha256', cap).update('teacher-phone-session-v1\0' + 
 const hash = (s) => createHash('sha256').update(s).digest();
 const same = (a, b) => timingSafeEqual(hash(a), hash(b));
 const template = await readFile(new URL('./teacher-phone-reader.html', import.meta.url), 'utf8');
-const html = template.replace('data-dinner-archive="false"', 'data-dinner-archive="' + Boolean(archive) + '"')
-  .replace('<option value="current">Longer run</option>', lineage
-    ? '<option value="current">Matched teacher</option><option value="lineage">Previous continuation</option>'
-    : '<option value="current">Longer run</option>');
+const options=[...choices].map(([key,c])=>'<option value="'+key+'">'+c.label+'</option>').join('');
+const html = template.replace('data-dinner-archive="false"','data-dinner-archive="'+Boolean(archive)+'" data-current-key="'+currentKey+'"')
+  .replace(/<option value="current">Longer run<\/option>\s*<option value="dinner">Original 300 rounds<\/option>/,options)
+  .replaceAll('397B colony',night ? 'Colony pilot' : '397B colony');
 const entry = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>397B colony</title><style>html{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-serif;max-width:38em;margin:15vh auto;padding:0 22px}h1{font-size:1.5em}</style><h1>397B colony</h1><p id="message">Opening the private turn log…</p><script>
 (async () => {
   const key = location.hash.slice(1);
@@ -52,8 +75,10 @@ const entry = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="
       throw Error('Open the private link from your chat to review this colony.');
     }
     const selected = new URLSearchParams(location.search).get('colony');
-    const oldContinuation = ${Boolean(lineage)} && (selected === '397b-collection' || selected === 'lineage');
-    location.replace('/logs?colony=' + (selected === 'dinner' ? 'dinner' : oldContinuation ? 'lineage' : 'current'));
+    const aliases = ${JSON.stringify(invitations)};
+    const choices = ${JSON.stringify([...choices.keys()])};
+    const keyToOpen = aliases[selected] || (choices.includes(selected) ? selected : '${currentKey}');
+    location.replace('/logs?colony=' + encodeURIComponent(keyToOpen));
   } catch (e) {message.textContent=e.message;}
 })();
 </script></html>`;
@@ -106,13 +131,13 @@ const server = http.createServer(async (req, res) => {
     // A browser still running the old dinner page polls without a selector. Keep its reads on dinner.
     // New pages always specify the collection, even when its internal game run ID matches the archive.
     const key = url.searchParams.get('colony');
-    const selected = key === 'current' ? current : key === 'dinner' ? dinner : key === 'lineage' ? previous : key == null ? (dinner || current) : null;
+    const selected = key === 'current' ? current : key == null ? (dinner || current) : choices.get(key)?.state;
     if (!selected) return send(404, {error:'Unknown colony'});
     if (req.method === 'GET' && p === '/logs') return send(200, html, 'text/html; charset=utf-8');
     if (req.method === 'GET' && p === '/pilot/status') return send(200, await runStatus(selected));
     if (req.method === 'GET' && handleTurnsApi(url, res, () => selected.reader)) return;
     if (req.method === 'POST' && p === '/pilot/stop') {
-      if (selected !== current) return send(409, {error:'Only the current run can be stopped'});
+      if (selected !== current || (night && key!==currentKey)) return send(409, {error:'Only the current run can be stopped'});
       if (req.headers['x-confirm-colony-stop'] !== 'yes') return send(400, {error:'Confirm this stop in the viewer'});
       const state = await runStatus(current);
       if (state.phase !== 'stopping' && state.phase !== 'stopped') {

@@ -7,13 +7,15 @@ import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { collectionTarget } from './teacher-collection-target.mjs';
+import { nightColony, nightSettings } from './teacher-night-colony.mjs';
 
 const study = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(study, '../..');
 const collection = process.env.TEACHER_COLLECTION || 'dinner';
-if (!['dinner','lineage','matched'].includes(collection)) throw Error('unknown teacher collection');
+const night = nightColony(collection,process.env.PILOT_ATTEMPT || '1');
+if (!night && !['dinner','lineage','matched'].includes(collection)) throw Error('unknown teacher collection');
 const continuation = collection === 'lineage';
-const matched = collection === 'matched';
+const matched = collection === 'matched' || Boolean(night);
 const settingsFiles = ['shared.env', 'control.env', 'pilot.env', 'fly-pilot.env'];
 settingsFiles.push(...(matched ? ['pilot-repeat.env','teacher-matched.env'] : ['teacher-pilot.env']));
 if (continuation) settingsFiles.push('teacher-lineage.env');
@@ -33,6 +35,12 @@ for (const filename of settingsFiles) {
     const v = m[2];
     settings[m[1]] = /^(['"]).*\1$/.test(v) ? v.slice(1, -1) : v;
   }
+}
+if (night) {
+  const overrides = nightSettings(night);
+  for (const name of Object.keys(overrides)) if (!teacherOverrides.has(name)) throw Error('Night colony overrides a game or decision setting: '+name);
+  Object.assign(settings,overrides);
+  digest.update(JSON.stringify(overrides));
 }
 export function teacherRoute(raw) {
   const u=new URL(raw);
@@ -133,7 +141,7 @@ export function extinction(eventsDir, logDir, runId) {
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 function identity() {
-  const expectedRoot = matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;
+  const expectedRoot = night ? night.root : matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;
   if (process.env.FLY_APP_NAME !== 'artificial-selection-pilot' || process.env.FLY_MACHINE_ID !== '83d492c7de0398'
       || folder !== expectedRoot || settings.RUN_ID !== path.basename(matched ? expectedRoot : archive)
       || settings.WORLD_DIR !== folder + '/world' || settings.LOG_DIR !== folder + '/logs')
@@ -218,6 +226,10 @@ async function main() {
   const phoneEnv = { ...envPlumbing, TEACHER_RUN_DIR: folder, TEACHER_PHONE_PORT: '8787' };
   if (continuation || matched) phoneEnv.TEACHER_ARCHIVE_RUN_DIR = archive;
   if (matched) phoneEnv.TEACHER_LINEAGE_RUN_DIR='/data/pilot-qwen397b-teacher-20261211-lineage';
+  if (night) {
+    phoneEnv.PILOT_COLLECTION = night.key;
+    phoneEnv.PILOT_ATTEMPT = night.attempt;
+  }
   if (process.env.TEACHER_PHONE_TOKEN_FILE) phoneEnv.TEACHER_PHONE_TOKEN_FILE = process.env.TEACHER_PHONE_TOKEN_FILE;
   const phone = gameHandle(process.execPath, [path.join(study, 'teacher-phone.mjs')], { env: phoneEnv });
   try {
@@ -279,7 +291,7 @@ async function main() {
           }
           if (rec && Date.now()>=nextTargetCheck) {
             const clock=path.join(settings.WORLD_DIR,'mtsClockGame.txt');
-            if (fs.existsSync(clock)) target=collectionTarget(settings.LOG_DIR,rec.runId,Number(fs.readFileSync(clock,'utf8')));
+            if (fs.existsSync(clock)) target=collectionTarget(settings.LOG_DIR,rec.runId,Number(fs.readFileSync(clock,'utf8')), night?.key, Number(settings.INITIAL_EVES));
             if (target) save('collection-target',target);
             nextTargetCheck=Date.now()+15_000;
           }

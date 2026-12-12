@@ -171,7 +171,9 @@
   const grouped = document.documentElement.dataset.dinnerArchive === "true";
   const selector = $("colony");
   const legacyPerson = /^#[A-Za-z0-9_-]+\.\d+(?:\/\d+)?$/.test(location.hash);
-  const selected = params.get("colony") || (grouped && (params.has("run") || legacyPerson) ? "dinner" : "current");
+  const currentKey = document.documentElement.dataset.currentKey || 'current';
+  const requested = params.get('colony');
+  const selected = requested === 'current' ? currentKey : requested || (grouped && (params.has('run') || legacyPerson) ? 'dinner' : currentKey);
   selector.value = selected;
   selector.hidden = !grouped;
   if (grouped && !params.has("colony")) {
@@ -1096,7 +1098,7 @@
   const label = document.getElementById('pilot-state');
   const selected = document.getElementById('colony').value;
   const query = '?colony=' + encodeURIComponent(selected);
-  const archive = selected !== 'current';
+  const archive = selected !== (document.documentElement.dataset.currentKey || 'current');
   if (archive) button.hidden = true;
   async function show() {
     try {
