@@ -11,7 +11,7 @@ import { nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
 import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError, Llm, LlmDeadlineError, LlmHttpError, LlmStreamError, llmLogFields, type ChatMessage, type ChatOptions, type LlmResult } from "./llm.ts";
-import { ThinkCooldown, thinkCooldownPath, readThinkingResult, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
+import { ThinkCooldown, thinkCooldownPath, readThinkingResult, requiresThinkingGoal, visibleGoalThinkFormat, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
 import { isLostModelError, type LifeRoute, type LifeRouteHandle } from "./router.ts";
 import { YearMemory, blocksShown, summaryMaxTokens, yearLinesPath, YEAR_LINE_REPLY_TOKENS, type YearLine } from "./memory.ts";
 import { KEPT_MAX, KeptMemory, keptMemoryPath } from "./kept.ts";
@@ -428,9 +428,15 @@ export const SUMMARY_DEADLINE_MS = 120_000;
  * attempt timeout is the deadline), a 5xx or network error is retried within it; a 400 is a failure (noFallback: the
  * budget is never stripped); isolated: never touches the shared provider health.
  */
-export function thinkRequestOptions(cfg: Pick<Config, "llmReasoningStyle" | "thinkTokens" | "thinkAnswerTokens" | "llmThinkCutIdleMs" | "thinkDeadlineMs"> & Partial<Pick<Config,"llmVisibleSideReplies">>): ChatOptions {
-  if (cfg.llmVisibleSideReplies) return { maxTokens:cfg.thinkAnswerTokens, json:true, reasoning:null, extra:{chat_template_kwargs:{enable_thinking:false}},
-    stream:false, attemptTimeoutMs:cfg.thinkDeadlineMs, isolated:true, noFallback:true, strictTraceEnvelope:true };
+export function thinkRequestOptions(cfg: Pick<Config, "llmReasoningStyle" | "thinkTokens" | "thinkAnswerTokens" | "llmThinkCutIdleMs" | "thinkDeadlineMs"> & Partial<Pick<Config, "llmVisibleSideReplies" | "exclusiveActions" | "thinkRememberMax">>): ChatOptions {
+  if (cfg.llmVisibleSideReplies) {
+    const needsGoal = requiresThinkingGoal(cfg.exclusiveActions, cfg.thinkRememberMax ?? 2);
+    return {
+      maxTokens: cfg.thinkAnswerTokens, json: true, reasoning: null,
+      extra: { chat_template_kwargs: { enable_thinking: false }, ...(needsGoal ? { response_format: visibleGoalThinkFormat } : {}) },
+      stream: false, attemptTimeoutMs: cfg.thinkDeadlineMs, isolated: true, noFallback: true, strictTraceEnvelope: true,
+    };
+  }
   const extra = cfg.llmReasoningStyle === "vllm"
     ? { chat_template_kwargs: { enable_thinking: true }, thinking_token_budget: cfg.thinkTokens }
     : { reasoning: { max_tokens: cfg.thinkTokens } };

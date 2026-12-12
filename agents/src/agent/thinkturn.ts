@@ -200,6 +200,39 @@ export function requiresThinkingGoal(exclusiveActions: boolean | undefined, reme
   return !!exclusiveActions && rememberMax <= 0;
 }
 
+export const VISIBLE_THINK_CHARS = 300;
+
+/**
+ * JSON escapes occupy multiple wire characters. Match the wire so an escaped quote or backslash
+ * counts as one thought character and an escaped line break cannot pass the decoder. An unbounded
+ * goal may use the normal JSON escapes and any number of lines. Either key may come first.
+ * The first thought character is visible, as on ordinary turns. All Unicode content can be
+ * written literally. A goal needs a character that survives cleanGoal, including an escaped
+ * printable ASCII character or a supplementary character outside the invisible tag range.
+ */
+export const visibleGoalThinkFormat = {
+  type: "structural_tag",
+  format: {
+    type: "grammar",
+    grammar: String.raw`root ::= "{" ws (thought comma goal | goal comma thought) ws "}"
+ws ::= [ \t\n\r]*
+comma ::= ws "," ws
+thought ::= "\"thought\"" ws ":" ws "\"" thought-first thought-char{0,${VISIBLE_THINK_CHARS - 1}} "\""
+goal ::= "\"goal\"" ws ":" ws "\"" goal-prefix* goal-visible goal-char* "\""
+thought-first ::= visible | escaped-printable
+thought-char ::= [^\x00-\x1f"\\] | escaped-printable | "\\t"
+escaped-printable ::= "\\" ["\\/]
+visible ::= [^\x00-\x20"\\\x7f-\x9f\xa0\xad\u061c\u115f\u1160\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f\u2060-\u206f\u3000\u3164\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e007f]
+goal-prefix ::= [\x20\x7f-\xa0\xad\u061c\u115f\u1160\u1680\u180e\u2000-\u200f\u2028-\u202f\u205f\u2060-\u206f\u3000\u3164\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e007f] | "\\" [bfnrt] | unicode-escape
+goal-visible ::= visible | escaped-printable | "\\u00" ("2" [1-9a-fA-F] | [3-6] hex | "7" [0-9a-eA-E]) | supplementary
+supplementary ::= "\\u" [dD] ([89aA] hex{2} | [bB] ([0-35-9a-fA-F] hex | "4" [1-9a-fA-F])) "\\u" [dD] [c-fC-F] hex{2}
+                | "\\u" [dD] [bB] "40" "\\u" [dD] ([d-fD-F] hex{2} | [cC] [89a-fA-F] hex)
+goal-char ::= [^\x00-\x1f"\\] | "\\" ["\\/bfnrt] | unicode-escape
+unicode-escape ::= "\\u" hex{4}
+hex ::= [0-9a-fA-F]`,
+  },
+};
+
 /** A thinking reply, read: a thought, a goal, what to remember (at most `rememberMax`), and what it held that isn't done. */
 export type ThinkReply =
   | { ok: true; thought: string | null; goal: string | null; remember: string[]; rememberDropped: number; rememberUnusable: boolean; notDone: ("say" | "forget" | "actions")[] }
@@ -211,14 +244,14 @@ export function readThinkingResult(r: LlmResult, cfg: { llmVisibleSideReplies?:b
     if (problem) return {ok:false,reason:problem};
     try {
       const raw=JSON.parse(r.text);
-      if (typeof raw?.thought !== 'string' || !raw.thought.trim() || Array.from(raw.thought).length>300 || /[\r\n]/.test(raw.thought))
+      if (typeof raw?.thought !== 'string' || !raw.thought.trim() || Array.from(raw.thought).length>VISIBLE_THINK_CHARS || /[\r\n]/.test(raw.thought))
         return {ok:false,reason:'the thinking reply needs one visible thought of 1 to 300 characters'};
     } catch { return {ok:false,reason:'the thinking reply was not a single JSON object'}; }
   }
-  return readThinkReply(r.text,cfg.thinkRememberMax,cfg.exclusiveActions);
+  return readThinkReply(r.text, cfg.thinkRememberMax, cfg.exclusiveActions, cfg.llmVisibleSideReplies ? Infinity : 400);
 }
 
-export function readThinkReply(text: string, rememberMax: number, exclusiveActions = false): ThinkReply {
+export function readThinkReply(text: string, rememberMax: number, exclusiveActions = false, thoughtLimit = 400): ThinkReply {
   const p = exclusiveActions ? parseExclusiveReply(text) : parseReply(text);
   if (!p.ok) return { ok: false, reason: p.reason };
   const v = p.value;
@@ -232,7 +265,8 @@ export function readThinkReply(text: string, rememberMax: number, exclusiveActio
       if (typeof value !== "string") return { ok: false, reason: `"${key}" needs text` };
     }
   }
-  const thought = cleanText(v.thought, 400) || null;
+  // Visible replies already passed their Unicode code-point limit; avoid slicing emoji by UTF-16 units.
+  const thought = cleanText(v.thought, thoughtLimit) || null;
   const goal = (exclusiveActions ? cleanGoal(v.goal) : cleanText(v.goal, 200)) || null;
   if (requiresThinkingGoal(exclusiveActions, limit) && !goal) return { ok: false, reason: 'a thinking turn requires a nonempty "goal"' };
   const rem = parseRemember(v);
