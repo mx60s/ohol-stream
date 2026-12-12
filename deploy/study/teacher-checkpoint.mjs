@@ -87,9 +87,24 @@ export function restoreDinner(source, destination, expectedSeed) {
       checked(hash(read(path.join(dstWorld,name))) === digest, name + ' copy differs');
       inputs.push({name,sha256:digest});
     }
-    const srcResearch = path.join(source,'logs/research'), dstResearch=path.join(dir,'research');
+    const stagedLogs = path.join(dir, 'logs');
+    const srcResearch = path.join(source,'logs/research'), dstResearch=path.join(stagedLogs,'research');
     fs.cpSync(srcResearch,dstResearch,{recursive:true, preserveTimestamps:true, filter: src =>
       !fs.lstatSync(src).isSymbolicLink() && !['spend.jsonl','pause.flag','new-run.flag','launch-refusals.txt'].includes(path.basename(src))});
+    // LifeStore keeps appending to the relative path chosen at birth. Seed these indexes in the new collection.
+    // Raw events and LLM decisions stay in the archive, with each subsequent segment written only once.
+    const segment = path.basename(cur.eventsDir), indexes = [];
+    for (const person of lives.filter(l => live.has(l.playerId) && l.runId === cur.runId)) {
+      const expected = path.join(segment, 'lives', String(person.playerId) + '.jsonl');
+      checked(person.logPath === expected, 'unexpected life index path for ' + person.agentId);
+      const prior = path.join(source, 'logs', expected), next = path.join(stagedLogs, expected);
+      checked(fs.lstatSync(prior).isFile(), 'source life index missing for ' + person.agentId);
+      fs.mkdirSync(path.dirname(next), { recursive:true });
+      fs.copyFileSync(prior, next);
+      const digest = hash(read(prior));
+      checked(hash(read(next)) === digest, 'life index copy differs for ' + person.agentId);
+      indexes.push({playerId:person.playerId, sha256:digest});
+    }
     // Preserve every death and its ancestry. The stock halt marks all open lives lost with one timestamp.
     // These twelve accounts were still saved alive at that precise game time. Record each source tombstone above.
     for (const l of lives) if (live.has(l.playerId) && l.runId === cur.runId) l.lostAt = null;
@@ -97,7 +112,8 @@ export function restoreDinner(source, destination, expectedSeed) {
     fs.writeFileSync(path.join(dstResearch,'current-run.json'), JSON.stringify({...cur,halted:false}));
     fs.mkdirSync(path.join(destination,'logs'),{recursive:true});
     fs.renameSync(dstWorld,path.join(destination,'world'));
+    fs.renameSync(path.join(stagedLogs,segment),path.join(destination,'logs',segment));
     fs.renameSync(dstResearch,path.join(destination,'logs/research'));
-    return { ...manifest, worldFilesVerified:inputs, at:new Date().toISOString() };
+    return { ...manifest, worldFilesVerified:inputs, lifeIndexesVerified:indexes, at:new Date().toISOString() };
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 }
