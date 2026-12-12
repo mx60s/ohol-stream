@@ -51,7 +51,7 @@ no coordinates.
 | `remember` | `text` | Save one thing you have found out, in your own words, for the rest of your life: a lesson, a location, a promise. Saving something close to a note you already have replaces that note. Plans belong in your goal. |
 | `set_goal` | `text` | Set a goal in your own words. It can hold one goal or several, why they matter to you, and what success would look like. Set one when you have none, reach it, or decide it no longer fits. |
 | `think` | none | Spend this turn thinking, when you need a new goal or face a complicated situation. Your body stands still for 6 turns while the world goes on, and you can think far longer than usual. Urgent things pull you out at once. End by setting a goal; you can keep your current one if it still fits. |
-| `go` | `target`, or `x`, `y` | Walk to a thing or person by name, or to x,y. x,y is a place on the map, not a number of steps. You can walk to places you cannot see yet. |
+| `go` | `target`, or `x`, `y` | Walk to a thing or person by name, or to an absolute map position x,y. For a compass walk, give a target like "west" (one tile) or "3 tiles north-east". You can walk to places you cannot see yet. |
 | `use` | `target`, or `x`, `y` | Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk to it first. Empty hands pick up a small thing, or take the top item out of a container. |
 | `drop` | `target`, or `x`, `y` (all optional) | Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it. |
 | `eat` | `target` (optional) | Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that. |
@@ -408,6 +408,9 @@ the closing line.
 
 ### go
 
+- A compass target is relative to the tile where the character starts the action. `"west"` moves one tile, and
+  `"2 north-east"` or `"2 tiles NE"` aims two tiles east and two north. A compass target takes precedence over x,y
+  supplied in the same call. Walking uses the usual pathfinding and distance limit.
 - One go walks at most 20 tiles (`GO_MAX_TILES` in `agent.ts`), then reports: "You walked 20 tiles toward (0, -1).
   464 tiles to go." In the first runs a walk covered 4 to 5 tiles a round, so that is about 4 rounds, the length of
   the longest wait. (In the second run a founder sent `go {"x":0,"y":-1}`, apparently meaning one step, and walked 71

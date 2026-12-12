@@ -42,7 +42,7 @@ import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
 import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
-import { alertText, babyHungry, babyLines, shownName, compass, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
+import { alertText, babyHungry, babyLines, shownName, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
 import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, saveResumeState, shiftResumeTimes, type ResumeState } from "./resumestate.ts";
@@ -2160,12 +2160,22 @@ export class Agent implements TurnAgent<TurnPlan> {
   private tracePhysicalConditions(w: World, a: Action): string {
     const me = w.self!;
     let tile: [number, number] | null = Number.isFinite(a.x) && Number.isFinite(a.y) ? [a.x!, a.y!] : null;
-    const q = a.target;
-    const heldFood = this.gd.isFood(me.held.id) && (!q || nameMatch(q, this.gd.name(me.held.id)) > 0);
-    if (a.type === "eat" && !heldFood) {
-      const food = this.body!.foodSources();
-      const source = q ? namedFood(food, q, this.gd) : food[0];
+    let q = a.target;
+    if (a.type === "go" && q) {
+      const dest = compassDestination(w.posOf(me), q);
+      if (dest !== null) {
+        tile = typeof dest === "string" ? null : dest;
+        q = undefined;
+      }
+    }
+    if (a.type === "eat") {
+      const heldMatch = q && me.held.id > 0 ? nameMatch(q, this.gd.name(me.held.id)) : 0;
+      const heldFood = this.gd.isFood(me.held.id) && (!q || heldMatch > 0);
+      const food = heldFood ? [] : this.body!.foodSources();
+      const source = q ? namedFood(food, q, this.gd, heldMatch) : food[0];
       if (source) tile = [source.x, source.y];
+      // The eater only consults other map objects when neither its hand nor a food source resolves the name.
+      if (heldMatch || source) q = undefined;
     }
     if (q && (!tile || nameMatch(q, this.gd.name(w.objAt(...tile).id)) === 0)) {
       const target = chooseThing(q, thingsAround(this.viewCtx(w)));
@@ -2260,6 +2270,14 @@ export class Agent implements TurnAgent<TurnPlan> {
     const c = this.viewCtx(w);
     const pos = w.posOf(me);
     const hasXY = () => Number.isFinite(a.x) && Number.isFinite(a.y);
+    if (a.type === "go" && a.target) {
+      const dest = compassDestination(pos, a.target);
+      if (typeof dest === "string") return `nothing happened (${dest})`;
+      if (dest) {
+        [a.x, a.y] = dest;
+        return null;
+      }
+    }
     // a name and coordinates together: the name wins, unless a thing of that name is at the coordinates
     let xyDropped = false;
     if (a.target && hasXY() && (a.type === "go" || a.type === "use" || a.type === "drop")) {
@@ -2332,16 +2350,20 @@ export class Agent implements TurnAgent<TurnPlan> {
       case "eat": {
         if (!a.target) return await b.forage();
         const q = a.target;
-        const held = me.held.id > 0 && this.gd.isFood(me.held.id) && nameMatch(q, this.gd.name(me.held.id)) > 0;
-        if (held) return await b.forage();
+        const heldName = me.held.id > 0 ? this.gd.name(me.held.id) : "";
+        const heldMatch = nameMatch(q, heldName);
+        if (heldMatch && this.gd.isFood(me.held.id)) return await b.forage();
         const food = b.foodSources();
-        const f = namedFood(food, q, this.gd);
+        const f = namedFood(food, q, this.gd, heldMatch);
         if (f) return await b.forage(f.x, f.y);
         // a thing of that name that is no food by hand: the body says so, and what food is near
-        const ch = chooseThing(q, thingsAround(c));
-        if (ch.kind === "one") return await b.forage(ch.thing.x, ch.thing.y);
+        if (!heldMatch) {
+          const ch = chooseThing(q, thingsAround(c));
+          if (ch.kind === "one") return await b.forage(ch.thing.x, ch.thing.y);
+        }
         const names = [...new Set(food.map((x) => `${this.gd.name(x.id)} ${thingWhere(pos, [x.x, x.y])}`))].slice(0, 4);
-        return `nothing happened (you see no food called "${q}" here${names.length ? `; food you can pick by hand: ${names.join(", ")}` : `; no food you can pick by hand is near. ${b.noFoodNext()}`})`;
+        const reason = heldMatch ? `you are holding the ${heldName}, but you cannot eat it as it is` : `you see no food called "${q}" here`;
+        return `nothing happened (${reason}${names.length ? `; food you can pick by hand: ${names.join(", ")}` : `; no food you can pick by hand is near. ${b.noFoodNext()}`})`;
       }
       case "pick_up_baby": {
         // a thing named where a baby belongs: said plainly, with the tool that picks things up
@@ -3836,10 +3858,10 @@ interface PhraseBefore {
 /** first steps kept for the cycle check: enough for three rounds of a 3-step cycle */
 const CYCLE_TRAIL = 9;
 
-/** A named edible or the plant that yields it, in the same order as the actual eat tool. */
-function namedFood(sources: ReturnType<Body["foodSources"]>, q: string, gd: GameData) {
+/** A named edible or its source. A partial food name never overrides the full name of the item in hand. */
+function namedFood(sources: ReturnType<Body["foodSources"]>, q: string, gd: GameData, heldMatch: number) {
   const fits = (level: number) => sources.find((f) => nameMatch(q, gd.name(f.id)) === level || nameMatch(q, gd.name(f.gives)) === level);
-  return fits(2) ?? fits(1);
+  return fits(2) ?? (heldMatch === 2 ? undefined : fits(1));
 }
 
 /**

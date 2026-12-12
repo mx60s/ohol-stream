@@ -970,7 +970,10 @@ export class Body {
         return there > 0 ? `the ${this.gd.name(there)} at (${tx},${ty}) is not food: nothing there can be eaten by hand.${other}` : `nothing at (${tx},${ty}) gives food by hand.${other}`;
       }
     } else best = sources[0] ?? null;
-    if (!best) return `no food you can pick by hand within ${maxDist} tiles${this.resultHints ? `. ${this.noFoodNext(maxDist)}` : ""}`;
+    if (!best) {
+      const held = s.held.id > 0 ? `; you are holding the ${this.gd.name(s.held.id)}, but you cannot eat it as it is` : "";
+      return `no food you can pick by hand within ${maxDist} tiles${held}${this.resultHints ? `. ${this.noFoodNext(maxDist)}` : ""}`;
+    }
     const babyId = s.held.id < 0 ? -s.held.id : null;
     const toolId = s.held.id > 0 ? s.held.id : 0;
     const toolName = toolId ? this.gd.name(toolId) : "";

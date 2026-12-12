@@ -39,6 +39,19 @@ export function compass(from: Pos, to: Pos): string {
   return ns && ew ? `${ns}-${ew}` : ns || ew;
 }
 
+/** Read a relative go target in the same words as a sighting ("2 north-east"). Other targets use the name resolver. */
+export function compassDestination(from: Pos, target: string): Pos | string | null {
+  const walk = /^(?:(-?\d+(?:\.\d+)?)(?: (?:tiles?|steps?))? )?((?:north|south)(?:[ -]?(?:east|west))?|east|west|[ns][ew]?|[ew])$/i.exec(target);
+  if (!walk) return null;
+  const distance = Number(walk[1] ?? 1);
+  if (!Number.isSafeInteger(distance) || distance < 1) return "give a positive whole number of tiles for a compass walk";
+  const dir = walk[2].toLowerCase();
+  const dx = /(?:east|e)$/.test(dir) ? distance : /(?:west|w)$/.test(dir) ? -distance : 0;
+  const dy = dir.startsWith("n") ? distance : dir.startsWith("s") ? -distance : 0;
+  const to: Pos = [from[0] + dx, from[1] + dy];
+  return to.every(Number.isSafeInteger) ? to : "that compass destination is too far away";
+}
+
 /** a thing's place from where she stands: "1 north", "here" */
 export function thingWhere(from: Pos, to: Pos): string {
   const d = dist(from, to);

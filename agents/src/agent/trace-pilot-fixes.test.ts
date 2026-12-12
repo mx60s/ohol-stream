@@ -540,3 +540,31 @@ test("trace repeat guard reopens the same physical call on weaning, newly hungry
   assert.match(walked, /walked|arrived|reached/i);
   for (const message of picked) assert.match(message, /Hands: Stone/);
 });
+
+test("repeating eat reopens only for a food source the named target would use", async () => {
+  async function afterThree(held: string, target: string, appears: string) {
+    const R = traceRig({
+      gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: gd.idByName(held)!, female: true }], food: 7,
+      decisions: Array(4).fill(call("eat", { target })), over: { traceRepeatGuard: true },
+    });
+    const apply = R.A.applyTrace.bind(R.agent);
+    R.A.applyTrace = async (d: unknown) => {
+      await apply(d);
+      if (R.calls.length === 3) {
+        R.game.setTile(2, 0, gd.idByName(appears)!);
+        R.game.world.handle((R.game as any).mx(2, 0));
+      }
+    };
+    await R.until(() => R.calls.length >= 5);
+    return body(R, 4);
+  }
+  const [sameName, partialFood, edible] = await Promise.all([
+    afterThree("Wild Squash", "Wild Squash", "Wild Squash Plant"),
+    afterThree("Shrimp", "Shrimp", "Cooked Shrimp"),
+    afterThree("Gooseberry Seed", "Gooseberry", "Wild Gooseberry Bush"),
+  ]);
+  assert.ok(sameName.startsWith(TRACE_REPEAT_NOTICE));
+  assert.ok(partialFood.startsWith(TRACE_REPEAT_NOTICE));
+  assert.match(edible, /ate a Gooseberry/);
+  assert.match(edible, /Hands: Gooseberry Seed\. Food: 10 of 20\./);
+});

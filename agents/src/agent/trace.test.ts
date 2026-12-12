@@ -352,6 +352,45 @@ function lena(decisions: Parameters<typeof traceRig>[0]["decisions"], over: Reco
 }
 const body = (R: TraceRig, i: number) => R.world(i).replace(/^<tool_response>\n|\n<\/tool_response>$/g, "");
 
+test("an inedible Wild Squash in hand is identified on both named and untargeted eat", async () => {
+  const squash = gd.idByName("Wild Squash")!;
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: squash, female: true }], food: 7,
+    decisions: [call("eat", { target: "Wild Squash" }), call("eat")],
+  });
+  await R.until(() => R.calls.length >= 3);
+  for (const i of [1, 2]) {
+    assert.match(body(R, i), /^Nothing happened: .*you are holding the Wild Squash, but you cannot eat it as it is/);
+    assert.match(body(R, i), /no food you can pick by hand/);
+    assert.match(body(R, i), /Hands: Wild Squash\. Food: 7 of 20\./);
+  }
+});
+
+test("a named food still resolves to a nearby source while holding a similarly named seed", async () => {
+  const seed = gd.idByName("Gooseberry Seed")!;
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: seed, female: true }], food: 7,
+    tiles: [[2, 0, "Wild Gooseberry Bush"]],
+    decisions: [call("eat", { target: "Gooseberry Seed" }), call("eat", { target: "Gooseberry" })],
+  });
+  await R.until(() => R.calls.length >= 3);
+  assert.match(body(R, 1), /^Nothing happened: you are holding the Gooseberry Seed, but you cannot eat it as it is/);
+  assert.match(body(R, 1), /food you can pick by hand: Wild Gooseberry Bush/);
+  assert.match(body(R, 2), /ate a Gooseberry/);
+  assert.match(body(R, 2), /Hands: Gooseberry Seed\. Food: 10 of 20\./);
+});
+
+test("asking to eat the held Shrimp does not redirect to Cooked Shrimp", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: gd.idByName("Shrimp")!, female: true }], food: 7,
+    tiles: [[2, 0, "Cooked Shrimp"]], decisions: [call("eat", { target: "Shrimp" })],
+  });
+  await R.until(() => R.calls.length >= 2);
+  assert.match(body(R, 1), /^Nothing happened: you are holding the Shrimp, but you cannot eat it as it is/);
+  assert.match(body(R, 1), /food you can pick by hand: Cooked Shrimp/);
+  assert.match(body(R, 1), /Hands: Shrimp\. Food: 7 of 20\./);
+});
+
 test("a scripted life: the opening, each result, the closing line on every message, notices once, name targeting", async () => {
   const R = lena([
     call("use", { target: "Stone" }, "The Stone is right there. I will pick it up."),

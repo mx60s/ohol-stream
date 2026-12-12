@@ -8,7 +8,7 @@ import { GameData } from "../game/gameData.ts";
 import type { Heard, SeenEvent, World } from "../game/world.ts";
 import { dangerEvents } from "./salience.ts";
 import { emptyTrace, readTrace, TokenGauge, traceTools } from "./trace.ts";
-import { heardText, NOTICE, newInView, alertText, babyLines, deathText, kinTarget, meanwhileText, namedText, noticesDue, personText, resultText, emptyMemory, keptMarked, speechLetters, tellNotices, type ViewCtx } from "./traceview.ts";
+import { heardText, NOTICE, newInView, alertText, babyLines, compassDestination, deathText, kinTarget, meanwhileText, namedText, noticesDue, personText, resultText, emptyMemory, keptMarked, speechLetters, tellNotices, type ViewCtx } from "./traceview.ts";
 import { call, sleep, traceRig, type TraceRig } from "./trace-rig.ts";
 
 const gd = new GameData();
@@ -362,9 +362,38 @@ test("'where you left it' is said of things she put down, not of a tree she took
   assert.match(nv, /Maple Tree/);
 });
 
-test("go's description says x,y is a place, not a number of steps", () => {
+test("go resolves compass targets from the player's current tile and keeps the usual walking limit", async () => {
+  const R = lena([
+    call("go", { target: "west" }),
+    call("go", { target: "2 north-east" }),
+    call("go", { target: "13 tiles east", x: 400, y: -300 }),
+    call("go", { target: "25 south" }),
+    call("go", { target: "0 west" }),
+    call("wait"),
+  ]);
+  await R.until(() => R.calls.length >= 6, 60_000);
+  assert.deepEqual([1, 2, 3, 4, 5].map((i) => body(R, i).split("\n")[0]), [
+    "You walked 1 tile.",
+    "You walked 2 tiles to (1, 2).",
+    "You walked 13 tiles to (14, 2).",
+    "You walked 20 tiles toward (14, -23). 5 tiles to go.",
+    "Nothing happened: give a positive whole number of tiles for a compass walk.",
+  ]);
+});
+
+test("compass targets accept the world's eight directions and leave other names for the name resolver", () => {
+  for (const [target, dx, dy] of [
+    ["north", 0, 1], ["13 tiles east", 13, 0], ["south", 0, -1], ["1 west", -1, 0],
+    ["2 north-east", 2, 2], ["3 steps NW", -3, 3], ["southeast", 1, -1], ["south west", -1, -1],
+  ] as const) assert.deepEqual(compassDestination([9, -4], target), [9 + dx, -4 + dy]);
+  for (const name of ["West Marker", "Juniper Tree 2 north-east", "Turkey", "(3, 4)"]) assert.equal(compassDestination([9, -4], name), null);
+  for (const bad of ["-2 east", "1.5 west", "9007199254740992 north"]) assert.match(String(compassDestination([9, -4], bad)), /positive whole number/);
+});
+
+test("go describes the compass default and distinguishes relative targets from absolute x,y", () => {
   const go = traceTools({ age: 23, thinkTurns: 6 }).find((t) => t.function.name === "go")!.function.description;
-  assert.equal(go, "Walk to a thing or person by name, or to x,y. x,y is a place on the map, not a number of steps. You can walk to places you cannot see yet.");
+  assert.match(go, /absolute map position x,y/);
+  assert.match(go, /"west" \(one tile\) or "3 tiles north-east"/);
 });
 
 test("her baby becoming hungry ends a mother's wait early and stops her thinking turn, once per hungry spell", async () => {
