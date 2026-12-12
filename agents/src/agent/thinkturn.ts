@@ -202,6 +202,14 @@ export function requiresThinkingGoal(exclusiveActions: boolean | undefined, reme
 
 export const VISIBLE_THINK_CHARS = 300;
 
+// Consume each closing quote in the same rule as the next character. A bounded repetition with
+// an optional suffix forces XGrammar 0.2.8 to consider many endings when masking every token.
+const thoughtBodyRules: string[] = [String.raw`body0 ::= "\""`];
+for (let remaining = 1; remaining < VISIBLE_THINK_CHARS; remaining++) {
+  const next = `body${remaining - 1}`;
+  thoughtBodyRules.push(String.raw`body${remaining} ::= "\"" | [^\x00-\x1f"\\] ${next} | "\\" ["\\/t] ${next}`);
+}
+
 /**
  * JSON escapes occupy multiple wire characters. Match the wire so an escaped quote or backslash
  * counts as one thought character and an escaped line break cannot pass the decoder. An unbounded
@@ -217,8 +225,8 @@ export const visibleGoalThinkFormat = {
     grammar: String.raw`root ::= "{" ws (thought comma goal | goal comma thought) ws "}"
 ws ::= [ \t\n\r]*
 comma ::= ws "," ws
-thought ::= "\"thought\"" ws ":" ws "\"" thought-first thought-char{0,${VISIBLE_THINK_CHARS - 1}} "\""
-goal ::= "\"goal\"" ws ":" ws "\"" goal-prefix* goal-visible goal-char* "\""
+thought ::= "\"thought\"" ws ":" ws "\"" thought-first body${VISIBLE_THINK_CHARS - 1}
+goal ::= "\"goal\"" ws ":" ws "\"" goal-prefix* goal-visible goal-tail
 thought-first ::= visible | escaped-printable
 thought-char ::= [^\x00-\x1f"\\] | escaped-printable | "\\t"
 escaped-printable ::= "\\" ["\\/]
@@ -229,7 +237,10 @@ supplementary ::= "\\u" [dD] ([89aA] hex{2} | [bB] ([0-35-9a-fA-F] hex | "4" [1-
                 | "\\u" [dD] [bB] "40" "\\u" [dD] ([d-fD-F] hex{2} | [cC] [89a-fA-F] hex)
 goal-char ::= [^\x00-\x1f"\\] | "\\" ["\\/bfnrt] | unicode-escape
 unicode-escape ::= "\\u" hex{4}
-hex ::= [0-9a-fA-F]`,
+hex ::= [0-9a-fA-F]
+${thoughtBodyRules.join("\n")}
+goal-tail ::= "\"" | [^\x00-\x1f"\\] goal-tail | "\\" ["\\/bfnrt] goal-tail | "\\u" hex hex hex hex goal-tail
+`,
   },
 };
 

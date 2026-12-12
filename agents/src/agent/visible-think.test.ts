@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { thinkRequestOptions } from "./agent.ts";
 import { readThinkingResult } from "./thinkturn.ts";
 import type { LlmResult } from "./llm.ts";
@@ -19,7 +20,9 @@ test("only shared visible, goal-only thinking turns constrain the response durin
   const format = opts.extra?.response_format as {type: string; format: {type: string; grammar: string}};
   assert.equal(format.type, "structural_tag");
   assert.equal(format.format.type, "grammar");
-  assert.match(format.format.grammar, /thought-char\{0,299\}/);
+  // The exact encoding was compared token by token on both model vocabularies.
+  assert.equal(createHash("sha256").update(format.format.grammar).digest("hex"),
+    "93db0008969e12a0de1701304464724fcc94287d17973d2150dcaf04fb58ae11");
   assert.deepEqual(opts.extra?.chat_template_kwargs, {enable_thinking: false});
   assert.equal(opts.strictTraceEnvelope, true);
   assert.equal(opts.noFallback, true);
