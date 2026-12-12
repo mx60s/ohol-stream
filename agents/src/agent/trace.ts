@@ -24,11 +24,11 @@ Over many years, you'll begin to forget things. If something can be useful for y
 /** TRACE_THOUGHT=arg: the system prompt's sentence about the thought, when the thought is an argument of every tool */
 export const TRACE_SYSTEM_THOUGHT_ARG = TRACE_SYSTEM.replace("You may write one short thought before the call.", 'You may give one short thought in the call\'s "thought".');
 
-/**
- * TRACE_THOUGHT=required: the system prompt without the sentence that makes the thought optional (the grammar requires
- * the thought, so "You may" would be untrue). The sentences around it are unchanged, one space between them.
- */
-export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(" You may write one short thought before the call.", "");
+/** Required thoughts share the ordinary decision grammar. Tell the player how to finish the line before the call. */
+export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(
+  "You may write one short thought before the call.",
+  "Before the call, write your thought in one short, complete sentence.",
+);
 
 /** the system prompt for a TRACE_THOUGHT value: text (the default) = TRACE_SYSTEM, unchanged */
 export function traceSystem(thought: string | undefined): string {

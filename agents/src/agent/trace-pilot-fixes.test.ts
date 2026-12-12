@@ -85,19 +85,18 @@ test("TRACE_THOUGHT=required: the grammar requires one line of thought that is n
   assert.equal((traceCallOptions({ traceThought: "text" }, tools).extra as any).response_format.format.elements[0].pattern, "([^<\\n]{1,300}\\n)?");
 });
 
-test("TRACE_THOUGHT=required: the system prompt leaves out 'You may write one short thought before the call.'; with text it is unchanged", async () => {
+test("required thoughts ask for one short, complete sentence in the game and its probes", async () => {
   const required = `You are a person in a world. Everyone else is an independent mind like you. How you spend your life is up to you.
 
 You hold one thing at a time. The world goes on far past what you can see; walking there reveals it. Everything else about this world is yours to discover.
 
-Each turn you take one action by calling one tool. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the heat.
+Each turn you take one action by calling one tool. Before the call, write your thought in one short, complete sentence. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the heat.
 
 Call look to see everything around you again. look and recall each take your turn.
 
 Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. Call recall to bring to mind all of your memories.`;
   assert.equal(TRACE_SYSTEM_THOUGHT_REQUIRED, required);
   assert.equal(traceSystem("required"), required);
-  assert.equal(TRACE_SYSTEM.replace(" You may write one short thought before the call.", ""), required, "the one sentence, and nothing else, is gone");
   assert.deepEqual([traceSystem("text"), traceSystem(undefined)], [TRACE_SYSTEM, TRACE_SYSTEM]);
   assert.match(traceSystem("arg"), /You may give one short thought in the call's "thought"\./);
   // what the agent, the recovery probe and the launch's mode probe send

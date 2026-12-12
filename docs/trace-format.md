@@ -642,11 +642,9 @@ applies from the first token.
   back without a thought all the same (a server that ignored the grammar), the reply is not used and does not join
   the conversation: the turn is lost like any unreadable reply, and her next message says
   `Nothing happened: your reply had no thought. Write one short thought, then call one tool.` The recovery probe and
-  the launch's mode probe count such a reply as a failure. With this value the system prompt leaves out one sentence,
-  "You may write one short thought before the call.", because the thought is no longer optional; its third paragraph
-  then begins "Each turn you take one action by calling one tool. After each action you are told what it did ...".
-  Nothing else in the prompt differs, and with `text` it is the prompt of section 1, unchanged
-  (`TRACE_SYSTEM_THOUGHT_REQUIRED` and `traceSystem` in `trace.ts`). The thinking call, the recovery probe and the mode
+  the launch's mode probe count such a reply as a failure. In required mode the shared system prompt says
+  "Before the call, write your thought in one short, complete sentence." The 300-character limit still protects the
+  tool call if the model writes a long thought. The thinking call, the recovery probe and the mode
   probe send the same prompt as the decisions. `TRACE_THOUGHT` is in the resume check, so a run cannot be resumed
   under the other prompt; each `llm.jsonl` line names the prompt it was sent with by its sha, as before. Not with
   `TRACE_WIRE=native`, which sends no grammar: the settings check refuses the pair.
