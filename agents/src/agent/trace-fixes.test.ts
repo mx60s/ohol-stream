@@ -409,6 +409,42 @@ test("go: one call walks at most 20 tiles and says how far is left", async () =>
   assert.doesNotMatch(R.calls.at(-1)!.messages.map((m) => m.content).join("\n"), /same thing/, "walking on is not a repeat that changed nothing");
 });
 
+test("a blocked one-tile compass walk says the player stayed put and counts toward the repeat guard", async () => {
+  // SERAPHINA SIRGO, round 1012: the adjacent Bald Cypress Tree was exactly one tile north.
+  const R = traceRig({
+    gd, players: [{ id: 1, x: -311, y: 472, age: 54.45, held: 0, female: true }],
+    tiles: [[-311, 473, "Bald Cypress Tree"]], food: 0, setup: g => { g.cap = 10; },
+    decisions: [...Array(4).fill(call("go", { target: "north" })), call("look")], over: { traceRepeatGuard: true },
+  });
+  R.A.lastReflexGameS = R.A.gameTimeNow();
+  await R.until(() => R.calls.length >= 5);
+  const stays = "You stayed at (-311, 472). The Bald Cypress Tree at (-311, 473) blocked your walk north.";
+  for (const i of [1, 2, 3]) assert.equal(body(R, i).split("\n")[0], stays);
+  const walks = R.events.filter(e => e.data?.action?.type === "go");
+  assert.equal(walks.length, 3);
+  for (const walk of walks) {
+    assert.deepEqual(walk.data.from, [-311, 472]);
+    assert.deepEqual(walk.data.from, walk.data.to);
+    assert.match(walk.text, /blocks walking; you're next to it/);
+  }
+  assert.ok(R.events.some(e => e.data?.repeatSuppressed && e.data.tool === "go" && e.data.consecutive === 4));
+});
+
+test("a child's partial compass walk reports actual displacement and the blocked goal; a named approach reports arrival", async () => {
+  // LIA LAGRO, round 1075: she asked for four tiles north and reached the third.
+  const R = traceRig({
+    gd, players: [{ id: 1, x: -281, y: 485, age: 8.08, held: gd.idByName("Flint Chip")!, female: true }],
+    food: 9, setup: g => {
+      g.cap = 12;
+      g.setTile(-281, 489, [...gd.objects.keys()].find(id => gd.name(id) === "Lombardy Poplar Tree (with branch)")!);
+    },
+    decisions: [call("go", { target: "4 tiles north", x: -281, y: 485 }), call("go", { target: "Lombardy Poplar Tree" }), call("look")],
+  });
+  await R.until(() => R.calls.length >= 3);
+  assert.equal(body(R, 1).split("\n")[0], "You walked 3 tiles from (-281, 485) to (-281, 488). The Lombardy Poplar Tree with a branch at (-281, 489) blocked your walk north.");
+  assert.equal(body(R, 2).split("\n")[0], "You are already next to the Lombardy Poplar Tree with a branch.");
+});
+
 test("go: arriving next to a thing that cannot be walked on is an arrival; a stop says how far she got, why, and what is left", () => {
   const go = { action: { type: "go" } };
   assert.equal(resultText('go "Canada Goose Pond"', "the Canada Goose Pond with Egg at (-312,480) blocks walking; you're next to it at (-311,480)", { ...go, from: [-304, 472], to: [-311, 480], reached: "the Canada Goose Pond with Egg", goal: [-312, 480] }),

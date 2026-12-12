@@ -1068,10 +1068,18 @@ export function resultText(label: string, raw: string, c: ResultCtx = {}): strin
       if (c.reached && c.to && !c.carriedBy) return pre + (walk ? `${walk.replace(/ to \(-?\d+, -?\d+\)$/, "")} to ${c.reached}${c.reachedNow ? "," : ""} at (${c.to[0]}, ${c.to[1]}).` : `You are already at ${c.reached}.`) + now + passed;
       return pre + (walk ? `${walk}.` : "You are already there.") + passed;
     }
-    // a thing that cannot be walked on: she arrives next to it
+    // Reaching a named object means standing next to it. A compass walk instead asked to reach the tile itself.
     if ((m = /^the ([\s\S]*?) at \((-?\d+),(-?\d+)\) blocks walking; you're next to it/.exec(raw))) {
       const thing = shownName(m[1]);
       if (c.carriedBy) return `${pre}${walk || "You stayed where you are"}. You are next to the ${thing}.${passed}`;
+      if (c.from && c.to && c.action?.target) {
+        const dest = compassDestination(c.from, c.action.target);
+        if (Array.isArray(dest)) {
+          const at = `(${c.to[0]}, ${c.to[1]})`;
+          const movement = n ? `You walked ${tiles(n)} from (${c.from[0]}, ${c.from[1]}) to ${at}.` : `You stayed at ${at}.`;
+          return `${pre}${movement} The ${thing} at (${m[2]}, ${m[3]}) blocked your walk ${compass(c.from, dest)}.${passed}`;
+        }
+      }
       return pre + (n && c.to ? `You walked ${tiles(n)} to the ${thing}. You are next to it, at (${c.to[0]}, ${c.to[1]}).` : `You are already next to the ${thing}.`) + passed;
     }
     // (she could not get next to such a thing: the reason that follows is told like any unfinished walk)
