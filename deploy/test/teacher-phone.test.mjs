@@ -124,22 +124,27 @@ test('overnight links stay pinned to their colony and archived pages cannot stop
   const base=await mkdtemp(path.join(os.tmpdir(),'night-colony-'));
   t.after(()=>rm(base,{recursive:true,force:true}));
   const names=['dinner','lineage','pilot-qwen397b-teacher-matched-20261211','pilot-qwen397b-teacher-sentence-20261212',
-    'pilot-qwen397b-teacher-sentence-20261212-attempt-2','pilot-qwen32b-adapter-sentence-20261212'];
-  const [dinner,lineage,matched,teacher,retry,student]=names.map(n=>path.join(base,n));
-  for(const dir of [dinner,lineage,matched,teacher,retry]) {
+    'pilot-qwen397b-teacher-sentence-20261212-attempt-2','pilot-qwen32b-adapter-sentence-20261212','pilot-qwen32b-adapter-sentence-20261212-attempt-2'];
+  const [dinner,lineage,matched,teacher,retry,firstStudent,student]=names.map(n=>path.join(base,n));
+  for(const dir of [dinner,lineage,matched,teacher,retry,firstStudent]) {
     await mkdir(path.join(dir,'lifecycle'),{recursive:true});
     await writeFile(path.join(dir,'lifecycle/finished.json'),JSON.stringify({reason:'owner-stop'}));
   }
   const key=randomBytes(32).toString('base64url'); await writeFile(path.join(dinner,'phone-token'),key);
-  const {request}=await startViewer(t,student,dinner,lineage,{PILOT_COLLECTION:'sentence-student',PILOT_ATTEMPT:'1'});
+  const {request}=await startViewer(t,student,dinner,lineage,{PILOT_COLLECTION:'sentence-student',PILOT_ATTEMPT:'2'});
+  const deadline='2026-12-12T22:30:00.000Z';
+  await writeFile(path.join(student,'lifecycle/started.json'),JSON.stringify({deadline,maxRounds:0}));
   const auth=await request('/session',{method:'POST',headers:{Authorization:'Bearer '+key}});
   const headers={Cookie:auth.headers.get('set-cookie').split(';')[0],'X-Confirm-Colony-Stop':'yes'};
-  const page=await (await request('/logs?colony=sentence-student-1',{headers})).text();
-  assert.match(page,/data-current-key="sentence-student-1"/);
-  for(const [key,dir] of [['matched',matched],['sentence-teacher-1',teacher],['sentence-teacher-2',retry],['sentence-student-1',student],['current',student]]) {
+  const page=await (await request('/logs?colony=sentence-student-2',{headers})).text();
+  assert.match(page,/data-current-key="sentence-student-2"/);
+  assert.match(page,/<option value="sentence-student-2">32B student · hunger assistance<\/option>/);
+  for(const [key,dir] of [['matched',matched],['sentence-teacher-1',teacher],['sentence-teacher-2',retry],['sentence-student-1',firstStudent],['sentence-student-2',student],['current',student]]) {
     const status=await (await request('/pilot/status?colony='+key,{headers})).json();assert.equal(status.collectionId,path.basename(dir));
-    if(key!=='sentence-student-1') assert.equal((await request('/pilot/stop?colony='+key,{method:'POST',headers})).status,409);
+    if(key==='sentence-student-2') assert.deepEqual([status.phase,status.deadline,status.maxRounds],['running',deadline,0]);
+    else assert.equal((await request('/pilot/stop?colony='+key,{method:'POST',headers})).status,409);
   }
   const entry=await (await request('/')).text();assert.match(entry,/"397b-matched":"matched"/);
-  assert.equal((await request('/pilot/stop?colony=sentence-student-1',{method:'POST',headers})).status,200);
+  assert.equal((await request('/pilot/stop?colony=sentence-student-2',{method:'POST',headers})).status,200);
+  await assert.rejects(readFile(path.join(firstStudent,'lifecycle/stop-request.json')),{code:'ENOENT'});
 });

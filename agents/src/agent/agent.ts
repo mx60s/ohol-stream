@@ -1878,6 +1878,25 @@ export class Agent implements TurnAgent<TurnPlan> {
     return speechLooksScrambled(world, sp.id, h.spoken ?? h.text, this.hooks.speechScrambled);
   }
 
+  /** What this player can do about critically low food on this decision. A source is on this player's own map. */
+  private traceHungerAdvice(world: World): { text: string; source?: { x: number; y: number; id: number } } | null {
+    const me = world.self!;
+    const { food, foodCapacity: capacity } = world;
+    if (!this.cfg.traceHungerAssist || capacity <= 0 || food >= capacity || world.currentAge(me) < BABY_AGE ||
+        (food > 3 && food > Math.floor(capacity / 4))) return null;
+    const need = food <= 3 ? "You are starving." : "You are very hungry.";
+    if (world.carrierOf(me)) return { text: `${need} Ask to be put down so you can get food.` };
+    if (this.gd.condition(me.held.id)) return { text: `${need} Your hands are taken by the ${this.gd.name(me.held.id)}. Ask for help getting food.` };
+    if (this.gd.isFood(me.held.id)) return { text: `${need} Use eat with no target now to eat the ${this.gd.name(me.held.id)} in your hands.` };
+    const body = this.body!;
+    const nearest = body.foodSources(20)[0];
+    if (nearest) {
+      const where = thingWhere(world.posOf(me), [nearest.x, nearest.y]);
+      return { text: `${need} Use eat with no target now. The nearest food you can pick by hand on your map is ${this.gd.name(nearest.id)} ${where}.`, source: nearest };
+    }
+    return { text: `${need} You know of no food you can pick by hand within 20 tiles. ${body.noFoodNext(20)}` };
+  }
+
   /**
    * The world message this decision answers: what her last action did, the notices due, what is new in view, what
    * happened meanwhile, a nudge if one is due, and the closing line of hands, food and heat. The first message of a
@@ -1901,7 +1920,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     const seen = world.seen.filter((e) => !this.traceTold.has(e));
     const alerts = consumed.map((s) => s.reason);
     const first = tr.opening == null;
-    const due = noticesDue(c, mem, { newLife: this.traceNew, alerts, heard, assignedSurnames: this.founderNamingMode(world), foreign: (h) => this.foreignSpeech(world, h) });
+    const hunger = this.traceHungerAdvice(world);
+    const skipAdultHunger = !!hunger || (this.cfg.traceHungerAssist && world.food >= world.foodCapacity);
+    const due = noticesDue(c, mem, { newLife: this.traceNew, alerts, heard, skipAdultHunger, assignedSurnames: this.founderNamingMode(world), foreign: (h) => this.foreignSpeech(world, h) });
     const notices = [...this.traceNotices, ...due.notices];
     const L: string[] = [];
     const goalLine = this.traceGoalLine(world);
@@ -1919,8 +1940,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     const mw = meanwhileText(c, { heard, seen: first ? [] : seen, alerts, othersActions: !!this.cfg.traceOthersActions, skip: due.skip, babies, told: tr.results.join("\n") });
     if (mw) L.push(mw);
     if (hint) L.push(hint);
+    if (hunger) L.push(hunger.text);
     const body = L.join("\n");
-    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine), keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters };
+    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, hunger?.text), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters };
   }
 
   /** "Your goal, set at 22: ..." for an opening message (the goal is not shown each turn); null without a goal */
@@ -1936,6 +1958,10 @@ export class Agent implements TurnAgent<TurnPlan> {
   private traceCommit(d: ReturnType<Agent["traceDraft"]>, call: TraceCall): number {
     const tr = this.trace!;
     const cut = commitTurn(tr, d.text, d.snap, call, { max: this.cfg.traceTurnsMax ?? 75, keep: this.cfg.traceTurnsKeep ?? 50, years: this.traceYears() });
+    if (d.foodShown) {
+      const { x, y, id } = d.foodShown;
+      this.world!.foodShown.set(`${x},${y}`, { x, y, id });
+    }
     tr.results = [];
     if (d.letters != null) tr.mem.speech = d.letters;
     tellNotices(tr.mem, d.notices);

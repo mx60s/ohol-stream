@@ -133,6 +133,77 @@ test("a baby is told it is hungry each time its food drops to 2 or lower, and a 
   assert.deepEqual(due(0, 1), ["You are starving: 0 of 5. Cry F so someone feeds you."]);
 });
 
+test("hunger assist reaches the first, incremental and compacted requests until the player eats", async () => {
+  const R = lena([call("look"), call("look"), call("look"), call("look"), call("eat"), call("look")], {
+    food: 5, over: { traceHungerAssist: true, traceTurnsMax: 2, traceTurnsKeep: 1 },
+  });
+  const decisions = () => R.lines.filter(l => typeof l.observation === "string" && l.trace);
+  await R.until(() => decisions().length >= 6, 30_000);
+  const rows = decisions().slice(0, 6);
+  assert.equal(rows.length, 6);
+  const advice = "You are very hungry. Use eat with no target now. The nearest food you can pick by hand on your map is Wild Onion (plant) 4 north-east.";
+  for (const [i, row] of rows.slice(0, 5).entries()) {
+    assert.equal(row.observation.split(advice).length - 1, 1);
+    assert.equal(row.observation, body(R, i));
+    assert.match(row.observation, /Food: 5 of 20\./);
+  }
+  assert.ok(rows[4].trace.cuts >= 1);
+  assert.ok(rows[4].messages[1].content.includes(advice), "the rebuilt opening retains the advice at that historical point");
+  assert.match(rows[5].observation, /ate a Wild Onion/);
+  assert.doesNotMatch(rows[5].observation, /Use eat with no target|Eat now/);
+  assert.ok(R.game.world.foodShown.has("4,3"), "a named source can be remembered when out of range");
+});
+
+test("hunger assist uses the current ability to eat, including hand, age, capacity and carrying", (t) => {
+  const R = lena([], { over: { traceHungerAssist: true } });
+  const w = R.game.world, me = w.self!;
+  const scan = t.mock.method(R.A.body, "foodSources");
+  const draft = (food: number, cap: number, alerts: string[] = []): string => {
+    Object.assign(w, { food, foodCapacity: cap });
+    return R.A.traceDraft(w, alerts.map(reason => ({ reason })), null).text;
+  };
+  const alert = ["you are STARVING (3/8)"];
+  Object.assign(me, { age: 3, ageRate: 0 });
+  me.held.id = gd.idByName("Gooseberry")!;
+  assert.match(draft(3, 8, alert), /You are starving\. Use eat with no target now to eat the Gooseberry in your hands\./);
+  assert.doesNotMatch(draft(3, 8, alert), /Eat now\.|you are STARVING \(/);
+  assert.doesNotMatch(draft(4, 8), /Use eat|You are starving\.|You are very hungry\./);
+  assert.doesNotMatch(draft(3, 3, alert), /[Ss]tarving|Use eat|Eat now/);
+  assert.doesNotMatch(draft(0, 0, alert), /[Ss]tarving|Use eat|Eat now/);
+  me.held.id = gd.idByName("Hog Cut")!;
+  assert.match(draft(3, 8), /Your hands are taken by the Hog Cut\. Ask for help getting food\./);
+  me.held.id = 0;
+  w.players.get(4)!.held.id = -me.id;
+  assert.match(draft(3, 8), /Ask to be put down so you can get food\./);
+  w.players.get(4)!.held.id = 0;
+  me.age = 2.999;
+  assert.match(draft(1, 8), /Cry F so someone feeds you\./);
+  assert.doesNotMatch(draft(1, 8), /Use eat|within 20 tiles/);
+  assert.equal(scan.mock.callCount(), 0, "ineligible players, held meals and physical restrictions do not scan the map");
+  me.age = 3;
+  assert.match(draft(4, 17), /You are very hungry\. Use eat with no target now/);
+  assert.doesNotMatch(draft(5, 17), /Use eat/);
+  R.A.cfg.traceHungerAssist = false;
+  assert.doesNotMatch(draft(3, 8), /You are starving|Use eat/);
+  assert.match(draft(3, 8, alert), /You are starving: 3 of 8\. Eat now\./);
+  assert.equal(scan.mock.callCount(), 1);
+});
+
+test("hunger assist limits targetless eat to 20 tiles and uses the player's own previous sighting beyond that", () => {
+  const R = lena([], { tiles: [[20, 0, "Wild Gooseberry Bush"]], food: 4, over: { traceHungerAssist: true } });
+  const w = R.game.world, me = w.self!;
+  const draft = () => R.A.traceDraft(w, [], null);
+  const near = draft();
+  assert.match(near.text, /Use eat with no target now\..*Wild Gooseberry Bush 20 east\./);
+  me.x = -1;
+  assert.match(draft().text, /You know of no food you can pick by hand within 20 tiles\. Walk further to see new ground/);
+  assert.doesNotMatch(draft().text, /You saw a Wild Gooseberry Bush|Use eat with no target/);
+  me.x = 0;
+  R.A.traceCommit(near, { name: "look", args: {}, thought: "" });
+  me.x = -1;
+  assert.match(draft().text, /within 20 tiles\. You saw a Wild Gooseberry Bush at \(20,0\), 21 tiles away, earlier \(it may have changed since\)/);
+});
+
 // --- 2. her own child by the words the look uses
 
 test("'your baby', 'my baby', 'baby', 'my daughter' pick out her own child; several are listed; a named child shows her name", async () => {

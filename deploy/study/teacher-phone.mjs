@@ -34,7 +34,7 @@ if (night) {
       const attempt=name===first.id ? '1' : (new RegExp('^'+first.id+'-attempt-([1-9]\\d?)$')).exec(name)?.[1];
       if (!attempt) continue;
       const previousKey=key+'-'+attempt;
-      if (previousKey!==currentKey) choices.set(previousKey,{state:collection(path.join(parent,name)),label:first.name+' · run '+attempt});
+      if (previousKey!==currentKey) choices.set(previousKey,{state:collection(path.join(parent,name)),label:nightColony(key,attempt).name+' · run '+attempt});
     }
   }
   const firstMatched='pilot-qwen397b-teacher-matched-20261211';
@@ -63,7 +63,8 @@ const options=[...choices].map(([key,c])=>'<option value="'+key+'">'+c.label+'</
 const html = template.replace('data-dinner-archive="false"','data-dinner-archive="'+Boolean(archive)+'" data-current-key="'+currentKey+'"')
   .replace(/<option value="current">Longer run<\/option>\s*<option value="dinner">Original 300 rounds<\/option>/,options)
   .replaceAll('397B colony',night ? 'Colony pilot' : '397B colony');
-const entry = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>397B colony</title><style>html{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-serif;max-width:38em;margin:15vh auto;padding:0 22px}h1{font-size:1.5em}</style><h1>397B colony</h1><p id="message">Opening the private turn log…</p><script>
+const entryTitle = night ? 'Colony pilot' : '397B colony';
+const entry = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${entryTitle}</title><style>html{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-serif;max-width:38em;margin:15vh auto;padding:0 22px}h1{font-size:1.5em}</style><h1>${entryTitle}</h1><p id="message">Opening the private turn log…</p><script>
 (async () => {
   const key = location.hash.slice(1);
   const message = document.getElementById('message');

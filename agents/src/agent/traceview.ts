@@ -469,8 +469,8 @@ export function identityText(c: ViewCtx): string {
 }
 
 /** who she is, her goal if she has one, and one look, with the closing line: the body of an opening message */
-export function snapText(c: ViewCtx, goalLine: string | null = null): string {
-  return `${identityText(c)}\n${goalLine ? `${goalLine}\n` : ""}${lookText(c)}\n\n${statusLine(c)}`;
+export function snapText(c: ViewCtx, goalLine: string | null = null, hungerAdvice?: string): string {
+  return `${identityText(c)}\n${goalLine ? `${goalLine}\n` : ""}${lookText(c)}${hungerAdvice ? `\n${hungerAdvice}` : ""}\n\n${statusLine(c)}`;
 }
 
 // --- what is new in view
@@ -1437,6 +1437,8 @@ export interface NoticeInput {
   newLife: boolean;
   /** the reasons of the salient events since her last message */
   alerts: readonly string[];
+  /** This observation gives current hunger advice, or the player is already full. */
+  skipAdultHunger?: boolean;
   heard: readonly Heard[];
   /** was this heard line in a language she does not understand */
   foreign: (h: Heard) => boolean;
@@ -1534,7 +1536,7 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
     if (dropped && fcap > 0 && food <= BABY_FEEDING_LEVEL && !nurses(w, w.carrierOf(me))) out.push({ key: "", text: food <= 1 ? NOTICE.starving(food, fcap, true) : NOTICE.hungry(food, fcap, true) });
     // fed: said once, so a baby that was told to cry F knows it can stop
     if (mem.food != null && mem.food <= BABY_FEEDING_LEVEL && food > BABY_FEEDING_LEVEL) out.push({ key: "", text: NOTICE.babyFed(food, fcap) });
-  } else if (hungry && fcap > 0) {
+  } else if (hungry && fcap > 0 && !i.skipAdultHunger) {
     if (food <= 3) out.push({ key: "", text: NOTICE.starving(food, fcap, false) });
     else if (food <= Math.floor(fcap * 0.25)) out.push({ key: "", text: NOTICE.veryHungry(food, fcap, false) });
     else if (food <= Math.floor(fcap * 0.5)) out.push({ key: "", text: NOTICE.hungry(food, fcap, false) });

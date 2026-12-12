@@ -618,6 +618,8 @@ export const config = {
   traceSingleSentence: env.TRACE_SINGLE_SENTENCE === "1",
   /** Intercept a fourth consecutive identical trace call after three outcomes that made no progress. */
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",
+  /** Include a current food suggestion at every critically hungry decision from age three. */
+  traceHungerAssist: env.TRACE_HUNGER_ASSIST === "1",
   traceTurnsMax: Math.max(2, Math.floor(num("TRACE_TURNS_MAX", 75))),
   traceTurnsKeep: Math.max(1, Math.floor(num("TRACE_TURNS_KEEP", 50))),
   traceOthersActions: env.TRACE_OTHERS_ACTIONS === "1",
@@ -851,6 +853,8 @@ export type Config = typeof config;
   }
   if (env.TRACE_REPEAT_GUARD && !["0", "1"].includes(env.TRACE_REPEAT_GUARD)) problems.push("TRACE_REPEAT_GUARD must be 0 or 1");
   if (config.traceRepeatGuard && !config.traceFormat) problems.push("TRACE_REPEAT_GUARD=1 requires TRACE_FORMAT=1");
+  if (env.TRACE_HUNGER_ASSIST && !["0", "1"].includes(env.TRACE_HUNGER_ASSIST)) problems.push("TRACE_HUNGER_ASSIST must be 0 or 1");
+  if (config.traceHungerAssist && !config.traceFormat) problems.push("TRACE_HUNGER_ASSIST=1 requires TRACE_FORMAT=1");
   if (config.traceFormat) {
     if (!config.exclusiveActions) problems.push("TRACE_FORMAT=1 requires EXCLUSIVE_ACTIONS=1");
     if (env.PERSON_NAMES !== "1") problems.push("TRACE_FORMAT=1 requires PERSON_NAMES=1");

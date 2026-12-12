@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {collectionTarget, founderOutcome} from '../study/teacher-collection-target.mjs';
 import {nightColony, nightSettings} from '../study/teacher-night-colony.mjs';
+import {playDeadline, stopReason} from '../study/teacher-pilot.mjs';
 
 test('teacher completes after a third-generation child is weaned, older founders have data, and all three generations made decisions', t=>{
   const log=fs.mkdtempSync(path.join(os.tmpdir(),'night-target-'));t.after(()=>fs.rmSync(log,{recursive:true,force:true}));
@@ -31,4 +32,21 @@ test('subsequent attempts get a fresh world and active model routes',()=>{
   assert.equal(nightSettings(student).LLM_SIDE_MODEL,'base');
   assert.equal(nightSettings(teacher).LLM_MODEL,'qwen397b-matched');
   assert.throws(()=>nightColony('sentence-teacher','../1'));
+});
+
+test('the hunger pilot runs from the game start for two hours and can end when the colony dies or the owner stops it',()=>{
+  const pilot=nightColony('sentence-student','2'), original=nightColony('sentence-student','1');
+  assert.equal(nightSettings(pilot).TRACE_HUNGER_ASSIST,'1');
+  assert.equal(nightSettings(pilot).MAX_WORLD_TURNS,'0');
+  assert.equal(nightSettings(original).TRACE_HUNGER_ASSIST,undefined);
+  assert.equal(nightSettings(nightColony('sentence-teacher','2')).TRACE_HUNGER_ASSIST,undefined);
+  assert.equal(original.playMinutes,undefined);
+  const start=17_000, leaseEnd=start+9_000_000, deadline=playDeadline(leaseEnd,start,pilot.playMinutes);
+  assert.equal(deadline,start+7_200_000);
+  assert.equal(playDeadline(start+6_000_000,start,pilot.playMinutes),start+6_000_000-45_000);
+  const status={round:6000,maxRounds:Number(nightSettings(pilot).MAX_WORLD_TURNS),now:deadline-1,deadline};
+  assert.equal(stopReason(status),null);
+  assert.equal(stopReason({...status,extinct:true}),'colony-extinct');
+  assert.equal(stopReason({...status,requestedStop:true}),'owner-stop');
+  assert.equal(stopReason({...status,now:deadline}),'time-limit');
 });

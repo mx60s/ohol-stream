@@ -10,7 +10,9 @@ export function nightColony(key, attempt = '1') {
   if (!spec) return null;
   if (!/^[1-9]\d?$/.test(attempt)) throw Error('Pilot attempt must be an integer from 1 through 99');
   const runId = spec.id + (attempt === '1' ? '' : '-attempt-' + attempt);
-  return {...spec,key,attempt,runId,root:path.join('/data',runId)};
+  const hungerPilot = key === 'sentence-student' && attempt === '2';
+  return {...spec,key,attempt,runId,root:path.join('/data',runId),
+    ...(hungerPilot ? {name:'32B student · hunger assistance',playMinutes:120} : {})};
 }
 
 export function nightSettings(colony) {
@@ -18,5 +20,6 @@ export function nightSettings(colony) {
   return {RUN_ID:colony.runId,RUN_LABEL:colony.name + ' · single-sentence thoughts',DATA_DIR:colony.root,
     WORLD_DIR:path.join(colony.root,'world'),LOG_DIR:logs,MONITOR_LOG_LINK:logs+'/{logPath}',
     MONITOR_PAUSE_COMMAND:'touch '+logs+'/research/pause.flag',MONITOR_RESUME_COMMAND:'rm '+logs+'/research/pause.flag',
-    LLM_MODEL:colony.model,LLM_MODEL_NAME:colony.modelName,LLM_SIDE_MODEL:colony.side};
+    LLM_MODEL:colony.model,LLM_MODEL_NAME:colony.modelName,LLM_SIDE_MODEL:colony.side,
+    ...(colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {})};
 }

@@ -38,7 +38,10 @@ for (const filename of settingsFiles) {
 }
 if (night) {
   const overrides = nightSettings(night);
-  for (const name of Object.keys(overrides)) if (!teacherOverrides.has(name)) throw Error('Night colony overrides a game or decision setting: '+name);
+  for (const name of Object.keys(overrides)) {
+    if (!teacherOverrides.has(name) && !(night.playMinutes && name === 'TRACE_HUNGER_ASSIST'))
+      throw Error('Night colony overrides a game or decision setting: '+name);
+  }
   Object.assign(settings,overrides);
   digest.update(JSON.stringify(overrides));
 }
@@ -87,11 +90,16 @@ export function stopReason({ now, deadline, requestedStop, interrupted, gatewayE
   if (maxCostUsd > 0 && bookedUsd >= maxCostUsd) return 'spend-limit';
   if (halted) return 'game-halted';
   if (target) return 'collection-target';
-  if (round >= maxRounds) return 'round-limit';
+  if (maxRounds > 0 && round >= maxRounds) return 'round-limit';
   if (extinct) return 'colony-extinct';
   if (now >= deadline) return 'time-limit';
   if (gameExit) return 'game-exited';
   return null;
+}
+// The hosted lease reserves shutdown time. A timed pilot counts from the game ledger's start, after model preflight.
+export function playDeadline(leaseEnd, startedAt, playMinutes) {
+  const latest = leaseEnd - 45_000;
+  return playMinutes && Number.isFinite(startedAt) ? Math.min(latest, startedAt + playMinutes * 60_000) : latest;
 }
 function bookedSpend(file) {
   let raw;
@@ -162,7 +170,8 @@ function start(id) {
   save('checking',{at:iso(started),commit:id.commit},true);
   let verified;
   try {
-    if (!process.env.TEACHER_BASE_URL || !Number.isFinite(deadline) || deadline<started+180_000) throw Error('teacher route or sufficient remaining lease time is missing');
+    const minimumRun = night?.playMinutes ? night.playMinutes * 60_000 + 45_000 : 180_000;
+    if (!process.env.TEACHER_BASE_URL || !Number.isFinite(deadline) || deadline<started+minimumRun) throw Error('teacher route or sufficient remaining lease time is missing');
     if (!fs.readFileSync(settings.LLM_API_KEY_FILE, 'utf8').trim() || !fs.readFileSync(settings.CONTROL_TOKEN_FILE, 'utf8').trim())
       throw Error('teacher or game control key is empty');
     const proof = execFileSync(process.execPath, [path.join(repo,'agents/node_modules/tsx/dist/cli.mjs'),path.join(study,'teacher-turn-probe.mts')], {
@@ -272,11 +281,11 @@ async function main() {
     }
     if (matched && !interrupted && !phone.ended && !has('finished') && has('release')) {
       const released = load(path.join(life, 'release.json')), end = Date.parse(released.deadline);
-      let game, reason, details = null;
+      let game, reason, details = null, gameStartedAt = null;
       try {
         if (released.verification?.ok !== true || released.verification?.model !== settings.LLM_MODEL || released.verification?.endpoint !== settings.LLM_BASE_URL || released.settingsSha256 !== settingsHash || released.commit !== id.commit || !canStart(folder, collectionId))
           throw Error('release identity or fresh-world check failed');
-        save('started', released, true);
+        save('started', night?.playMinutes ? {...released,deadline:null} : released, true);
         if (!Number.isFinite(end) || Date.now() >= end - 45_000) throw Error('booking expired before launch');
         const env = worldEnv(id);
         if (!has('stop-request') && !interrupted && !phone.ended)
@@ -285,17 +294,22 @@ async function main() {
         while (!reason) {
           const rec = current(), round = load(path.join(research, 'turn-state.json'))?.n ?? 0;
           if (rec && !isOurRun(rec.runId)) throw Error('unexpected game identity');
+          if (night?.playMinutes && gameStartedAt === null && Number.isFinite(rec?.startedAt)) {
+            gameStartedAt = rec.startedAt;
+            save('started',{...released,at:iso(gameStartedAt),preflightAt:released.at,
+              deadline:iso(playDeadline(end,gameStartedAt,night.playMinutes)),leaseDeadline:released.deadline});
+          }
           if (Date.now() >= nextSpendCheck) {
             bookedUsd = bookedSpend(path.join(research, 'spend.jsonl'));
             nextSpendCheck = Date.now() + 4_000;
           }
-          if (rec && Date.now()>=nextTargetCheck) {
+          if (!night?.playMinutes && rec && Date.now()>=nextTargetCheck) {
             const clock=path.join(settings.WORLD_DIR,'mtsClockGame.txt');
             if (fs.existsSync(clock)) target=collectionTarget(settings.LOG_DIR,rec.runId,Number(fs.readFileSync(clock,'utf8')), night?.key, Number(settings.INITIAL_EVES));
             if (target) save('collection-target',target);
             nextTargetCheck=Date.now()+15_000;
           }
-          reason = stopReason({ now: Date.now(), deadline: end - 45_000, requestedStop: has('stop-request'), interrupted,
+          reason = stopReason({ now: Date.now(), deadline: playDeadline(end,gameStartedAt,night?.playMinutes), requestedStop: has('stop-request'), interrupted,
             gatewayExit: phone.ended, gameExit: game?.ended, halted: rec?.halted, target, round, maxRounds: id.maxRounds,
             contractError: rec?.eventsDir && fs.existsSync(path.join(rec.eventsDir,'trace-contract-errors.jsonl')),
             bookedUsd, maxCostUsd: id.stopAtCostUsd, extinct: extinction(rec?.eventsDir, settings.LOG_DIR, rec?.runId) });
@@ -303,7 +317,8 @@ async function main() {
         }
       } catch (e) { reason = 'launch-or-supervision-error'; details = e.message; console.error(details); }
       const rec = current();
-      const terminal = { ...id, runId: rec?.runId ?? null, at: iso(), reason, details, deadline: released.deadline };
+      const terminal = { ...id, runId: rec?.runId ?? null, at: iso(), reason, details,
+        deadline: night?.playMinutes ? iso(playDeadline(end,gameStartedAt,night.playMinutes)) : released.deadline };
       save('terminal', terminal);
       await stopGame(game, rec, end);
       save('finished', { ...terminal, stoppedAt: iso(), gameExit: game?.exit ?? null });
