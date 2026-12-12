@@ -5,7 +5,7 @@
 import type { Connection } from "../protocol/connection.ts";
 import type { TurnLink } from "../turnclock.ts";
 import type { ObjStack } from "../protocol/types.ts";
-import type { TriedNothing, World } from "./world.ts";
+import type { FoodSighting, TriedNothing, World } from "./world.ts";
 import { withArticle, type GameData } from "./gameData.ts";
 import { COMMANDS, EMOTES } from "../agent/reply.ts";
 import { OBS_LEGACY } from "../config.ts";
@@ -1286,25 +1286,43 @@ export function handFood(gd: GameData, id: number): number {
   return 0;
 }
 
+/** The same food's current id, zero for a known change, or undefined if the player's map cannot confirm the sighting. */
+export function foodAtSighting(w: World, gd: GameData, sighting: FoodSighting): number | undefined {
+  const cell = w.cell(sighting.x, sighting.y);
+  if (!cell || (sighting.seenAt !== undefined && cell.t < sighting.seenAt)) return undefined;
+  const id = cell.obj.id;
+  return id > 0 && gd.base(id) === gd.base(sighting.id) && handFood(gd, id) ? id : 0;
+}
+
 /**
  * RESULT_HINTS: the next step when no hand-pickable food is within `maxDist`: the nearest food this character was shown
  * in one of its observations this life (World.foodShown; still there as far as its map knows, which may have changed
  * since), then walking on. Only food picked by hand is meant: other food may need tools or cooking.
  */
 export function noFoodNextStep(w: World, gd: GameData, pos: [number, number], maxDist: number): string {
-  let best: { x: number; y: number; d: number; id: number } | null = null;
+  return rememberedFoodHint(w, gd, pos, maxDist, "latest-map").text;
+}
+
+/** Normal hints name the latest food at a remembered tile. A walk to an earlier sighting needs that original food. */
+export function rememberedFoodHint(w: World, gd: GameData, pos: [number, number], maxDist: number, mode: "latest-map" | "original-sighting"): { text: string; sighting?: FoodSighting } {
+  let best: FoodSighting | undefined;
+  let nearest = Infinity;
   for (const f of w.foodShown.values()) {
-    const now = w.cell(f.x, f.y);
-    // the map knows it is gone (picked bare, eaten): not food any more
-    const id = now ? now.obj.id : f.id;
-    if (!id || !handFood(gd, id)) continue;
     const d = Math.max(Math.abs(f.x - pos[0]), Math.abs(f.y - pos[1]));
-    if (d <= maxDist) continue;
-    if (!best || d < best.d) best = { x: f.x, y: f.y, d, id };
+    if (d <= maxDist || d >= nearest) continue;
+    let source = f;
+    if (mode === "latest-map") {
+      const cell = w.cell(f.x, f.y);
+      if (cell) source = { x: f.x, y: f.y, id: cell.obj.id, seenAt: cell.t };
+    } else if (foodAtSighting(w, gd, f) === 0) continue;
+    if (!source.id || !handFood(gd, source.id)) continue;
+    best = source;
+    nearest = d;
   }
   const walk = "Walk further to see new ground; different terrain has different food.";
-  if (!best) return walk;
-  return `You saw ${withArticle(gd.name(best.id))} at (${best.x},${best.y}), ${best.d} tiles away, earlier (it may have changed since). Or walk further to see new ground; different terrain has different food.`;
+  if (!best) return { text: walk };
+  const text = `You saw ${withArticle(gd.name(best.id))} at (${best.x},${best.y}), ${nearest} tiles away, earlier (it may have changed since). Or walk further to see new ground; different terrain has different food.`;
+  return { text, sighting: best };
 }
 
 /** RESULT_HINTS: how an order is given, and who would get it */

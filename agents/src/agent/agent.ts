@@ -3,9 +3,9 @@
 
 import { Connection } from "../protocol/connection.ts";
 import { parseMessage } from "../protocol/messages.ts";
-import { World, GraveBook, EMOTE_WORDS, homesickNotice, type Heard, type Player, type SeenEvent, type TriedNothing } from "../game/world.ts";
-import { Body, handFood, sayLimit } from "../game/body.ts";
-import type { GameData } from "../game/gameData.ts";
+import { World, GraveBook, EMOTE_WORDS, homesickNotice, type FoodSighting, type Heard, type Player, type SeenEvent, type TriedNothing } from "../game/world.ts";
+import { Body, foodAtSighting, rememberedFoodHint, sayLimit } from "../game/body.ts";
+import { withArticle, type GameData } from "../game/gameData.ts";
 import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
 import { nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
@@ -307,8 +307,8 @@ interface ThinkJob {
 /** A decision waiting for the act window (turn clock): the parsed reply, or the starving reflex. */
 export type TurnPlan = { kind: "reflex" } | Decision;
 
-/** One hand-food tile this decision's world message actually named, with its relative location at the time. */
-type CuedFood = { x: number; y: number; id: number; where: string };
+/** The food this decision named, either on the player's map in reach or explicitly as an earlier sighting. */
+type CuedFood = FoodSighting & ({ kind: "nearby"; where: string } | { kind: "remembered"; where?: undefined });
 
 /** What the model said, parsed (or why it couldn't be). */
 type Decision =
@@ -1807,7 +1807,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const me = world.self!;
     const food = body.foodSources();
     // the food the observation names (its three nearest): what a later "no food here" hint may point back to
-    for (const f of food.slice(0, 3)) world.foodShown.set(`${f.x},${f.y}`, { x: f.x, y: f.y, id: f.id });
+    for (const f of food.slice(0, 3)) world.foodShown.set(`${f.x},${f.y}`, { x: f.x, y: f.y, id: f.id, seenAt: world.cell(f.x, f.y)?.t });
     let obs = buildObservation(world, this.gd, {
       recipeHints: this.cfg.recipeHints,
       obsTrims: this.cfg.obsTrims,
@@ -1895,9 +1895,11 @@ export class Agent implements TurnAgent<TurnPlan> {
     const nearest = body.foodSources(20)[0];
     if (nearest) {
       const where = thingWhere(world.posOf(me), [nearest.x, nearest.y]);
-      return { text: `${need} Use eat with no target now. The nearest food you can pick by hand on your map is ${this.gd.name(nearest.id)} ${where}.`, source: { x: nearest.x, y: nearest.y, id: nearest.id, where } };
+      const { x, y, id } = nearest;
+      return { text: `${need} Use eat with no target now. The nearest food you can pick by hand on your map is ${this.gd.name(id)} ${where}.`, source: { kind: "nearby", x, y, id, where, seenAt: world.cell(x, y)?.t } };
     }
-    return { text: `${need} You know of no food you can pick by hand within 20 tiles. ${body.noFoodNext(20)}` };
+    const next = rememberedFoodHint(world, this.gd, world.posOf(me), 20, "original-sighting");
+    return { text: `${need} You know of no food you can pick by hand within 20 tiles. ${next.text}`, source: next.sighting && { ...next.sighting, kind: "remembered" } };
   }
 
   /**
@@ -1961,9 +1963,9 @@ export class Agent implements TurnAgent<TurnPlan> {
   private traceCommit(d: ReturnType<Agent["traceDraft"]>, call: TraceCall): number {
     const tr = this.trace!;
     const cut = commitTurn(tr, d.text, d.snap, call, { max: this.cfg.traceTurnsMax ?? 75, keep: this.cfg.traceTurnsKeep ?? 50, years: this.traceYears() });
-    if (d.foodShown) {
-      const { x, y, id } = d.foodShown;
-      this.world!.foodShown.set(`${x},${y}`, { x, y, id });
+    if (d.foodShown?.kind === "nearby") {
+      const { x, y, id, seenAt } = d.foodShown;
+      this.world!.foodShown.set(`${x},${y}`, { x, y, id, seenAt });
     }
     tr.results = [];
     if (d.letters != null) tr.mem.speech = d.letters;
@@ -2407,14 +2409,15 @@ export class Agent implements TurnAgent<TurnPlan> {
         if (hasXY()) return null;
         if (cuedWalk) {
           const { x, y, id } = cuedWalk;
-          const current = w.objAt(x, y).id;
-          // Someone may already have picked some or all of the food while we waited for the act window.
-          if (this.gd.base(current) !== this.gd.base(id) || !handFood(this.gd, current)) {
+          const current = foodAtSighting(w, this.gd, cuedWalk);
+          if (current === 0) {
             return `nothing happened (the ${this.gd.name(id)} you were shown at (${x}, ${y}) no longer offers that food there)`;
           }
+          if (cuedWalk.kind === "remembered") this.traceReached = `where you saw ${withArticle(this.gd.name(id))}`;
+          else if (current !== undefined) this.traceReached = `the ${this.gd.name(current)}`;
+          else return `nothing happened (your map can no longer confirm the ${this.gd.name(id)} at (${x}, ${y}))`;
           a.x = x;
           a.y = y;
-          this.traceReached = `the ${this.gd.name(current)}`;
           return null;
         }
         const r = this.traceTarget(a, "go");

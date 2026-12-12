@@ -703,12 +703,11 @@ const single = (s: string) => s.split(" ").map((w) => (w.length > 3 ? w.replace(
 const bare = (name: string) => name.replace(/ containing .*$/, "").replace(/ \(owned by .*\)$/, "").replace(/^(.*\bGrave\b.*?) of .*$/, "$1");
 
 /** A name from this turn's food suggestion, optionally with its displayed stock, plant label or relative location. */
-export function namesCuedFood(target: string, name: string, where: string): boolean {
+export function namesCuedFood(target: string, name: string, where?: string): boolean {
   const full = normFull(name);
   const plain = normFull(name.replace(/ \((?:\d+\/\d+ left|plant)\)$/i, ""));
   const query = normFull(target).replace(/(\d+) tiles? /g, "$1 ");
-  const location = normFull(where);
-  return [full, plain].some(n => query === n || query === `${n} ${location}`);
+  return [full, plain].some(n => query === n || (!!where && query === `${n} ${normFull(where)}`));
 }
 
 /** how well `query` names a thing called `name`: 2 = it is its name, 1 = its words are all in the name, 0 = no */

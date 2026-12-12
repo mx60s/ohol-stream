@@ -436,6 +436,9 @@ test("RESULT_HINTS: no hand-pickable food in range ends with a next step: food s
     assert.match(await body.forage(2, 0), seen);
     assert.match(await body.forage(), /^no food you can pick by hand within 20 tiles\. You saw/);
   }
+  // The usual forage hint names the latest food at this previously shown tile, including a different plant.
+  g.world.handle({ type: "MX", changes: [{ x: 30, y: 0, floor: 0, obj: { id: gd.idByName("Wild Onion")!, contained: [] }, responsibleId: -1 }] });
+  assert.match(await body.forage(), /You saw a Wild Onion \(plant\) at \(30,0\), 30 tiles away, earlier/);
   // nothing known anywhere: walk on
   g.world.foodShown.clear();
   assert.equal(await body.forage(2, 0), "the Dug Wild Cabbage at (2,0) is not food: nothing there can be eaten by hand. No food you can pick by hand within 20 tiles. Walk further to see new ground; different terrain has different food.");

@@ -34,6 +34,14 @@ export interface Cell {
   sinceExact?: boolean;
 }
 
+/** A hand-pickable food tile actually named in this player's observation and its map timestamp, when known. */
+export interface FoodSighting {
+  x: number;
+  y: number;
+  id: number;
+  seenAt?: number;
+}
+
 /** When an object came to be, as far as this client knows: wall ms, and whether we saw it happen. */
 export interface Since {
   t: number;
@@ -512,7 +520,7 @@ export class World {
   orderIssued: { followers: number; seq: number } | null = null;
   private orderIssuedSeq = 0;
   /** hand-pickable food this life's observations showed ("Nearest food by hand"), by "x,y" (agent.ts records it) */
-  foodShown = new Map<string, { x: number; y: number; id: number }>();
+  foodShown = new Map<string, FoodSighting>();
   /** PERSON_NAMES: how this character names a person in a game notice (set by the agent; absent = "#id") */
   personRef?: (id: number) => string;
   /** player id -> the people who exiled them (EX) */

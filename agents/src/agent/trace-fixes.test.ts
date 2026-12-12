@@ -271,6 +271,74 @@ test("only a name that identifies the current cue binds a walk; other coordinate
   }
 });
 
+// FELICITY, round 786: an empty bush in view, no food within 20 tiles, one earlier sighting 24 tiles away.
+function felicity(target: Record<string, unknown> = { target: "Wild Gooseberry Bush" }, assist = true) {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: -312, y: 450, age: 15.95, held: 0, female: true }],
+    tiles: [[-320, 447, "Empty Wild Gooseberry Bush"]], food: 0,
+    setup: g => g.setTile(-288, 470, berryBush(1)),
+    decisions: [call("go", target), call("look")], over: { traceHungerAssist: assist, traceRepeatGuard: true },
+  });
+  const w = R.game.world;
+  w.foodShown.set("-288,470", { x: -288, y: 470, id: berryBush(1), seenAt: w.cell(-288, 470)!.t });
+  R.A.lastReflexGameS = R.A.gameTimeNow();
+  return R;
+}
+
+test("a hungry player's named walk follows the specific earlier food sighting and still stops after 20 tiles", async () => {
+  const R = felicity();
+  await R.until(() => R.calls.length >= 2);
+  assert.match(body(R, 0), /You saw a Wild Gooseberry Bush \(1\/6 left\) at \(-288,470\), 24 tiles away, earlier \(it may have changed since\)/);
+  const walk = R.events.find(e => e.data?.action?.type === "go")!;
+  assert.deepEqual(walk.data.action, { type: "go", target: "Wild Gooseberry Bush", x: -288, y: 470 });
+  assert.match(body(R, 1), /You walked 20 tiles toward where you saw a Wild Gooseberry Bush \(1\/6 left\)\. 4 tiles to go\./);
+  assert.deepEqual(R.agent.trace!.turns[0].args, { target: "Wild Gooseberry Bush" });
+});
+
+test("a remembered walk retains its original sighting when the map is cropped and never changes to another plant", async () => {
+  for (const [newId, canVisit] of [[undefined, true], [berryBush(3), true], [gd.idByName("Empty Wild Gooseberry Bush")!, false], [0, false], [gd.idByName("Wild Onion")!, false]] as const) {
+    const R = felicity({ target: "Wild Gooseberry Bush (1/6 left)" });
+    const w = R.game.world, sighting = w.foodShown.get("-288,470")!;
+    // The client has lost the map cell, but the player was explicitly shown this location earlier.
+    w.cells.delete("-288,470");
+    const d = await R.agent.decideTurn();
+    assert.ok(d && d.kind === "reply" && d.cuedWalk?.kind === "remembered");
+    assert.deepEqual(d.cuedWalk, { ...sighting, kind: "remembered" });
+    assert.equal(w.foodShown.get("-288,470"), sighting, "repeating a memory is not a new sighting");
+    if (newId !== undefined) w.handle({ type: "MX", changes: [{ x: -288, y: 470, floor: 0, obj: { id: newId, contained: [] }, responsibleId: 2 }] });
+    const action = d.reply.action;
+    const result = await R.A.traceExecute(action, d.cuedWalk);
+    if (canVisit) {
+      assert.equal(result, null);
+      assert.deepEqual([action.x, action.y], [-288, 470]);
+      assert.equal(R.A.traceReached, "where you saw a Wild Gooseberry Bush (1/6 left)");
+    } else {
+      assert.match(result, /at \(-288, 470\) no longer offers that food there/);
+      assert.deepEqual([action.x, action.y], [undefined, undefined]);
+      const next = R.A.traceDraft(w, [], null);
+      assert.match(next.text, /within 20 tiles\. Walk further to see new ground/);
+      assert.equal(next.foodShown, undefined, "an edible replacement was never shown as the original sighting");
+    }
+  }
+});
+
+test("an old food sighting never overrides explicit coordinates, an empty bush, a full stomach, or the disabled assist", async () => {
+  for (const [target, assist, food, expected] of [
+    [{ x: -304, y: 448 }, true, 0, [-304, 448]],
+    [{ target: "Empty Wild Gooseberry Bush" }, true, 0, [-320, 447]],
+    [{ target: "Wild Gooseberry Bush" }, false, 0, [-320, 447]],
+    [{ target: "Wild Gooseberry Bush" }, true, 12, [-320, 447]],
+  ] as const) {
+    const R = felicity(target, assist);
+    R.game.world.food = food;
+    const d = await R.agent.decideTurn();
+    assert.ok(d && d.kind === "reply" && !d.cuedWalk);
+    const action = d.reply.action;
+    assert.equal(await R.A.traceExecute(action, d.cuedWalk), null);
+    assert.deepEqual([action.x, action.y], expected);
+  }
+});
+
 // --- 2. her own child by the words the look uses
 
 test("'your baby', 'my baby', 'baby', 'my daughter' pick out her own child; several are listed; a named child shows her name", async () => {
