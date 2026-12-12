@@ -10,8 +10,8 @@ import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
 import { nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
-import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError, Llm, LlmDeadlineError, LlmStreamError, llmLogFields, type ChatMessage, type ChatOptions, type LlmResult } from "./llm.ts";
-import { ThinkCooldown, thinkCooldownPath, readThinkReply, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
+import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError, Llm, LlmDeadlineError, LlmHttpError, LlmStreamError, llmLogFields, type ChatMessage, type ChatOptions, type LlmResult } from "./llm.ts";
+import { ThinkCooldown, thinkCooldownPath, readThinkingResult, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
 import { isLostModelError, type LifeRoute, type LifeRouteHandle } from "./router.ts";
 import { YearMemory, blocksShown, summaryMaxTokens, yearLinesPath, YEAR_LINE_REPLY_TOKENS, type YearLine } from "./memory.ts";
 import { KEPT_MAX, KeptMemory, keptMemoryPath } from "./kept.ts";
@@ -41,7 +41,7 @@ import { search, searchSection, searchSummary, type SearchResult } from "../game
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, shownName, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -50,6 +50,8 @@ import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, sa
 export { sanitizeAction, type Action };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// One Llm per population. A broken constrained endpoint must hold every life sharing it.
+const strictTraceFailures = new WeakMap<Llm, string>();
 /** a failed step's result, short enough to quote in the "not done" line (the full result is on the line above) */
 const shortResult = (r: string) => (r.length > 100 ? `${r.slice(0, 97).trimEnd()}...` : r);
 /** how long to wait for the server's FW (who follows whom) after saying "I FOLLOW ..." */
@@ -387,7 +389,9 @@ export async function cappedDecision(
 }
 
 /** Both writers use plain text. A year line with thinking off uses only its visible reply budget. */
-export function summaryCallOptions(cfg: Parameters<typeof capOptions>[0] & Partial<Pick<Config, "memoryYearThinking">>, years: boolean): ChatOptions {
+export function summaryCallOptions(cfg: Parameters<typeof capOptions>[0] & Partial<Pick<Config, "memoryYearThinking" | "llmVisibleSideReplies" | "thinkAnswerTokens">>, years: boolean): ChatOptions {
+  if (cfg.llmVisibleSideReplies) return { maxTokens: years ? YEAR_LINE_REPLY_TOKENS : cfg.thinkAnswerTokens ?? 500, json:false,
+    extra:{chat_template_kwargs:{enable_thinking:false}}, reasoning:null, noFallback:true, strictTraceEnvelope:true };
   if (years && cfg.memoryYearThinking === false) {
     const off = cfg.llmReasoningStyle === "vllm"
       ? { reasoning: null, extra: { chat_template_kwargs: { enable_thinking: false } } }
@@ -424,7 +428,9 @@ export const SUMMARY_DEADLINE_MS = 120_000;
  * attempt timeout is the deadline), a 5xx or network error is retried within it; a 400 is a failure (noFallback: the
  * budget is never stripped); isolated: never touches the shared provider health.
  */
-export function thinkRequestOptions(cfg: Pick<Config, "llmReasoningStyle" | "thinkTokens" | "thinkAnswerTokens" | "llmThinkCutIdleMs" | "thinkDeadlineMs">): ChatOptions {
+export function thinkRequestOptions(cfg: Pick<Config, "llmReasoningStyle" | "thinkTokens" | "thinkAnswerTokens" | "llmThinkCutIdleMs" | "thinkDeadlineMs"> & Partial<Pick<Config,"llmVisibleSideReplies">>): ChatOptions {
+  if (cfg.llmVisibleSideReplies) return { maxTokens:cfg.thinkAnswerTokens, json:true, reasoning:null, extra:{chat_template_kwargs:{enable_thinking:false}},
+    stream:false, attemptTimeoutMs:cfg.thinkDeadlineMs, isolated:true, noFallback:true, strictTraceEnvelope:true };
   const extra = cfg.llmReasoningStyle === "vllm"
     ? { chat_template_kwargs: { enable_thinking: true }, thinking_token_budget: cfg.thinkTokens }
     : { reasoning: { max_tokens: cfg.thinkTokens } };
@@ -436,13 +442,14 @@ export function thinkRequestOptions(cfg: Pick<Config, "llmReasoningStyle" | "thi
  * reply-sized budget, the tools, and the fields that guarantee one well-formed call (trace.ts traceRequest). A 400 is a
  * failure: the grammar is never dropped for a retry.
  */
-export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought">>, tools: ToolDef[], age?: number): ChatOptions {
+export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply">>, tools: ToolDef[], age?: number): ChatOptions {
+  if (cfg.traceStrictReply && !Number.isFinite(age)) throw new Error("a strict trace request needs the current age for its speech limit");
   const req = traceRequest(tools, {
     toolChoice: cfg.traceToolChoice === "auto" ? "auto" : "none",
     thought: cfg.traceThought === "arg" || cfg.traceThought === "required" ? cfg.traceThought : "text",
     speechCap: age === undefined ? undefined : sayLimit(age),
   });
-  return { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: { ...(cfg.llmReasoningStyle === "vllm" ? { chat_template_kwargs: { enable_thinking: false } } : {}), ...req } };
+  return { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, ...(cfg.traceStrictReply ? { strictTraceEnvelope: true } : {}), extra: { ...(cfg.llmReasoningStyle === "vllm" ? { chat_template_kwargs: { enable_thinking: false } } : {}), ...req } };
 }
 
 /**
@@ -450,19 +457,21 @@ export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" |
  * `sample`, the latest real conversation in its canonical text, or a small one; sent as the agents send theirs, on
  * either wire; valid = one call to a tool of the trace format with arguments that fit.
  */
-export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
+export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
   const think = cfg.thinkTurn && cfg.turnClock ? cfg.thinkTurns ?? 6 : null;
-  // every tool a life is ever offered: a saved conversation may be a baby's or an adult's
-  const adult = traceTools({ age: 23, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" });
-  const tools = [...adult, ...traceTools({ age: 1, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" }).filter((t) => !adult.some((a) => a.function.name === t.function.name))];
-  const messages: ChatMessage[] = sample?.length && sample[0].content.startsWith(TRACE_SYSTEM.slice(0, 40)) ? sample : [
+  // A saved text sample does not carry its decision age. A strict probe uses the known adult fixture
+  // with exactly that age's tools and speech capacity. Other profiles keep their existing sample-backed probe.
+  const age = 20;
+  const adult = traceTools({ age, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" });
+  const tools = cfg.traceStrictReply ? adult : [...adult, ...traceTools({ age: 1, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" }).filter((t) => !adult.some((a) => a.function.name === t.function.name))];
+  const messages: ChatMessage[] = !cfg.traceStrictReply && sample?.length && sample[0].content.startsWith(TRACE_SYSTEM.slice(0, 40)) ? sample : [
     { role: "system", content: traceSystem(cfg.traceThought) },
     { role: "user", content: "You are a woman, 20.\nYou are at (0, 0) on grassland.\nPeople: nobody in view.\nClose by: Wild Gooseberry Bush 2 north.\nWater: none in view.\n\nHands: empty. Food: 6 of 20. Heat: comfortable." },
   ];
-  const opts: ChatOptions = cfg.traceWire === "native" ? { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools) } : traceCallOptions(cfg, tools);
+  const opts: ChatOptions = cfg.traceWire === "native" ? { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools) } : traceCallOptions(cfg, tools, cfg.traceStrictReply ? age : undefined);
   const names = tools.map((t) => t.function.name);
   return { messages, opts, valid: (r) => {
-    const p = parseTraceReply(r.text, r.toolCalls);
+    const p = cfg.traceStrictReply ? parseStrictTraceReply(r, tools, sayLimit(age)) : parseTraceReply(r.text, r.toolCalls);
     return p.ok && "action" in traceAction(p.call, names) && (cfg.traceThought !== "required" || !!p.call.thought);
   } };
 }
@@ -717,6 +726,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       everyTurns: Math.max(1, Math.floor(cfg.memorySummaryTurns ?? 25)),
       lockstep: !!clock.lockstep,
       cycleMs: clock.cycleMs,
+      visibleReply: cfg.llmVisibleSideReplies,
       call: (messages) => {
         // the life's own model (its adapter in the mixed arm); never another model while it isn't ready
         const route = this.route ? this.route.route() : null;
@@ -733,7 +743,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       onDone: (r) =>
         this.log.write("llm.jsonl", {
           t: Date.now(), kind: r.block ? "yearblock" : years ? "yearline" : "summary", agentId: this.id, playerId: this.world?.selfId ?? null, lifeIndex: this.lifeIndex, input: r.input,
-          ...(r.ok ? { reply: r.result.text, memory: r.memory, ...llmLogFields(r.result, this.log.dir ?? null), finishReason: r.result.finishReason } : { error: r.error, ...this.callTags(this.route?.route() ?? null) }),
+          ...(r.ok ? { memory: r.memory } : { error: r.error, ...this.callTags(this.route?.route() ?? null) }),
+          ...(r.result ? { reply: r.result.text, ...llmLogFields(r.result, this.log.dir ?? null), finishReason:r.result.finishReason } : {}),
           ...(years ? { yearLineJsonRejects: this.mem.jsonRejects } : {}),
         }),
     });
@@ -1479,6 +1490,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** One observe -> decide -> act cycle (own pacing; with the turn clock see decideTurn / actTurn). */
   private async turn() {
+    if (this.traceContractHeld()) return this.sleepInterruptible(3000);
     this.body!.syncForce();
     if (this.reflexDue() && (await this.reflex())) return;
 
@@ -1516,6 +1528,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   /** Decide phase (world frozen): the starving reflex or one model call. null = nothing to do this turn. */
   async decideTurn(): Promise<TurnPlan | null> {
     if (!this.alive || !this.body || !this.world?.self) return null;
+    if (this.traceContractHeld()) return null;
     // back from a thinking turn: its reply (waited for until its deadline) is applied before this turn's observation
     if (this.thinkJob) await this.returnFromThinking(this.thinkJob);
     if (!this.alive || !this.body || !this.world?.self) return null;
@@ -1943,12 +1956,35 @@ export class Agent implements TurnAgent<TurnPlan> {
     return { age, tools, system: traceSystem(this.cfg.traceThought), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg } };
   }
 
+  private traceContractHeld(): boolean {
+    const reason = this.cfg.traceStrictReply && strictTraceFailures.get(this.llm);
+    if (!reason) return false;
+    this.problem = reason;
+    this.noneWhy = "failed"; // The clock holds a shared service failure without advancing the game.
+    return true;
+  }
+
+  /** One durable signal for the supervisor, even when concurrent calls discover the same broken endpoint. */
+  private failTraceContract(reason: string): void {
+    if (!strictTraceFailures.has(this.llm)) {
+      strictTraceFailures.set(this.llm, reason);
+      this.log.write("trace-contract-errors.jsonl", { t: Date.now(), agentId: this.id, playerId: this.world?.selfId, lifeIndex: this.lifeIndex, ...this.roundField(), error: reason });
+      this.ev("system", `Trace decision contract failed: ${reason}`, { traceValidationError: reason });
+    }
+    this.traceContractHeld();
+  }
+
   /**
    * One decision in the trace format: the conversation so far plus the new world message go to the model, which answers
    * with a short thought and one tool call. A reply that cannot be read does not join the conversation: the turn is
    * lost, and the next message says so. null = the call failed or was held (logged only), as on the page.
    */
   private async traceDecision(world: World, consumed: Salient[], nudge: string | null, route: LifeRoute | null, deadline: number | undefined, obsWorldT: number): Promise<Decision | null> {
+    // A different life can discover a broken endpoint while this one awaits its model route.
+    if (this.traceContractHeld()) {
+      this.pending = [...consumed, ...this.pending].slice(-PENDING_MAX);
+      return null;
+    }
     const me = world.self!;
     const tr = (this.trace ??= emptyTrace());
     const child = world.currentAge(me) < BABY_AGE;
@@ -2005,15 +2041,22 @@ export class Agent implements TurnAgent<TurnPlan> {
         res = await this.lifeLlm(route, deadline).chat(messages, opts);
       }
     } catch (e) {
-      this.log.write("llm.jsonl", { t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(), ...this.thinkingField(), ...this.nudgeField(), trace: this.traceField(), error: String(e), ...(e instanceof LlmDeadlineError ? { deadline: true } : {}), ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}), ...this.callTags(route) });
+      // Some routers report "no endpoints support the requested parameters" as HTTP 404.
+      const refusedFormat = this.cfg.traceStrictReply && !contextLengthError(e) && (requestOnlyError(e) ||
+        (e instanceof LlmHttpError && e.status === 404 && /response.format|structural.tag|requested parameters/i.test(e.message)));
+      this.log.write("llm.jsonl", { t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(), ...this.thinkingField(), ...this.nudgeField(), trace: this.traceField(), error: String(e), ...(refusedFormat ? { kind: "error", traceValidationError: String(e) } : {}), ...(e instanceof LlmDeadlineError ? { deadline: true } : {}), ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}), ...this.callTags(route) });
       this.pending = [...consumed, ...this.pending].slice(-PENDING_MAX);
+      if (refusedFormat) {
+        this.failTraceContract(String(e));
+        return null;
+      }
       this.problem = describeLlmError(e);
       this.noneWhy = lifeCauseError(e) ? "refused" : "failed";
       this.timedOut = e instanceof LlmDeadlineError || (e instanceof LlmStreamError && e.kind === "stalled") || describeLlmError(e) === "timed out";
       return null;
     }
     this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
-    let parsed = parseTraceReply(res.text, res.toolCalls);
+    let parsed = this.cfg.traceStrictReply ? parseStrictTraceReply(res, tools, sayLimit(age)) : parseTraceReply(res.text, res.toolCalls);
     // TRACE_WIRE=native: the call cannot be forced (Claude Sonnet 5.5 refuses a forced tool choice), and the model
     // sometimes answers with words alone, as if reporting to someone. It is asked once more within the same decision, with
     // its words and one line saying that only a tool call acts. Neither is kept: the conversation gets the call alone.
@@ -2046,6 +2089,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       ...(native ? { canonical: messages.slice(1), ...(parsed.ok ? { canonicalReply: callText(parsed.call) } : {}) } : {}),
       ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}),
       ...(forcedRefused ? { toolChoiceRefused: forcedRefused } : {}),
+      ...(this.cfg.traceStrictReply && !parsed.ok ? { kind: "error", error: parsed.reason, traceValidationError: parsed.reason } : {}),
     });
     const cutOff = res.finishReason === "length" || res.finishReason === "max_tokens";
     this.llm.replyHealth?.record("single", parsed.ok && !cutOff, parsed.ok ? "reply cut off (finish reason length)" : parsed.reason);
@@ -2054,9 +2098,14 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (!parsed.ok) {
       // nothing was answered: what this message told is told again with the next one
       this.pending = [...consumed, ...this.pending].slice(-PENDING_MAX);
+      if (this.cfg.traceStrictReply) {
+        this.failTraceContract(parsed.reason);
+        return null;
+      }
       return { kind: "unparseable", reason: parsed.reason, cut: res.finishReason === "length" };
     }
     this.traceCommit(draft, parsed.call);
+    if (this.cfg.traceStrictReply) this.log.write('trace-decisions.jsonl', {t:Date.now(),agentId:this.id,playerId:world.selfId,...this.roundField()});
     const reply: Record<string, any> = { thought: parsed.call.thought, ...(acted && "action" in acted ? { action: acted.action } : { invalid: (acted as { error: string }).error }), ...(parsed.extra ? { extraCalls: parsed.extra } : {}) };
     return { kind: "reply", reply, obsBuiltAt, obsWorldT, consumed, ...(trimmedFor ? { trimmed: true } : {}) };
   }
@@ -3017,7 +3066,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c)}\n\n${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
       // the token budget: a thinking turn needs room for its whole thought and answer
       const tr = this.trace;
-      if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: this.cfg.thinkTokens + this.cfg.thinkAnswerTokens, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, observation, wire), tools)) })) this.traceBudgetCut = true;
+      if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: thinkRequestOptions(this.cfg).maxTokens!, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, observation, wire), tools)) })) this.traceBudgetCut = true;
       messages = traceMessages(system, this.trace, observation, wire);
       // refused as too long after all: the window is cut to half and the thinking call made once more
       traceRetry = () => {
@@ -3151,7 +3200,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       this.record("think", THINK_TEXT.noCome);
       return this.endThinking(job, job.error instanceof LlmDeadlineError ? "deadline" : "error", THINK_TEXT.noCome, { returnWaitMs, error: String(job.error) });
     }
-    const r = readThinkReply(job.result.text, this.cfg.thinkRememberMax, this.cfg.exclusiveActions);
+    const r = readThinkingResult(job.result, this.cfg);
     if (!r.ok) {
       const text = THINK_TEXT.unreadable(r.reason);
       this.record("think", text);
@@ -3196,7 +3245,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const at = job.obsWorldT;
     // the call had already come back: apply its reply as on a normal return, cut short
     if (job.done && job.result) {
-      const r = readThinkReply(job.result.text, this.cfg.thinkRememberMax, this.cfg.exclusiveActions);
+      const r = readThinkingResult(job.result, this.cfg);
       if (r.ok) {
         const returnedAt = this.world?.now() ?? Date.now();
         const keptAt = this.cfg.exclusiveActions ? returnedAt : at;
@@ -3213,7 +3262,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         return this.endThinking(job, "interrupted-kept", text, { interruptedBy: reason, replyBack: true, set: { thought: r.thought, goal: goalSet ? this.goal : null, remember: r.remember }, notDone: r.notDone });
       }
     }
-    const partial = job.partial || job.result?.reasoningText || "";
+    const partial = this.cfg.llmVisibleSideReplies ? "" : job.partial || job.result?.reasoningText || "";
     const tokens = job.partialTokens || Math.round(partial.trim().length / 4);
     // the same cleaning as an ordinary thought (control characters, whitespace), then the excerpt
     const excerpt = tokens >= THINK_PARTIAL_MIN_TOKENS ? thoughtExcerpt(cleanText(partial, partial.length + 1)) : "";

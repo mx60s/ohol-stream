@@ -7,7 +7,7 @@
 import { cleanText } from "../safety.ts";
 import { cleanGoal, EMOTES, REMEMBER_CHARS, type Action } from "./reply.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
-import type { ChatMessage } from "./llm.ts";
+import type { ChatMessage, LlmResult } from "./llm.ts";
 import { emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
 
 /** The whole system prompt (docs/trace-format.md section 1). Sent unchanged every turn. */
@@ -103,6 +103,20 @@ export function toolStage(age: number): number {
 
 // --- the request: how one well-formed call is guaranteed (docs/trace-format.md "Talking to the model")
 
+const requiredThoughtPattern = `[^<\\n \\t][^<\\n]{0,${TRACE_THOUGHT_CHARS - 1}}\\n`;
+const requiredThoughtLine = new RegExp(`^${requiredThoughtPattern}`, "u");
+const tagEnd = "}\n</tool_call>";
+const tagBegin = (name: string) => `<tool_call>\n{"name": "${name}", "arguments": `;
+
+/** The same per-turn argument schema goes to the decoder and validates its reply. */
+function traceParameters(tool: ToolDef, speechCap?: number): ToolDef["function"]["parameters"] {
+  const schema = tool.function.parameters;
+  if (tool.function.name !== "say" || speechCap === undefined) return schema;
+  // The native client's composition field stops accepting letters at this age's limit.
+  // Keep the model-visible tool description and the recorded conversation identical.
+  return { ...schema, properties: { ...schema.properties, text: { ...schema.properties.text, maxLength: speechCap } } };
+}
+
 /**
  * The structural tag that constrains a reply to: an optional thought of one line, then exactly one
  * <tool_call> block naming one of the tools with arguments that fit its schema, then the end of the turn.
@@ -117,23 +131,15 @@ export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false, s
     format: {
       type: "sequence",
       elements: [
-        { type: "regex", pattern: thoughtRequired ? `[^<\\n \\t][^<\\n]{0,${TRACE_THOUGHT_CHARS - 1}}\\n` : `([^<\\n]{1,${TRACE_THOUGHT_CHARS}}\\n)?` },
+        { type: "regex", pattern: thoughtRequired ? requiredThoughtPattern : `([^<\\n]{1,${TRACE_THOUGHT_CHARS}}\\n)?` },
         {
           type: "tags_with_separator", separator: "", at_least_one: true, stop_after_first: true,
-          tags: tools.map((t) => {
-            const schema = t.function.parameters;
-            // The native client's composition field stops accepting letters at this age's limit.
-            // Keep the model-visible tool description and the recorded conversation identical.
-            const parameters = t.function.name === "say" && speechCap !== undefined
-              ? { ...schema, properties: { ...schema.properties, text: { ...schema.properties.text, maxLength: speechCap } } }
-              : schema;
-            return {
-              type: "tag",
-              begin: `<tool_call>\n{"name": "${t.function.name}", "arguments": `,
-              content: { type: "json_schema", json_schema: parameters },
-              end: "}\n</tool_call>",
-            };
-          }),
+          tags: tools.map((t) => ({
+            type: "tag",
+            begin: tagBegin(t.function.name),
+            content: { type: "json_schema", json_schema: traceParameters(t, speechCap) },
+            end: tagEnd,
+          })),
         },
       ],
     },
@@ -171,6 +177,67 @@ export interface TraceCall {
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Validate the original completion against the required-thought Qwen wire before any cleanup or permissive
+ * parsing. XGrammar 0.2.8 accepts JSON whitespace inside the argument object, literal property names
+ * in declaration order and integer literals for integer fields. In-game failures still get ordinary feedback.
+ */
+export function parseStrictTraceReply(
+  r: Pick<LlmResult, "text" | "finishReason" | "toolCalls" | "reasoningText" | "reasoningTokens" | "traceEnvelopeError">,
+  tools: ToolDef[], speechCap: number,
+): ReturnType<typeof parseTraceReply> {
+  const fail = (reason: string) => ({ ok: false as const, reason });
+  if (r.traceEnvelopeError) return fail(r.traceEnvelopeError);
+  if (r.finishReason !== "stop") return fail(`finish reason was ${r.finishReason}, expected stop`);
+  if (r.toolCalls?.length) return fail("the provider returned native tool calls");
+  if (r.reasoningText?.trim() || (r.reasoningTokens ?? 0) > 0) return fail("the provider returned hidden reasoning");
+  if (typeof r.text !== "string") return fail("the assistant content was not a string");
+  const line = requiredThoughtLine.exec(r.text)?.[0];
+  if (!line) return fail(`expected one visible thought of 1–${TRACE_THOUGHT_CHARS} characters before the call`);
+  const thought = cleanText(line, TRACE_THOUGHT_CHARS + 100);
+  if (!thought) return fail("the thought had no visible text");
+  const tool = tools.find((t) => r.text.startsWith(tagBegin(t.function.name), line.length));
+  if (!tool || !r.text.endsWith(tagEnd)) return fail("expected exactly one complete tagged call to a tool offered this turn");
+  const name = tool.function.name;
+  const source = r.text.slice(line.length + tagBegin(name).length, -tagEnd.length);
+  if (!source.startsWith("{") || !source.endsWith("}")) return fail(`expected the tagged argument object for ${name}`);
+  let args: unknown;
+  try {
+    args = JSON.parse(source);
+  } catch {
+    return fail(`expected a single JSON argument object for ${name}`);
+  }
+  if (!isObj(args)) return fail(`expected an argument object for ${name}`);
+  const schema = traceParameters(tool, speechCap);
+  for (const key of schema.required ?? []) {
+    if (!Object.hasOwn(args, key)) return fail(`missing ${name} argument ${key}`);
+  }
+  // The offered schemas are flat and their values are strings or integers. JSON.parse alone discards
+  // duplicate/escaped keys and numeral spellings. Keep their original tokens alongside the parsed values.
+  const entries = Object.entries(args);
+  const tokens = source.match(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) ?? [];
+  if (tokens.length !== entries.length * 2) return fail(`expected distinct primitive arguments for ${name}`);
+  const fields = Object.keys(schema.properties);
+  let previous = -1;
+  for (const [index, [key, value]] of entries.entries()) {
+    const position = fields.indexOf(key);
+    if (position < 0) return fail(`undeclared ${name} argument ${key}`);
+    if (position <= previous || tokens[2 * index] !== JSON.stringify(key)) return fail(`unexpected order or spelling of ${name}.${key}`);
+    previous = position;
+    const { type, maxLength } = schema.properties[key];
+    if (type === "string" && typeof value === "string") {
+      if (typeof maxLength === "number") {
+        // In XGrammar 0.2.8, bounded strings contain literal characters only, including Unicode.
+        if (tokens[2 * index + 1].includes("\\")) return fail(`${name}.${key} contains a JSON escape`);
+        if ([...value].length > maxLength) return fail(`${name}.${key} exceeds ${maxLength} characters`);
+      }
+    } else if (type !== "integer" || typeof value !== "number" || !/^(?:0|-?[1-9]\d*)$/.test(tokens[2 * index + 1])) {
+      return fail(`${name}.${key} must be a ${type}`);
+    }
+  }
+  return { ok: true, call: { thought, name, args }, extra: 0 };
+}
 
 /** A literal model choice. JSON object order and the optional private thought do not identify an action. */
 export function traceCallKey(call: Pick<TraceCall, "name" | "args">): string {

@@ -612,6 +612,8 @@ export const config = {
    * Not with TRACE_WIRE=native, which sends no grammar)
    */
   traceFormat: env.TRACE_FORMAT === "1",
+  /** Hold the run on an ordinary reply that violates the required-thought Qwen wire. */
+  traceStrictReply: env.TRACE_STRICT_REPLY === "1",
   /** Intercept a fourth consecutive identical trace call after three outcomes that made no progress. */
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",
   traceTurnsMax: Math.max(2, Math.floor(num("TRACE_TURNS_MAX", 75))),
@@ -656,6 +658,8 @@ export const config = {
   thinkTurn: env.THINK_TURN === "1",
   thinkTurns: Math.max(1, Math.floor(num("THINK_TURNS", 3))),
   thinkTokens: Math.max(1, Math.floor(num("THINK_TOKENS", 1800))),
+  /** Keep the six-round think action and the memory writers, using visible text with model reasoning disabled. */
+  llmVisibleSideReplies: env.LLM_VISIBLE_SIDE_REPLIES === "1",
   thinkAnswerTokens: Math.max(1, Math.floor(num("THINK_ANSWER_TOKENS", 500))),
   thinkCooldownTurns: Math.max(0, Math.floor(num("THINK_COOLDOWN_TURNS", 25))),
   thinkMaxConcurrent: Math.max(0, Math.floor(num("THINK_MAX_CONCURRENT", 0))),
@@ -836,6 +840,11 @@ export type Config = typeof config;
   if (env.EXCLUSIVE_ACTIONS && !["0", "1"].includes(env.EXCLUSIVE_ACTIONS)) problems.push("EXCLUSIVE_ACTIONS must be 0 or 1");
   if (config.exclusiveActions && config.actionList) problems.push("EXCLUSIVE_ACTIONS=1 requires ACTION_LIST=0");
   if (env.TRACE_FORMAT && !["0", "1"].includes(env.TRACE_FORMAT)) problems.push("TRACE_FORMAT must be 0 or 1");
+  if (env.TRACE_STRICT_REPLY && !["0", "1"].includes(env.TRACE_STRICT_REPLY)) problems.push("TRACE_STRICT_REPLY must be 0 or 1");
+  if (config.traceStrictReply && !(config.traceFormat && config.traceWire === "qwen" && config.traceThought === "required" &&
+      config.traceToolChoice === "none" && config.traceToolResponse && config.llmReasoningStyle === "vllm")) {
+    problems.push("TRACE_STRICT_REPLY=1 requires TRACE_FORMAT=1, TRACE_WIRE=qwen, TRACE_THOUGHT=required, TRACE_TOOL_CHOICE=none, TRACE_TOOL_RESPONSE=1 and LLM_REASONING_STYLE=vllm");
+  }
   if (env.TRACE_REPEAT_GUARD && !["0", "1"].includes(env.TRACE_REPEAT_GUARD)) problems.push("TRACE_REPEAT_GUARD must be 0 or 1");
   if (config.traceRepeatGuard && !config.traceFormat) problems.push("TRACE_REPEAT_GUARD=1 requires TRACE_FORMAT=1");
   if (config.traceFormat) {
