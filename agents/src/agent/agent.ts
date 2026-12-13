@@ -2135,7 +2135,9 @@ export class Agent implements TurnAgent<TurnPlan> {
       this.timedOut = e instanceof LlmDeadlineError || (e instanceof LlmStreamError && e.kind === "stalled") || describeLlmError(e) === "timed out";
       return null;
     }
-    this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
+    // A calls-only prompt has a different token density. Teaching it to the
+    // ordinary window estimator could evict history on the next full request.
+    if (!callsOnly) this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
     let parsed = this.cfg.traceStrictReply ? parseStrictTraceReply(res, tools, sayLimit(age), this.cfg.traceSingleSentence) : parseTraceReply(res.text, res.toolCalls);
     // TRACE_WIRE=native: the call cannot be forced (Claude Sonnet 5.5 refuses a forced tool choice), and the model
     // sometimes answers with words alone, as if reporting to someone. It is asked once more within the same decision, with

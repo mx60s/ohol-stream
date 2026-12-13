@@ -27,7 +27,15 @@ test("two laps of a failed action and look change only the stalled request, with
       decisions: [...lap, ...lap, call("set_goal", { text: "Find food." }, "Change plans."), call("look", {}, "New plan.")],
       over: { traceLoopIntervention: variant, traceThought: "required", traceRepeatGuard: true },
     });
-    await r.until(() => r.calls.length >= 6);
+    const observed: number[] = [];
+    const gauge = r.A.traceGauge;
+    const observe = gauge.observe.bind(gauge);
+    gauge.observe = (chars: number, tokens: number) => {
+      observed.push(r.calls.length);
+      observe(chars, tokens);
+    };
+    await r.until(() => r.lines.filter(l => l.reply).length >= 6);
+    assert.deepEqual(observed.filter(i => i <= 6), variant === "actions" ? [1, 2, 3, 4, 6] : [1, 2, 3, 4, 5, 6]);
     const exposed = r.lines.filter(l => l.trace?.loopIntervention);
     assert.deepEqual(exposed.map(l => [l.trace.loopIntervention, l.trace.loopPeriod]), variant === "actions" ? [["actions", 2]] : []);
     const first = r.calls[1]!.messages[2]!.content;
