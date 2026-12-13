@@ -179,6 +179,7 @@
 "use strict";
 (() => {
   const params = new URLSearchParams(location.search);
+  const readOnly = document.documentElement.dataset.readOnly === 'true';
   const POLL_MS = 10000;
   const $ = (id) => document.getElementById(id);
   const grouped = document.documentElement.dataset.dinnerArchive === "true";
@@ -931,6 +932,7 @@
       d.append(inner);
       box.append(d);
     }
+    if (readOnly) return;
     const conv = el("details");
     const sum = el("summary", null, "The conversation as the model saw it ");
     sum.append(el("span", "note", `(${tr.messageCount} messages, loaded when opened)`));
@@ -968,6 +970,7 @@
     renderEvents(resBox, full);
     box.append(resBox);
 
+    if (readOnly) return;
     const page = pageOf(full);
     const prevPage = pageOf(prev);
     if (page != null) {
@@ -1182,7 +1185,7 @@
   const selected = document.getElementById('colony').value;
   const query = '?colony=' + encodeURIComponent(selected);
   const archive = selected !== (document.documentElement.dataset.currentKey || 'current');
-  if (archive) button.hidden = true;
+  if (button && archive) button.hidden = true;
   async function show() {
     try {
       const res = await fetch('/pilot/status' + query, {cache:'no-store'});
@@ -1196,11 +1199,12 @@
           + (s.round == null ? '' : ' · Round ' + s.round + (s.maxRounds ? ' / ' + s.maxRounds : ''));
       }
       if (s.reason) label.title = s.reason;
+      if (!button) return;
       button.disabled = s.phase === 'stopped' || s.phase === 'stopping';
       if (s.phase === 'stopped') button.textContent='Run stopped';
     } catch (e) { label.textContent = 'Connection interrupted'; }
   }
-  button.addEventListener('click', async () => {
+  button?.addEventListener('click', async () => {
     if (!confirm('Stop this colony now? Its logs will stay here for review.')) return;
     button.disabled=true;
     try {

@@ -63,10 +63,77 @@ const session = createHmac('sha256', cap).update('teacher-phone-session-v1\0' + 
 const hash = (s) => createHash('sha256').update(s).digest();
 const same = (a, b) => timingSafeEqual(hash(a), hash(b));
 const template = await readFile(new URL('./teacher-phone-reader.html', import.meta.url), 'utf8');
-const options=[...choices].map(([key,c])=>'<option value="'+key+'">'+c.label+'</option>').join('');
-const html = template.replace('data-dinner-archive="false"','data-dinner-archive="'+Boolean(archive)+'" data-current-key="'+currentKey+'"')
-  .replace(/<option value="current">Longer run<\/option>\s*<option value="dinner">Original 300 rounds<\/option>/,options)
-  .replaceAll('397B colony',night ? 'Colony pilot' : '397B colony');
+// Pin public links to named attempts. The rolling "current" selector and invitation
+// aliases must never publish a later colony when the same site is reused.
+const published = new Set((process.env.TEACHER_PUBLIC_COLONIES || '').split(',').map(k=>k.trim())
+  .filter(k=>/^sentence-(student|teacher)-[1-9]\d?$/.test(k) && choices.has(k)));
+function readerPage(publicOnly) {
+  const options = [...choices].filter(([key])=>!publicOnly || published.has(key))
+    .map(([key,c])=>'<option value="'+key+'">'+c.label+'</option>').join('');
+  const page = template.replace('data-dinner-archive="false"', publicOnly
+    ? 'data-dinner-archive="true" data-read-only="true"'
+    : 'data-dinner-archive="'+Boolean(archive)+'" data-current-key="'+currentKey+'"')
+    .replace(/<option value="current">Longer run<\/option>\s*<option value="dinner">Original 300 rounds<\/option>/,options)
+    .replaceAll('397B colony',night ? 'Colony pilot' : '397B colony');
+  return publicOnly ? page.replace('<button type="button" id="stop-pilot">Stop run</button>', '') : page;
+}
+const html = readerPage(false);
+const publicHtml = readerPage(true);
+
+function publicRead(url, key) {
+  if (!published.has(key)) return false;
+  const p = url.pathname;
+  if (p !== '/logs' && p !== '/pilot/status' && !/^\/api\/turns(?:\/(?:agents|\d{1,12}))?$/.test(p)) return false;
+  const allowed = p === '/api/turns' ? ['colony','run','agent','after','limit','background'] : ['colony','run'];
+  return [...url.searchParams.keys()].every(k=>allowed.includes(k) && url.searchParams.getAll(k).length === 1);
+}
+
+// Build a separate view of the indexed rows. Never send arbitrary event data,
+// error strings, model inputs, system prompts or routing metadata to public readers.
+function pick(row, keys) {
+  return Object.fromEntries(keys.map(k=>[k,row[k]]));
+}
+function publicSummary(row) {
+  const summary = pick(row,['seq','t','agent','kind','round','n','age','action','thought','say','marks','format','thinkingSeq','thinkingForSeq']);
+  if (['decision','think','note'].includes(row.kind) && !row.marks.includes('invalid')) summary.result = row.result;
+  return summary;
+}
+function publicTurn(row) {
+  if (!row) return null;
+  const turn = publicSummary(row);
+  if (['decision','think','note'].includes(row.kind)) {
+    turn.reply = row.reply;
+    turn.reasoning = row.reasoning;
+  }
+  if (row.trace) turn.trace = row.kind === 'decision' ? pick(row.trace,['call','callError','firstReply','told','answer']) : {};
+  if (row.notebook) turn.notebook = pick(row.notebook,[
+    'outcome','thought','goal','requestedGoal','goalUnchanged','reasoning','partialReasoning','rawReply','partialReply','memories'
+  ]);
+  turn.events = row.events.filter(e=>['action','say','death'].includes(e.kind)).map(e=>{
+    const event = pick(e,['kind','text']);
+    if (e.kind === 'say' && Array.isArray(e.data?.heardBy)) event.data = {heardBy:e.data.heardBy.filter(id=>typeof id==='string')};
+    return event;
+  });
+  return turn;
+}
+function publicReader(reader) {
+  return {
+    runs:()=>reader.runs(),
+    refresh:run=>reader.refresh(run),
+    agents(run) {
+      const data = reader.agents(run);
+      return {...pick(data,['run','runs','lastT']),agents:data.agents.map(a=>pick(a,[
+        'agent','agentId','playerId','lifeIndex','name','family','motherName','alive','age','turns','firstT','lastT','personality',
+        'lifeId','female','generation','flower','flowerHex','bornAt','diedAt','lostAt','ageAtDeath','deathReason'
+      ]))};
+    },
+    list(query) {
+      const data = reader.list(query);
+      return {...data,entries:data.entries.map(publicSummary)};
+    },
+    one:(seq,run)=>publicTurn(reader.one(seq,run))
+  };
+}
 const entryTitle = night ? 'Colony pilot' : '397B colony';
 const entry = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${entryTitle}</title><style>html{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-serif;max-width:38em;margin:15vh auto;padding:0 22px}h1{font-size:1.5em}</style><h1>${entryTitle}</h1><p id="message">Opening the private turn log…</p><script>
 (async () => {
@@ -132,16 +199,21 @@ const server = http.createServer(async (req, res) => {
       return send(200, {ok:true});
     }
     const supplied = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(cookie + '='));
-    if (!same(supplied || '', cookie + '=' + session)) return send(401, {error:'Open the private link from your chat'});
+    const owner = same(supplied || '', cookie + '=' + session);
+    const key = url.searchParams.get('colony');
+    if (!owner && !(req.method === 'GET' && publicRead(url, key))) return send(401, {error:'Open the private link from your chat'});
+    if (url.searchParams.getAll('colony').length > 1) return send(400, {error:'Choose one colony'});
     // A browser still running the old dinner page polls without a selector. Keep its reads on dinner.
     // New pages always specify the collection, even when its internal game run ID matches the archive.
-    const key = url.searchParams.get('colony');
     const selected = key === 'current' ? current : key == null ? (dinner || current) : choices.get(key)?.state;
     if (!selected) return send(404, {error:'Unknown colony'});
-    if (req.method === 'GET' && p === '/logs') return send(200, html, 'text/html; charset=utf-8');
-    if (req.method === 'GET' && p === '/pilot/status') return send(200, await runStatus(selected));
-    if (req.method === 'GET' && handleTurnsApi(url, res, () => selected.reader)) return;
-    if (req.method === 'POST' && p === '/pilot/stop') {
+    if (req.method === 'GET' && p === '/logs') return send(200, owner ? html : publicHtml, 'text/html; charset=utf-8');
+    if (req.method === 'GET' && p === '/pilot/status') {
+      const status = await runStatus(selected);
+      return send(200, owner ? status : pick(status,['phase','round','maxRounds']));
+    }
+    if (req.method === 'GET' && handleTurnsApi(url, res, () => owner ? selected.reader : publicReader(selected.reader))) return;
+    if (owner && req.method === 'POST' && p === '/pilot/stop') {
       if (selected !== current || (night && key!==currentKey)) return send(409, {error:'Only the current run can be stopped'});
       if (req.headers['x-confirm-colony-stop'] !== 'yes') return send(400, {error:'Confirm this stop in the viewer'});
       const state = await runStatus(current);

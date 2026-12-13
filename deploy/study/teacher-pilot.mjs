@@ -257,6 +257,7 @@ async function main() {
     if (night.persona) phoneEnv.PILOT_VARIANT = 'persona';
   }
   if (process.env.TEACHER_PHONE_TOKEN_FILE) phoneEnv.TEACHER_PHONE_TOKEN_FILE = process.env.TEACHER_PHONE_TOKEN_FILE;
+  if (process.env.TEACHER_PUBLIC_COLONIES) phoneEnv.TEACHER_PUBLIC_COLONIES = process.env.TEACHER_PUBLIC_COLONIES;
   const phone = gameHandle(process.execPath, [path.join(study, 'teacher-phone.mjs')], { env: phoneEnv });
   try {
     if (!has('finished')) save('ready', { ...id, at: iso() });

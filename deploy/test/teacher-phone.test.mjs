@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 async function startViewer(t, root, archive = '', lineage = '', env = {}) {
   const script = fileURLToPath(new URL('../study/teacher-phone.mjs', import.meta.url));
   const child = spawn(process.execPath, [script], {
-    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:'', TEACHER_ARCHIVE_RUN_DIR:archive, TEACHER_LINEAGE_RUN_DIR:lineage, ...env},
+    env:{...process.env, TEACHER_RUN_DIR:root, TEACHER_PHONE_PORT:'0', TEACHER_PHONE_HOST:'127.0.0.1', TEACHER_PHONE_TOKEN_FILE:'', TEACHER_PUBLIC_COLONIES:'', TEACHER_ARCHIVE_RUN_DIR:archive, TEACHER_LINEAGE_RUN_DIR:lineage, ...env},
     stdio:['ignore','pipe','inherit'],
   });
   t.after(async () => { const done=once(child,'exit'); child.kill(); await done; });
@@ -133,6 +133,7 @@ test('overnight links stay pinned to their colony and archived pages cannot stop
   }
   const key=randomBytes(32).toString('base64url'); await writeFile(path.join(dinner,'phone-token'),key);
   const {request}=await startViewer(t,student,dinner,lineage,{PILOT_COLLECTION:'sentence-student',PILOT_ATTEMPT:'3'});
+  assert.equal((await request('/logs?colony=sentence-student-3')).status,401);
   const deadline='2026-12-12T22:30:00.000Z';
   await writeFile(path.join(student,'lifecycle/started.json'),JSON.stringify({deadline,maxRounds:0}));
   const auth=await request('/session',{method:'POST',headers:{Authorization:'Bearer '+key}});
@@ -150,6 +151,79 @@ test('overnight links stay pinned to their colony and archived pages cannot stop
   assert.equal((await request('/pilot/stop?colony=sentence-student-3',{method:'POST',headers})).status,200);
   await assert.rejects(readFile(path.join(firstStudent,'lifecycle/stop-request.json')),{code:'ENOENT'});
   await assert.rejects(readFile(path.join(hungerStudent,'lifecycle/stop-request.json')),{code:'ENOENT'});
+});
+
+test('only explicitly published attempts have a public read-only viewer, without private prompts or diagnostics', async t=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'public-phone-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const attempt=n=>path.join(root,'pilot-qwen32b-adapter-sentence-20261212-attempt-'+n);
+  for (const n of [5,6,7]) await mkdir(path.join(attempt(n),'lifecycle'),{recursive:true});
+  const {request,key}=await startViewer(t,attempt(7),'','',{
+    PILOT_COLLECTION:'sentence-student',PILOT_ATTEMPT:'7',
+    TEACHER_PUBLIC_COLONIES:'sentence-student-6, sentence-student-7,current,397b-matched,dinner,*'
+  });
+  const query='?colony=sentence-student-7';
+  const dir=path.join(attempt(7),'logs','public-r1-2026-12-12T01-02-03-004Z');
+  await mkdir(path.join(dir,'prompts'),{recursive:true});
+  const systemSha='a'.repeat(64);
+  await writeFile(path.join(dir,'prompts',systemSha+'.txt'),'PRIVATE system');
+  const base={agentId:'a01',lifeIndex:1,playerId:1,systemSha,requestedModel:'PRIVATE model',
+    request:{tools:[{name:'PRIVATE schema'}]},messages:[{role:'user',content:'PRIVATE history'}]};
+  const records=[
+    {t:10,round:1,trace:{turns:1},observation:'A berry is nearby.',reply:'I can plan.\n<tool_call>\n{"name":"think","arguments":{}}\n</tool_call>'},
+    {t:11,kind:'think',startRound:1,outcome:'kept',reasoning:'Think about berries.',set:{thought:'Find food.'},
+      observation:'PRIVATE deliberation prompt',error:'PRIVATE think failure',reply:'{"thought":"Find food."}'},
+    {t:12,round:2,trace:{turns:2},observation:'You finished thinking.',reply:'I will look.\n<tool_call>\n{"name":"look","arguments":{}}\n</tool_call>'},
+    {t:13,round:3,error:'PRIVATE transport failure'},
+    {t:14,round:4,held:'PRIVATE infrastructure'},
+  ];
+  await writeFile(path.join(dir,'llm.jsonl'),records.map(r=>JSON.stringify({...base,...r})).join('\n')+'\n');
+  await writeFile(path.join(dir,'events.jsonl'),[
+    {kind:'say',text:'Hello',data:{heardBy:['a02'],route:'PRIVATE route'}},
+    {kind:'system',text:'PRIVATE debug'}
+  ].map(e=>JSON.stringify({...e,t:10,agentId:'a01',playerId:1})).join('\n')+'\n');
+  const page=await (await request('/logs'+query)).text();
+  assert.match(page,/data-read-only="true"/);
+  assert.match(page,/value="sentence-student-6"/);
+  assert.doesNotMatch(page,/sentence-student-5|id="stop-pilot"|Stop run/);
+  assert.equal((await request('/logs?colony=sentence-student-6')).status,200);
+  for(const suffix of ['', '?colony=current','?colony=397b-matched','?colony=dinner','?colony=sentence-student-5',
+      query+'&colony=sentence-student-5', '?colony=sentence-student-5&colony=sentence-student-7',query+'&colony=sentence-student-7'])
+    for (const p of ['/logs','/pilot/status','/api/turns/agents','/api/turns','/api/turns/0'])
+      assert.equal((await request(p+suffix)).status,401,p+suffix);
+  for (const p of ['/api/turns/0'+query+'&conversation=1','/api/turns'+query+'&full=1','/api/turns/other'+query,'/pilot/stop'+query])
+    assert.equal((await request(p)).status,401,p);
+  assert.equal((await request('/api/turns/agents'+query+'&run=another')).status,404);
+  const read=async path=>{
+    const r=await request(path);
+    assert.equal(r.status,200,path);
+    const obj=await r.json();
+    assert.doesNotMatch(JSON.stringify(obj),/PRIVATE|systemSha|requestedModel|promptTokens|cachedTokens|messages|deadline/);
+    return obj;
+  };
+  assert.deepEqual(Object.keys(await read('/pilot/status'+query)).sort(),['maxRounds','phase','round']);
+  assert.equal((await read('/api/turns/agents'+query)).agents[0].agent,'a01.1');
+  const list=await read('/api/turns'+query+'&agent=a01.1&background=1&limit=2000');
+  assert.equal(list.turns.length,records.length);
+  const turns=await Promise.all(list.turns.map(s=>read('/api/turns/'+s.seq+query)));
+  assert.equal(turns[0].trace.told,'A berry is nearby.');
+  assert.equal(turns[0].trace.answer,'You finished thinking.');
+  assert.equal(turns[0].trace.call.name,'think');
+  assert.equal(turns[0].notebook.reasoning,'Think about berries.');
+  assert.equal(turns[1].notebook.thought,'Find food.');
+  assert.deepEqual(turns[0].events,[{kind:'say',text:'Hello',data:{heardBy:['a02']}}]);
+  const post={method:'POST',headers:{'X-Confirm-Colony-Stop':'yes'}};
+  assert.equal((await request('/pilot/stop'+query,post)).status,401);
+  await assert.rejects(readFile(path.join(attempt(7),'lifecycle','stop-request.json')),{code:'ENOENT'});
+  const session=await request('/session',{method:'POST',headers:{Authorization:'Bearer '+key}});
+  const headers={...post.headers,Cookie:session.headers.get('set-cookie').split(';')[0]};
+  assert.match(await (await request('/logs'+query,{headers})).text(),/Stop run/);
+  const owner=await (await request('/api/turns/0'+query+'&conversation=1',{headers})).json();
+  assert.equal(owner.system.text,'PRIVATE system');
+  assert.equal(owner.messages[0].content,'PRIVATE history');
+  assert.equal((await request('/pilot/stop?colony=sentence-student-6',{...post,headers})).status,409);
+  assert.equal((await request('/pilot/stop'+query+'&colony=sentence-student-6',{...post,headers})).status,400);
+  assert.equal((await request('/pilot/stop'+query,{...post,headers})).status,200);
 });
 
 test('reader shows the selected life’s expressed personality only for real adapter lives', async (t) => {
