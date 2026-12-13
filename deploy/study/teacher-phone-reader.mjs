@@ -1,4 +1,4 @@
-// The project turn reader, bundled from logreader commit 675faff8465b85ca38bfc562f8a2dcbae0f617da.
+// The project turn reader, bundled from logreader commit 21114768e3b34b6363ff02643724d248da2b6210.
 
 // agents/src/turnlog.ts
 import { closeSync, openSync, promises as fsp, readdirSync as readdirSync2, readFileSync, readSync, statSync as statSync2 } from "node:fs";

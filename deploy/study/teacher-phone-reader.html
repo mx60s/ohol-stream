@@ -774,7 +774,7 @@
       pre.append(linked(text, full.t, full.agent));
       box.append(el("h3", null, label), pre);
     };
-    if (entry.reasoning) show(entry.partialReasoning ? "Reasoning before interruption" : "Thinking call reasoning", entry.reasoning, true);
+    if (entry.reasoning) show(entry.partialReasoning ? "Thinking call reasoning · recorded portion" : "Thinking call reasoning", entry.reasoning, true);
     else {
       box.append(el("h3", null, "Thinking call reasoning"), el("div", "res", entry.reasoningDisabled
         ? "The model was asked to turn off its separate reasoning for this call."
