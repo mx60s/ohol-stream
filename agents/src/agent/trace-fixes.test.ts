@@ -202,9 +202,26 @@ test("a carried child turning three can use the offered jump under the strict gr
   assert.ok(hasJump(0));
   assert.ok(R.game.sent.includes("JUMP 0 0"));
   assert.ok(!hasJump(1), "jump leaves the menu after release");
-  assert.match(body(R, 1), /wriggled out[\s\S]*ate a Gooseberry/);
+  assert.match(body(R, 1), /tried to wriggle out[\s\S]*ate a Gooseberry/);
+  assert.doesNotMatch(body(R, 1), /put you down|You wriggled out/);
+  assert.equal(body(R, 1).split("stopped carrying you").length - 1, 1);
   assert.ok(R.game.food > 1);
   assert.equal(R.events.filter(e => e.data?.reflex).length, 1, "no reflex while held");
+});
+
+test("giving a child to herself is a drop, without a second recipient notice", async () => {
+  const notices: unknown[] = [];
+  const R = lena([call("give", { person: "LENA III" }), call("look")], {
+    players: [{ id: 1, age: 20, x: 0, y: 0, female: true, held: -3 }, { id: 3, age: 1, x: 0, y: 0, female: true, held: 0, motherId: 1 }],
+    names: [[1, "LENA KRETZSCHMER"], [3, "LENA III KRETZSCHMER"]],
+    hooks: { gave: () => notices.push(true) },
+  });
+  await R.until(() => R.calls.length >= 2);
+  assert.deepEqual(R.game.sent.filter(s => s.startsWith("DROP ")), ["DROP 0 0 -1"]);
+  assert.equal(R.game.world.self!.held.id, 0);
+  assert.deepEqual(notices, []);
+  assert.match(body(R, 1), /You set LENA III down at \(0, 0\)\./);
+  assert.doesNotMatch(body(R, 1), /beside LENA III/);
 });
 
 test("an untargeted drop from a blocked tile reports the actual child position", async () => {
@@ -1028,4 +1045,17 @@ test("a notice that is kept for recall ends with 'You will remember this.'; seve
   const mem = emptyMemory();
   tellNotices(mem, [kept("You are now 7.")]);
   assert.deepEqual(mem.learned, [{ key: "k", text: "You are now 7." }]);
+});
+
+test("concurrent drops onto an empty tile disclose only each player's resulting hand", () => {
+  // Pilot 12, events 4678 and 4679. Both saw the same empty tile before acting.
+  const first = "drop: tile (-287,465) nothing -> Leaf; holding Straight Branch -> nothing";
+  const second = "drop: tile (-287,465) nothing -> Leaf; holding Leaf -> Straight Branch";
+  assert.equal(resultText("drop", first), "You tried to put the Straight Branch down at (-287, 465). Your hands are now empty.");
+  const receipt = "You tried to put the Leaf down at (-287, 465). You now hold a Straight Branch.";
+  assert.equal(resultText("drop", second), receipt);
+  assert.equal(resultText("drop", second + " (your path passed within 2 tiles of a Bear at (1,2); no safer way around)"), receipt);
+  assert.equal(resultText("drop", second + " (the tile at (1,2) has a Stone, so you put it on the empty tile at (-287,465))"), receipt);
+  assert.equal(resultText("drop", "drop: tile (1,0) nothing -> Leaf; holding Leaf -> nothing"), "You put the Leaf down at (1, 0).");
+  assert.equal(resultText("drop", "drop: tile (1,0) Basket -> Basket containing Leaf; holding Leaf -> nothing"), "You put the Leaf into the Basket at (1, 0).");
 });

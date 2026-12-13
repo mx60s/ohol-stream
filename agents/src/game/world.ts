@@ -1440,7 +1440,7 @@ export class World {
     if (!this.inView?.has(p.id) && !this.inSight(this.posOf(p, now), PEOPLE_RADIUS)) return;
     if (before !== after) {
       if (after < 0) this.pushSeen("baby", "{0} picked up {1}", [this.snap(p), this.who(-after)]);
-      if (before < 0) this.pushSeen("baby", "{0} put down {1}", [this.snap(p), this.who(-before)]);
+      if (before < 0) this.pushSeen("baby", "{0} stopped carrying {1}", [this.snap(p), this.who(-before)]);
     }
     this.seeWound(p, after, now);
     if (u.justAte && u.lastAteId > 0) this.pushSeen("ate", `{0} ate ${withArticle(this.gd.name(u.lastAteId))}`, [this.snap(p)]);

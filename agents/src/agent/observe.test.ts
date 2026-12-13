@@ -858,7 +858,7 @@ test("WHAT YOU SAW NEARBY: babies picked up and put down, births, naming, out of
   assert.match(o, /- 1 turn ago: #9 AURORA TIDEWICK \(baby girl, 0\.0\) was born at \(3, 1\)/);
   assert.match(o, /- 1 turn ago: #4 LIRA TIDEWICK \(woman, 30\) picked up #9 AURORA TIDEWICK/);
   assert.match(o, /- 1 turn ago: #4 LIRA TIDEWICK \(woman, 30\) named #9 AURORA TIDEWICK/);
-  assert.match(o, /- 1 turn ago: #4 LIRA TIDEWICK \(woman, 30\) put down #9 AURORA TIDEWICK/);
+  assert.match(o, /- 1 turn ago: #4 LIRA TIDEWICK \(woman, 30\) stopped carrying #9 AURORA TIDEWICK/);
   assert.match(o, /- just now: #4 LIRA TIDEWICK \(woman, 30\) went out of view/);
   // one person doing many things in a turn: 2 lines, the rest counted
   w.handle({ type: "PU", updates: [pu(4, 3, 0, { forced: true })] });

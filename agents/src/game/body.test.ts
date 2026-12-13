@@ -536,6 +536,28 @@ test("give puts the held item on an empty tile next to the person and says where
   assert.equal((await body.give(2)).text, "not holding anything to give");
 });
 
+test("give only notifies a separate recipient when the child was still carried at DROP", async () => {
+  for (const released of [true, false]) {
+    const g = setup(-3, [99, 99]);
+    g.addPlayer({ id: 3, x: 0, y: 0, age: 1, held: 0, female: true });
+    g.addPlayer({ id: 2, x: 7, y: 0, age: 25, held: 0, female: true });
+    g.start();
+    const body = new Body({ send(cmd: string) {
+      if (released && cmd.startsWith("MOVE ")) g.players.get(1)!.held = 0;
+      g.conn.send(cmd);
+    } }, g.world, gd);
+    const r = await body.give(2);
+    if (released) {
+      assert.deepEqual(r, { text: "you are no longer carrying baby #3", item: null, at: null });
+      assert.equal(g.sent.some(cmd => cmd.startsWith("DROP ")), false);
+    } else {
+      assert.equal(r.item, "baby #3");
+      assert.deepEqual(r.at, [7, 0]);
+      assert.match(r.text, /put the baby #3 down next to #2/);
+    }
+  }
+});
+
 test("give reports the ground placement without suggesting pickup below the item's minimum age", async () => {
   for (const [name, age, eligible] of [["Leaf", 2, false], ["Gooseberry", 1, false], ["Gooseberry", 3, true], ["Hand Cart", 9, false]] as const) {
     const id = gd.idByName(name)!;

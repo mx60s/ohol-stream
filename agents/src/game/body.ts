@@ -683,8 +683,8 @@ export class Body {
     return `the ${what} at (${x},${y}) blocks walking; you're next to it at (${p[0]},${p[1]})`;
   }
 
-  /** the tile the last drop was sent to and what was on it just before (give reads it) */
-  private lastDrop: { at: Pos; there: number } | null = null;
+  /** The tile and hand at the last DROP (give reads them after the walk and action window). */
+  private lastDrop: { at: Pos; there: number; heldIdBefore: number } | null = null;
 
   /** Drop held item onto a tile (or into a container there). */
   async drop(x?: number, y?: number): Promise<string> {
@@ -731,12 +731,12 @@ export class Body {
     if (a !== "arrived") return `couldn't reach (${x},${y}): ${a}`;
     const heldId = this.world.self?.held.id ?? 0;
     const there = this.world.objAt(x, y).id;
-    this.lastDrop = { at: [x, y], there };
     // into a container that already holds something: the client's plain click (USE), which adds; DROP there is
     // the client's right-click "swap mode" (server.cpp addHeldToContainer inSwap) and trades with an item inside
     const into = heldId > 0 ? this.gd.get(there) : undefined;
     const add = !!into && into.numSlots > 0 && this.world.objAt(x, y).contained.length > 0 && !this.gd.transition(heldId, there);
     const r = await this.act(add ? `USE ${x} ${y} ${there}` : `DROP ${x} ${y} -1`, x, y);
+    this.lastDrop = { at: [x, y], there, heldIdBefore: r.heldIdBefore };
     if (Body.unchanged(r)) this.noteNoop({ kind: "drop", x, y, held: heldId, target: there });
     // A child leaves the map object unchanged. Include the drop location in the
     // receipt so a nearby release is not reported as being on our own tile.
@@ -976,9 +976,14 @@ export class Body {
     this.lastDrop = null;
     const r = await this.drop(spot[0], spot[1]);
     // drop may have put it on another empty tile; the result says what happened to the tile and the hand
-    const d = this.lastDrop as { at: Pos; there: number } | null;
+    const d = this.lastDrop as { at: Pos; there: number; heldIdBefore: number } | null;
     const at = d?.at ?? spot;
     const nowHeld = this.world.self?.held.id ?? 0;
+    // A child can leave our arms before DROP. An empty hand alone is not evidence of delivery.
+    if (held < 0 && nowHeld !== held && d?.heldIdBefore !== held)
+      return { text: `you are no longer carrying ${item}`, at: null, item: null };
+    // Giving a carried child to that same child was just a drop. Their own carrier event reports it.
+    if (held === -id) return { text: r, at: null, item: null };
     const onTile = this.world.objAt(at[0], at[1]).id;
     // A successful drop does not imply that a young recipient can pick up what landed.
     const recipient = this.world.players.get(id);
@@ -1287,7 +1292,8 @@ export class Body {
     this.send("JUMP 0 0");
     // server.cpp: a baby under 1 can't wriggle out of its own mother's arms (it only wiggles)
     if (me && carrier && this.world.currentAge(me) < 1 && me.ancestors[0] === carrier.id) return "wiggled, but a baby under 1 can't get out of its mother's arms";
-    return "wiggled out of their arms";
+    // JUMP is sent without waiting for an acknowledgement. The carrier update reports any release.
+    return "tried to wriggle out of their arms";
   }
 
   /** Show an emote (EMOT 0 0 i, the client's "/word"); waits briefly for the server to show it (PE) */

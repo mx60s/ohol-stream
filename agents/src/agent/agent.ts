@@ -2829,7 +2829,7 @@ export class Agent implements TurnAgent<TurnPlan> {
           const suffix = said ? result.slice(said[0].length) : "";
           progressed = !!said && (nameBefore !== (this.world?.self?.name ?? null) || /; (?:this (?:named|exiled|redeemed) |you now follow |it was written on |the order went to your )/.test(suffix));
         } else if (action.type === "emote") progressed = result.startsWith("you made the ");
-        else if (action.type === "jump") progressed = result === "wiggled out of their arms";
+        else if (action.type === "jump") progressed = result === "tried to wriggle out of their arms";
         else if (TRACE_PHYSICAL.has(action.type)) {
           const after = this.actionData(before);
           const moved = !!before.from && !!after.to && (before.from[0] !== after.to[0] || before.from[1] !== after.to[1]);

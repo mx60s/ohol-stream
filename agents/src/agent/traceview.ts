@@ -974,7 +974,7 @@ function deed(raw: string, c: ResultCtx): string | null {
     }
     return null;
   }
-  if ((m = /^drop: ([\s\S]*?)( \(the tile at [\s\S]*\))?$/.exec(raw))) {
+  if ((m = /^drop: ([\s\S]*?)( \(the tile at [\s\S]*\))?$/.exec(raw.split(" (your path passed ", 1)[0]))) {
     const ch = changes(m[1]);
     const release = /^at \((-?\d+),(-?\d+)\); holding /.exec(m[1]);
     const spot = release ? [Number(release[1]), Number(release[2])] : ch.at ?? c.to ?? null;
@@ -982,6 +982,12 @@ function deed(raw: string, c: ResultCtx): string | null {
     const at = `(${spot[0]}, ${spot[1]})`;
     const moved = m[2] ? ". The place you named was taken, so it went on the nearest empty tile" : "";
     if (/^(baby |a baby|the baby)/.test(ch.held[0]) || c.pronoun) return `set ${ch.held[0].replace(/^baby /, "")} down at ${at}`;
+    // Concurrent drops onto the same empty tile can change both hands while
+    // only the final tile is visible. Do not infer a swap or an item's location.
+    if (ch.tile?.[0] === "nothing" && (ch.held[1] !== "nothing" || ch.tile[1] !== ch.held[0])) {
+      const hands = ch.held[1] === "nothing" ? "Your hands are now empty" : `You now hold ${a(ch.held[1])}`;
+      return `tried to put ${the(ch.held[0])} down at ${at}. ${hands}`;
+    }
     if (ch.tile && ch.tile[0] !== "nothing") return `put ${the(ch.held[0])} into ${the(ch.tile[0].replace(/ containing .*$/, ""))} at ${at}`;
     return `put ${the(ch.held[0])} down at ${at}${moved}`;
   }
@@ -1038,7 +1044,7 @@ function deed(raw: string, c: ResultCtx): string | null {
   if ((m = /^waited (\d+) turns? \(/.exec(raw))) return `waited ${turnsN(Number(m[1]))}`;
   if ((m = /^waited (\d+) of (\d+) turns? before play was interrupted$/.exec(raw))) return `waited ${m[1]} of ${turnsN(Number(m[2]))}`;
   if ((m = /^you made the "(\w+)" emote/.exec(raw))) return `showed "${m[1]}" to the people near you`;
-  if (raw === "wiggled out of their arms") return "wriggled out of their arms";
+  if (raw === "tried to wriggle out of their arms") return raw;
   if (/^wiggled, but/.test(raw)) return "wriggled, but a baby under 1 cannot get out of someone's arms";
   return null;
 }

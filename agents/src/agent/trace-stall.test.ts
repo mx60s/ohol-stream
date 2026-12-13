@@ -100,3 +100,104 @@ test("named swaps respect visible timers on the actual tile and urgent observati
   assert.equal(detect("Your baby is crying with hunger."), 0);
   assert.equal(detect("You are very hungry."), 0);
 });
+
+const withHands = (t: TraceTurn, hands = "empty"): TraceTurn => ({
+  ...t, world: `${t.world}\nHands: ${hands}. Food: 10 of 20. Heat: cold.`,
+});
+const pile = [
+  step("go", "You walked 4 tiles to the Flint Chips (1/3 left) at (-279, 458).", "Flint Chips"),
+  { ...step("use", "You used the Flint Chip on the Flint Chips (1/3 left). The Flint Chip was used up."), args: { target: "Flint Chips", x: -279, y: 458 } },
+  { ...step("use", "You took a Flint Chip from the Flint Chips (2/3 left)."), args: { target: "Flint Chip", x: -279, y: 458 } },
+  step("go", "You walked 4 tiles to the Big Hard Rock at (-277, 454).", "Big Hard Rock"),
+  { ...step("use", "Nothing happened: a Flint Chip does nothing on a Big Hard Rock."), args: { target: "Big Hard Rock", x: -277, y: 454 } },
+].map((t, i) => withHands(t, i === 1 ? "empty" : "Flint Chip"));
+const thrice = (lap: TraceTurn[]) => traceStall([...lap, ...lap, ...lap].map(t => t.world?.includes("Hands: ") ? t : withHands(t)), "");
+
+test("unrecognized uses require three full matched laps including a failed interaction", () => {
+  assert.equal(twice(...pile), 0);
+  assert.equal(traceStall([...pile, ...pile, ...pile.slice(0, -1)], ""), 0);
+  const turns = [...pile, ...pile, ...pile.slice(0, -1), { ...pile.at(-1)!, world: null }];
+  const draft = pile.at(-1)!.world!;
+  assert.equal(traceStall(turns, draft), 5);
+  assert.equal(traceStall(turns, draft.replace("Hands:", "Your baby is crying with hunger.\nHands:")), 0);
+  assert.equal(traceStall(turns, draft.replace("Hands:", "A thing at (-279, 458) may disappear soon.\nHands:")), 0);
+  assert.equal(thrice([...pile, look, walk, look]), 8);
+  assert.equal(thrice([...pile, walk, look, walk, walk]), 9);
+  assert.equal(thrice(pile.slice(0, -1)), 0);
+  assert.equal(thrice([...pile.slice(0, -1), step("go", "Nothing happened: the way is blocked.")]), 0);
+});
+
+test("the fallback preserves use results, exact calls, care and trade boundaries", () => {
+  const put = pile[1]!;
+  const changed = { ...put, world: put.world!.replace("1/3", "2/3") };
+  assert.equal(traceStall([...pile, ...pile, pile[0]!, changed, ...pile.slice(2)], ""), 0);
+  assert.equal(traceStall([...pile, ...pile, pile[0]!, { ...put, args: { x: -278, y: 458 } }, ...pile.slice(2)], ""), 0);
+  const harvest = step("use", "You used the Sharp Stone on the Flint. It became a Flint Chips.", "Flint");
+  assert.equal(twice(fail, harvest), 0);
+  assert.equal(thrice([walk, harvest]), 0);
+  for (const name of ["give", "say", "pick_up_baby", "eat", "recall"]) {
+    assert.equal(thrice([...pile, step(name, "Done.")]), 0);
+  }
+});
+
+test("repeated failed attempts can vary walking distance and placement without hiding a changed use", () => {
+  const lap = (n: number, end = fail) => [
+    step("use", "You picked up the Leaf.", "Maple Tree"),
+    step("go", `You walked ${n} tiles.`, "-287, 465"),
+    end,
+    step("drop", `You put the Leaf down at (-287, ${n}).`),
+  ].map(t => withHands(t, t.name === "drop" ? "empty" : "Leaf"));
+  const retry = step("use", "Nothing happened: a Leaf does nothing on a Maple Tree.", "Maple Tree");
+  const first = [...lap(2, retry), ...lap(3, retry)];
+  const last = lap(4, retry);
+  assert.equal(traceStall(first, ""), 0);
+  assert.equal(traceStall([...first, ...last], ""), 4);
+  assert.equal(traceStall([...first, ...lap(4, { ...retry, world: "Nothing happened: the tile changed." })], ""), 0);
+  assert.equal(traceStall([...first, ...lap(4, { ...retry, world: "You took a Leaf from the Maple Tree." })], ""), 0);
+  assert.equal(traceStall([...first, ...lap(4, fail)], ""), 0);
+  assert.equal(traceStall([...first, ...last], "You gave birth to a baby."), 0);
+});
+
+test("a new item in hand after a concurrent placement breaks the failed loop", () => {
+  const lap = (x: number, food: number) => [
+    step("use", "You picked up the Leaf.\nHands: Leaf. Food: 10 of 20. Heat: cold.", "Maple Tree"),
+    step("use", "Nothing happened: a Leaf does nothing on a Maple Tree.\nHands: Leaf. Food: 10 of 20. Heat: cold.", "Maple Tree"),
+    step("drop", `You put the Leaf down at (${x}, 465).\nHands: empty. Food: ${food} of 20. Heat: cold.`),
+  ];
+  const turns = [...lap(-289, 11), ...lap(-288, 10), ...lap(-287, 9)];
+  const last = turns.at(-1)!;
+  const draft = last.world!;
+  last.world = null;
+  assert.equal(traceStall(turns, draft), 3);
+  assert.equal(traceStall(turns, draft.replace("Hands: empty", "Hands: Straight Branch")), 0);
+});
+
+test("third-lap comparison crosses changing look and swap locations but stops at period twelve", () => {
+  const lap = (x: number) => [
+    withHands(step("go", `You walked 1 tile to the Thread at (${x}, 436).`, "Thread"), "Milkweed Seed"),
+    withHands(step("drop", `You put the Milkweed Seed down at (${x}, 436) and picked up the Thread that was lying there.`, "Thread"), "Thread"),
+    withHands(step("look", `You are at (${x}, 436) on grassland.`), "Thread"),
+    withHands(step("go", "You walked 1 tile to the Milkweed Stalk at (-278, 437).", "Milkweed Stalk"), "Thread"),
+    withHands(step("drop", "You put the Thread down at (-278, 437) and picked up the Milkweed Stalk that was lying there.", "Milkweed Stalk"), "Milkweed Stalk"),
+    withHands(step("use", "Nothing happened: no Milkweed Stalk is in view on the ground.", "Milkweed Stalk"), "Milkweed Stalk"),
+    withHands(step("go", "You are already at the Thread.", "Thread"), "Milkweed Stalk"),
+    withHands(step("drop", "You put the Milkweed Stalk down at (-278, 437) and picked up the Thread that was lying there.", "Thread"), "Thread"),
+    withHands(step("look", "You are at (-278, 437) on yellow prairie."), "Thread"),
+    withHands(step("go", "You walked 1 tile to the Milkweed Debris at (-278, 438).", "Milkweed Debris"), "Thread"),
+    withHands(step("drop", `You put the Thread down at (${x + 1}, 436).`, "Milkweed Debris")),
+    withHands(step("use", "You picked up the Milkweed Seed.", "Milkweed Debris"), "Milkweed Seed"),
+  ];
+  const turns = [...lap(-279), ...lap(-278), ...lap(-277)];
+  assert.equal(traceStall(turns, ""), 12);
+  assert.equal(traceStall(turns.slice(1), ""), 0);
+  assert.equal(traceStall(turns, "Thread at (-278, 437) may disappear soon."), 0);
+  assert.equal(thrice([...lap(1), look]), 0);
+  const changed = [...turns];
+  changed[1] = withHands(changed[1]!, "Milkweed Seed");
+  assert.equal(traceStall(changed, ""), 0);
+  changed[1] = step("drop", "You put the Milkweed Seed down at (1, 0).", "Thread");
+  assert.equal(traceStall(changed, ""), 0);
+  const longer = [fail, ...Array.from({ length: 8 }, (_, i) => step("go", `You walked ${i + 1} tiles.`))];
+  assert.equal(twice(...longer.slice(0, 8)), 8);
+  assert.equal(twice(...longer), 0);
+});

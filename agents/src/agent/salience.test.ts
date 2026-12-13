@@ -39,7 +39,7 @@ test("being picked up or put down", () => {
   const g = family();
   const s = (carrierId: number | null) => ({ food: 4, cap: 4, carrierId });
   assert.match(bodyEvents(s(null), s(1), g.world)[0].reason, /#1 picked you up/);
-  assert.match(bodyEvents(s(1), s(null), g.world)[0].reason, /#1 put you down/);
+  assert.match(bodyEvents(s(1), s(null), g.world)[0].reason, /#1 stopped carrying you/);
 });
 
 test("speech: own baby's F is urgent, a stranger's baby nearby is not, adult speech nearby wakes, babbling doesn't", () => {
@@ -108,7 +108,7 @@ test("a baby with nothing happening idles instead of polling; a salient event wa
 
   A.cfg.babyIdleMaxMs = 10_000;
   t0 = Date.now();
-  setTimeout(() => A.noteSalient({ reason: "#1 put you down", urgent: true, t: Date.now() }), 100);
+  setTimeout(() => A.noteSalient({ reason: "#1 stopped carrying you", urgent: true, t: Date.now() }), 100);
   await A.betweenTurns(t0);
   const dt = Date.now() - t0;
   assert.ok(dt >= 90 && dt < 1000, `woken by the event (${dt} ms)`);

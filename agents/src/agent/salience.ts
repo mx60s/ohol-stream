@@ -77,7 +77,7 @@ export function bodyEvents(prev: BodySnapshot | null, cur: BodySnapshot | null, 
   }
   if (prev.carrierId !== cur.carrierId) {
     if (cur.carrierId != null) out.push({ reason: `${ref(cur.carrierId)} picked you up`, urgent: baby, t: now });
-    else out.push({ reason: `${ref(prev.carrierId!)} put you down`, urgent: baby, t: now });
+    else out.push({ reason: `${ref(prev.carrierId!)} stopped carrying you`, urgent: baby, t: now });
   }
   if (gd && cur.held != null && cur.held !== prev.held && cur.held > 0) {
     const c = gd.condition(cur.held);
