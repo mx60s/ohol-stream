@@ -4,7 +4,7 @@ import { sayLimit } from "../game/body.ts";
 import { GameData } from "../game/gameData.ts";
 import { traceCallOptions, traceProbeRequest } from "./agent.ts";
 import { LlmHttpError, type LlmResult } from "./llm.ts";
-import { callText, parseStrictTraceReply, parseTraceReply, traceTools } from "./trace.ts";
+import { callText, parseStrictTraceReply, parseTraceReply, readTrace, emptyTrace, traceMessages, traceTools } from "./trace.ts";
 import { traceRig, type Step } from "./trace-rig.ts";
 
 const cfg = { traceStrictReply: true, traceWire: "qwen", traceThought: "required", traceToolChoice: "none", llmReasoningStyle: "vllm" } as const;
@@ -34,6 +34,24 @@ test("strict Qwen wire accepts its required thought, XGrammar argument spelling 
     assert.equal(read(tagged("think", "{}"), age).ok, age >= 3);
     assert.equal(read(tagged("pick_up_baby", '{"person":"baby"}'), age).ok, age >= 10);
   }
+});
+
+test("single-sentence decoding blocks a leading tool object without rewriting old turns", () => {
+  const tools = offered(0);
+  const opts = traceCallOptions({ ...cfg, traceSingleSentence: true }, tools, 0);
+  const fmt = opts.extra?.response_format as { format: { elements: { pattern: string }[] } };
+  const grammar = new RegExp(`^${fmt.format.elements[0].pattern}$`, "u");
+  const prefix = '{"name": "say", "arguments": {"text": "F"}}';
+  for (const [line, ok] of [[prefix + ".", false], [prefix + " I am hungry.", false], ["I am hungry.", true], ["I see {F}.", true]] as const) {
+    const text = tagged("say", '{"text": "F"}', line);
+    assert.equal(grammar.test(line + "\n"), ok);
+    assert.equal(parseStrictTraceReply(reply(text), tools, sayLimit(0), true).ok, ok);
+    assert.ok(read(text, 0).ok); // Other strict modes retain their own grammar.
+  }
+  const turn = { thought: prefix + ".", name: "say", args: { text: "F" }, world: null, snap: null };
+  const saved = readTrace({ ...emptyTrace(), opening: "Newborn.", turns: [turn] });
+  assert.ok(saved);
+  assert.equal(traceMessages("System", saved, "Now.", { toolResponse: true })[2].content, callText(turn));
 });
 
 test("strict validation checks the entire original completion before cleanup, fallback, truncation or argument coercion", () => {

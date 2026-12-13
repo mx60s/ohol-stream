@@ -111,7 +111,8 @@ export function toolStage(age: number): number {
 const requiredThoughtPattern = `[^<\\n \\t][^<\\n]{0,${TRACE_THOUGHT_CHARS - 1}}\\n`;
 const requiredThoughtLine = new RegExp(`^${requiredThoughtPattern}`, "u");
 // End the visible field while the model is choosing its next token. The raw reply contains the whole sampled sentence.
-const singleSentencePattern = String.raw`[^<\n \t.!?。！？][^<\n.!?。！？]{0,${TRACE_THOUGHT_CHARS - 2}}[.!?。！？]\n`;
+// A newborn can otherwise start the sentence with a second, untagged tool object and copy it from history.
+const singleSentencePattern = String.raw`[^<{\n \t.!?。！？][^<\n.!?。！？]{0,${TRACE_THOUGHT_CHARS - 2}}[.!?。！？]\n`;
 const singleSentenceLine = new RegExp(`^${singleSentencePattern}`, "u");
 const tagEnd = "}\n</tool_call>";
 const tagBegin = (name: string) => `<tool_call>\n{"name": "${name}", "arguments": `;

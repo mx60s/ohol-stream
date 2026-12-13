@@ -79,6 +79,9 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
     assert.equal(sideModel(config,'summary'),'base');
   }
   const examples=[example(1),example(21)], tokens: {sha256:string;count:number}[] = [];
+  const thoughtPattern = (ex: Example) => (ex.options.extra?.response_format as { format: { elements: { pattern: string }[] } }).format.elements[0].pattern;
+  const ordinaryThoughtPattern = thoughtPattern(examples[0]);
+  assert.equal(thoughtPattern(examples[1]), ordinaryThoughtPattern);
   // No generation is attempted unless both the opening and assistant/world history render exactly.
   for (const ex of examples) tokens.push(await verifyInput(ex,post));
   const evidence=(age:number,kind:string,r:LlmResult)=>({
@@ -126,7 +129,7 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
     record(adult.age,'year',r);
   }
   return {ok:true,endpoint:config.llmBaseUrl,model:config.llmModel,ordinaryModel,
-    ...(matchedStudent ? {thinkModel:registered ?? 'base'} : {}),
+    ...(matchedStudent ? {thinkModel:registered ?? 'base',ordinaryThoughtPattern} : {}),
     studentTemplateSha256:student.templateSha256,renderedTokens:tokens,calls};
 }
 

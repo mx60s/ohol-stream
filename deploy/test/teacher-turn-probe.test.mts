@@ -45,7 +45,7 @@ test('matched decision decoder and live parser end the thought at its first term
   const ex=example(21);
   assert.equal(config.traceSingleSentence,true);
   const pattern=(ex.options.extra as any).response_format.format.elements[0].pattern;
-  assert.equal(pattern,String.raw`[^<\n \t.!?。！？][^<\n.!?。！？]{0,298}[.!?。！？]\n`);
+  assert.equal(pattern,String.raw`[^<{\n \t.!?。！？][^<\n.!?。！？]{0,298}[.!?。！？]\n`);
   const grammar=new RegExp('^(?:'+pattern+')$','u');
   for(const [line,expected] of [['A berry is here.',true],['Where is my baby?',true],['我饿了。',true],['x'.repeat(299)+'!',true],['x'.repeat(300)+'.',false],['I need to:',false],['I need to. Then I',false],['A. B.',false],['!',false]] as const){
     const raw=line+'\n<tool_call>\n{"name": "look", "arguments": {}}\n</tool_call>';
@@ -138,6 +138,7 @@ test('matched student verifies both base calls, rejects a reverted flag and reco
     },()=>fixed);
     const proof = await probe();
     assert.equal(proof.thinkModel,'base');
+    assert.equal(proof.ordinaryThoughtPattern,String.raw`[^<{\n \t.!?。！？][^<\n.!?。！？]{0,298}[.!?。！？]\n`);
     assert.deepEqual(proof.calls.slice(-2).map(c=>[c.servedModel,c.finishReason,c.reasoningTokens,c.reasoningChars>0]),
       [['base','stop',6,true],['base','stop',0,false]]);
     for (const kind of ['think','year']) {
