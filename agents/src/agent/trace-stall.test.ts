@@ -68,3 +68,35 @@ test("leave birth, food, care and short timers alone without suppressing unrelat
   assert.equal(detect("Fertile Soil Deposit at (1, 2) becomes Empty Pit in about 2 turns."), 0);
   assert.equal(detect("Milkweed at (1, 2) becomes Flowering Milkweed in 1 turn."), 1);
 });
+
+test("two laps of exact inverse swaps must exchange both objects on the same actual tile", () => {
+  const swap = (put: string, took: string, x = -325) => ({
+    ...step("drop", `You put the ${put} down at (${x}, 463) and picked up the ${took} that was lying there.`),
+    args: { x: -325, y: 463 },
+  });
+  const a = swap("Adobe", "Letter Stock"), b = swap("Letter Stock", "Adobe");
+  assert.equal(traceStall([a, b, a], ""), 0);
+  assert.equal(traceStall([a, b, a, { ...b, world: null }], b.world!), 2);
+  assert.equal(twice(b, a), 2);
+  assert.equal(twice(a, look, b), 3);
+  assert.equal(twice(a, a), 0);
+  assert.equal(twice(a, swap("Letter Stock", "Adobe", -324)), 0);
+  assert.equal(twice(a, swap("Letter Stock", "Stone")), 0);
+  assert.equal(twice(a, step("drop", "You put the Letter Stock down at (-325, 463).")), 0);
+  assert.equal(twice(swap("Adobe", "nothing"), swap("nothing", "Adobe")), 0);
+  assert.equal(twice(swap("Adobe", "Adobe")), 0);
+  assert.equal(twice({ ...a, name: "use" }, b), 0);
+});
+
+test("named swaps respect visible timers on the actual tile and urgent observations", () => {
+  const a = step("drop", "You put the Stone down at (1, -2) and picked up the Leaf that was lying there.", "Leaf");
+  const b = step("drop", "You put the Leaf down at (1, -2) and picked up the Stone that was lying there.", "Stone");
+  const detect = (note: string) => traceStall([
+    { ...a, world: "You walked 1 tile and " + a.world!.slice(4) }, b, a, { ...b, world: null },
+  ], b.world + "\n" + note);
+  assert.equal(detect("A thing at (2, -2) may disappear soon."), 2);
+  assert.equal(detect("A thing at (1, -2) may disappear soon."), 0);
+  assert.equal(detect("Ember Leaf in your hands gone within 1 turn."), 0);
+  assert.equal(detect("Your baby is crying with hunger."), 0);
+  assert.equal(detect("You are very hungry."), 0);
+});

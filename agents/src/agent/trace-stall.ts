@@ -1,6 +1,7 @@
 import { traceCallKey, type TraceTurn } from "./trace.ts";
 
 const WALK = /^You walked \d+ tiles?(?: to \(-?\d+, -?\d+\))? and /;
+const SWAP = /^You put (.+?) down at \((-?\d+), (-?\d+)\) and picked up (.+?) that was lying there\.$/;
 const EXPIRING = /^(.+?) (?:at \((-?\d+), (-?\d+)\)|in your hands) (?:may (?:become .+|disappear) soon|(?:becomes .+ in|gone (?:in|within)) (?:about |less than )?[123] turns?)\.$/gm;
 
 // Pair inverse changes by item and container, or by both sides of the transformation.
@@ -38,7 +39,16 @@ export function traceStall(turns: readonly TraceTurn[], draft: string): number {
       line = refusal < 0 ? line.replace(WALK, "You ") : line.slice(refusal);
     }
     const failed = line.startsWith("Nothing happened:");
-    const change = interaction && !failed ? inverse(line) : null;
+    let change = interaction && !failed ? inverse(line) : null;
+    const swap = t.name === "drop" && SWAP.exec(line);
+    if (swap) {
+      // Only a reverse swap of the same two objects on the same actual tile cancels
+      // this change. A named drop can resolve to different tiles on different turns.
+      const [, put, x, y, took] = swap;
+      if (put === took || /^(?:the )?nothing$/.test(put) || /^(?:the )?nothing$/.test(took)) break;
+      if (timers.some(([, , tx, ty]) => tx === x && ty === y)) break;
+      change = put < took ? "+swap:" + JSON.stringify([x, y, put, took]) : "-swap:" + JSON.stringify([x, y, took, put]);
+    }
     if (interaction && !failed && !change) break;
     const survey = t.name === "look" && /^You are at \(-?\d+, -?\d+\)/.test(line);
     if (t.name === "look" && !survey) break;

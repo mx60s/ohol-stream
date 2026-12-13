@@ -352,6 +352,33 @@ test("the scheduled thinking nudge is not shown before she has taken 10 turns in
   assert.ok(R.lines.some((l) => l.kind === "nudge" && l.outcome === "skipped"), "the nudges that fell due too early are recorded as skipped");
 });
 
+test("a missing target with the held item's name describes the ground search, including go with unused coordinates", async () => {
+  const R = lena([
+    call("use", { target: "Yew Shaft" }), call("use", { target: "Yew Shaft" }),
+    call("go", { target: "Yew Shaft", x: 20, y: 30 }), call("go", { target: "Shaft" }), call("look"),
+  ], {}, { tiles: [[0, 1, "Yew Shaft"], [2, 0, "Stone"]] });
+  await R.until(() => R.calls.length >= 5);
+  assert.match(body(R, 2), /^Nothing happened: you see nothing called "Yew Shaft" on the ground here; you are holding the Yew Shaft; close by: Stone.*\n[\s\S]*Hands: Yew Shaft\./);
+  assert.match(body(R, 3), /^Nothing happened: you see nothing called "Yew Shaft" on the ground here and remember no location for one; you are holding the Yew Shaft; close by: Stone.*the x and y sent with the name were not used/);
+  assert.match(body(R, 4), /^Nothing happened: you see nothing called "Shaft" here and remember none/, "a partial name alone does not imply a held match");
+  assert.equal(R.game.world.self!.held.id, gd.idByName("Yew Shaft"));
+});
+
+test("a remembered location still appears when the matching item is in hand", async () => {
+  const R = lena([call("use", { target: "Yew Shaft" }), call("use", { target: "Yew Shaft" }), call("look")],
+    {}, { tiles: [[0, 1, "Yew Shaft"]] });
+  R.agent.trace!.mem.places["Yew Shaft"] = { id: gd.idByName("Yew Shaft")!, at: [[42, 0]] };
+  await R.until(() => R.calls.length >= 3);
+  assert.match(body(R, 2), /^Nothing happened: no Yew Shaft is in view on the ground; you are holding the Yew Shaft; you last saw one at \(42, 0\)/);
+});
+
+test("another visible item with the same name stays a valid use target", async () => {
+  const R = lena([call("use", { target: "Yew Shaft" }), call("use", { target: "Yew Shaft" }), call("look")],
+    {}, { tiles: [[0, 1, "Yew Shaft"], [2, 0, "Yew Shaft"]] });
+  await R.until(() => R.calls.length >= 3);
+  assert.match(body(R, 2), /used the Yew Shaft on the Yew Shaft.*Pile of Yew Shafts/i);
+});
+
 test("go with a name and x,y: the name wins; a name that fits nothing is refused, and the line says the x and y were not used", async () => {
   // the Stone is at (0, 1); the coordinates sent with it point 300 tiles away
   const R = lena([call("go", { target: "Stone", x: 4, y: -300 }), call("go", { target: "ARIA", x: 4, y: -300 }), call("go", { target: "ARIA" }), call("go", { x: 2, y: 0 }), call("wait", { turns: 1 })]);

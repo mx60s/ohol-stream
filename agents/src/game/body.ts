@@ -506,7 +506,7 @@ export class Body {
     if (Body.unchanged(r)) return `${verb} at (${x},${y}): nothing happened`;
     // MX coalesces edits on one tile and identifies only the last writer. A change in our hand
     // can be real even when another player took the product. Don't record their edit as our recipe.
-    const cell = verb === "use" && r.cellChanged ? this.world.cell(x, y) : undefined;
+    const cell = (verb === "use" || verb === "swap") && r.cellChanged ? this.world.cell(x, y) : undefined;
     const other = cell?.by && cell.by !== this.world.selfId;
     // A timer can finish while USE is in flight. Report only what we saw when
     // time explains the tile change and no use of this pair leaves both that tile
@@ -790,13 +790,21 @@ export class Body {
     if (blocked) return `can't swap: ${blocked}`;
     const person = this.personInsteadOfItem(x, y);
     if (person) return `swap at (${x},${y}): nothing happened (${person})`;
+    const original = this.world.cell(x, y);
     const a = await this.approach(x, y);
     if (a !== "arrived") return `couldn't reach (${x},${y}): ${a}`;
+    await this.actionWindow();
     const heldId = this.world.self?.held.id ?? 0;
     const there = this.world.objAt(x, y).id;
-    const r = await this.act(`SWAP ${x} ${y}`, x, y);
+    // A loose item can disappear during the walk. Check the same witnessed chain as
+    // named use before our own map update replaces the evidence. SWAP still goes out.
+    const editor = original?.obj.id && !there ? this.world.witnessedEditor(x, y, original) : undefined;
+    const who = editor ? this.editorName?.(editor) ?? "Someone" : null;
+    const r = await this.actNow(`SWAP ${x} ${y}`, x, y);
     if (Body.unchanged(r)) this.noteNoop({ kind: "swap", x, y, held: heldId, target: there });
     const out = this.summarize("swap", x, y, r);
+    if (who && out.startsWith("swap: tile ") && r.heldAfter === "nothing" && r.after === r.heldBefore)
+      return `${out}; ${who} last changed the tile before you acted`;
     if (!/nothing happened$/.test(out)) return out;
     // server.cpp SWAP: the held item and a loose item on the tile trade places
     const o = this.gd.get(there);

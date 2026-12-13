@@ -2394,7 +2394,10 @@ export class Agent implements TurnAgent<TurnPlan> {
     const mem = this.trace!.mem;
     const place = rememberedPlace(q, mem.places, pos);
     if (place && go) return reach(`where you saw ${/^[aeiou]/i.test(place.name) ? "an" : "a"} ${place.name}`), set(place.at[0], place.at[1]);
-    if (place) return `nothing happened (no ${place.name} is in view; you last saw one ${placeWhere(pos, place.at)}; walk there with go)`;
+    // The target search excludes the item in hand. Do not deny seeing that very item.
+    const held = me.held.id > 0 ? this.gd.name(me.held.id) : "";
+    const carried = held && nameMatch(q, held) === 2 ? `; you are holding the ${held}` : "";
+    if (place) return `nothing happened (no ${place.name} is in view${carried ? " on the ground" : ""}${carried}; you last saw one ${placeWhere(pos, place.at)}; walk there with go)`;
     if (go) {
       // 5. a person in view by any other words (a flower, a description), 6. the place she last saw someone she knows
       const who = this.targetPerson({ type: "go", who: q }, false, 0, 0);
@@ -2407,7 +2410,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       if (known) return `nothing happened (${known.name} is not in view, and you have not seen where they went)`;
     }
     const near = nearbyNames(pos, things);
-    return `nothing happened (you see nothing called "${q}" here${kind === "go" ? " and remember none" : ""}${near ? `; close by: ${near}` : ""})`;
+    const scope = carried ? `on the ground here${go ? " and remember no location for one" : ""}` : `here${go ? " and remember none" : ""}`;
+    return `nothing happened (you see nothing called "${q}" ${scope}${carried}${near ? `; close by: ${near}` : ""})`;
   }
 
   /**

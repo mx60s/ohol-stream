@@ -986,9 +986,18 @@ function deed(raw: string, c: ResultCtx): string | null {
     return `put ${the(ch.held[0])} down at ${at}${moved}`;
   }
   if ((m = /^swapped at \((-?\d+),(-?\d+)\): you put down the ([\s\S]*?) and picked up the ([\s\S]*?) that was lying there/.exec(raw))) return `put the ${m[3]} down at (${m[1]}, ${m[2]}) and picked up the ${m[4]} that was lying there`;
-  if ((m = /^swap: ([\s\S]*)$/.exec(raw))) {
+  if ((m = /^swap: ([\s\S]*?)(?:; ([^;\n]+ last changed the tile before you acted))?(?: \(your path passed [\s\S]*\))?$/.exec(raw))) {
     const ch = changes(m[1]);
-    if (ch.held && ch.at) return `put ${the(ch.held[0])} down at (${ch.at[0]}, ${ch.at[1]}) and picked up ${the(ch.held[1])} that was lying there`;
+    if (ch.held && ch.at) {
+      const [before, after] = ch.held;
+      const at = `(${ch.at[0]}, ${ch.at[1]})`;
+      if (before === "nothing") return `picked up ${the(after)} at ${at}`;
+      if (after === "nothing") {
+        if (ch.tile?.[1] !== before) return `tried to swap at ${at}. Your hands are now empty`;
+        return `put ${the(before)} down at ${at}` + (m[2] ? ". " + m[2] : "");
+      }
+      return `put ${the(before)} down at ${at} and picked up ${the(after)} that was lying there`;
+    }
   }
   if ((m = /^ate ([\s\S]*?); food \d+ -> \d+\/\d+([\s\S]*)$/.exec(raw))) {
     let out = `ate ${a(m[1])}`;

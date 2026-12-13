@@ -296,6 +296,52 @@ test("named use attributes one witnessed edit only by a name this life knows una
   }
 });
 
+test("a swap can put down an item without picking anything up", () => {
+  const raw = "swap: tile (-302,474) nothing -> Straight Branch; holding Straight Branch -> nothing";
+  const text = resultText('drop "Sharp Stone"', raw, { from: [-309, 479], to: [-303, 474] });
+  assert.equal(text, "You walked 6 tiles to (-303, 474) and put the Straight Branch down at (-302, 474).");
+  assert.equal(resultText("drop", raw + " (your path passed within 2 tiles of a Bear at (-301,474); no safer way around)"),
+    "You put the Straight Branch down at (-302, 474).");
+  assert.equal(resultText("drop", "swap: tile (1,0) Sharp Stone -> Stone; holding Stone -> Sharp Stone"),
+    "You put the Stone down at (1, 0) and picked up the Sharp Stone that was lying there.");
+  assert.equal(resultText("swap", "swap: tile (1,0) Stone -> nothing; holding nothing -> Stone"),
+    "You picked up the Stone at (1, 0).");
+});
+
+test("swap reports only a recent witnessed editor before a one-sided placement", async () => {
+  for (const why of ["known", "unknown", "ambiguous", "hidden", "stale", "unattributed"]) {
+    const { g, A } = namedUse("Straight Branch", "Sharp Stone", 1, [7, 8]);
+    g.world.names.set(7, "DYLANNE");
+    if (why !== "unknown") A.acq.learn(7, "DYLANNE");
+    if (why === "ambiguous") A.acq.learn(8, "DYLANNE");
+    const sent: string[] = [];
+    const body = new Body({ send(cmd) {
+      sent.push(cmd);
+      changeTile(g, 1, 0, id("Straight Branch"), 1);
+      g.world.self!.held = { id: 0, contained: [] };
+    } }, g.world, gd);
+    body.editorName = actor => A.people().uniqueKnownName(actor);
+    body.actionWindow = async () => {
+      if (why === "hidden") g.world.players.get(7)!.x = 80;
+      changeTile(g, 1, 0, 0, why === "unattributed" ? -1 : 7);
+      if (why === "stale") g.world.cell(1, 0)!.t -= 7000;
+    };
+    const text = resultText("drop", await body.swap(1, 0));
+    assert.deepEqual(sent, ["SWAP 1 0"]);
+    const who = why === "known" ? "DYLANNE" : why === "unknown" || why === "ambiguous" ? "Someone" : "";
+    assert.equal(text, "You put the Straight Branch down at (1, 0)." + (who ? ` ${who} last changed the tile before you acted.` : ""), why);
+  }
+});
+
+test("a different editor during SWAP is not credited as our swap", async () => {
+  const { g, A } = namedUse("Straight Branch", "Sharp Stone", 1, [7]);
+  A.acq.learn(7, "DYLANNE");
+  const body = new Body({ send() { changeTile(g, 1, 0, 0, 7); } }, g.world, gd);
+  body.editorName = actor => A.people().uniqueKnownName(actor);
+  assert.equal(resultText("drop", await body.swap(1, 0)),
+    "DYLANNE last changed the tile at (1, 0) during your attempt. It is now empty. You still hold Straight Branch.");
+});
+
 test("named use credits just the last witnessed edit during a walk, including two changes to wall stakes", async () => {
   // Pilot 7 rounds 154–155: the floor stakes changed twice before Elara arrived with adobe.
   for (const last of [7, 8, 9]) {
