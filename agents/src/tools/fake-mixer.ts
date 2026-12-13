@@ -36,7 +36,7 @@ export interface FakeMixerOptions {
   /** a scaling spec's text: weights follow its rule and /health reports it */
   scalingText?: string;
   /** what /health identity and POST identity report: the pole set, pole B hashes and A0 hash */
-  pin?: { set: string; poles: Record<string, string>; a0Sha256: string };
+  pin?: { set: string; poles: Record<string, string>; a0Sha256: string; p053BSha256?: string };
 }
 
 export interface FakeMixerCall {
@@ -63,20 +63,22 @@ export async function startFakeMixer(o: FakeMixerOptions = {}) {
   let healthPatch: Record<string, any> = {};
   /** applied to every 200 reply to POST /agents (setReplyPatch: a mixer that applies other weights) */
   let replyPatch: ((r: Record<string, any>) => Record<string, any>) | null = null;
+  const base_adapters = o.pin?.p053BSha256 ? { p053: 1 } : {};
+  const hashes: Record<string, string> = { ...o.pin?.poles, ...(o.pin?.p053BSha256 ? { p053: o.pin.p053BSha256 } : {}) };
   const denseHealth = () => {
     if (!spec || !o.pin) return {};
     const pin = o.pin;
     const identity = {
-      mode: "dense", base_adapters: {}, manifest_sha256: "f".repeat(64), set: pin.set, poles: Object.keys(pin.poles), signature: "s1", current_signature: "s1",
-      scaling: { version: spec.version, sha256: spec.sha256 }, expected: { a0_sha256: pin.a0Sha256, b_sha256: pin.poles },
+      mode: "dense", base_adapters, manifest_sha256: "f".repeat(64), set: pin.set, poles: Object.keys(hashes), signature: "s1", current_signature: "s1",
+      scaling: { version: spec.version, sha256: spec.sha256 }, expected: { a0_sha256: pin.a0Sha256, b_sha256: hashes },
       worker: {
-        ok: true, state: "ok", pid: 4242, alive: true, signature: "s1", poles: Object.keys(pin.poles), attached_layers: 448, dual_stream: false, verified: { a0_sha256: pin.a0Sha256, b_sha256: pin.poles },
+        ok: true, state: "ok", pid: 4242, alive: true, signature: "s1", poles: Object.keys(hashes), attached_layers: 448, dual_stream: false, verified: { a0_sha256: pin.a0Sha256, b_sha256: hashes },
         flags: { test_knobs: false, debug_dump: false, dual_stream: false, also_stock: false, batch_invariant: false }, serve_iter: "1",
       },
       audit: { ok: true, iter: "1", signature: "s1", seconds: 41, summary: { requests: 16, tokens: 1024, token_mismatch: 0, logprob_mismatch: 0, top5_mismatch: 0, max_logprob_diff: 0, ok: true } },
     };
     return {
-      ok: true, mode: "dense", canary: { ok: true, state: "ok", effect_vs_base: 0.4 }, base_adapters: {},
+      ok: true, mode: "dense", canary: { ok: true, state: "ok", effect_vs_base: 0.4 }, base_adapters,
       scaling: { version: spec.version, sha256: spec.sha256, text: o.scalingText }, ...healthPatch, identity: { ...identity, ...(healthPatch.identity ?? {}) },
     };
   };
@@ -87,10 +89,11 @@ export async function startFakeMixer(o: FakeMixerOptions = {}) {
   const reply200raw = (model: string, canon: Record<string, number>, created: boolean): Record<string, any> => {
     if (!spec || !o.pin || model === "base") return { model, rank: model === "base" ? 0 : 16, norm: 0, ms: 1, created, ...(spec && model === "base" ? { weights: {}, coefficients: {} } : {}) };
     const r = scaleWeights(canon, spec);
+    const weights = { ...r.weights, ...base_adapters };
     return {
-      model, rank: 16, norm: 0, ms: 1, created, weights: r.weights, coefficients: canon,
+      model, rank: o.pin.p053BSha256 ? 64 : 16, norm: 0, ms: 1, created, weights, coefficients: canon,
       scaling: { version: r.version, sha256: r.sha256, cap: r.cap, cap_bound: r.cap_bound, scale: r.scale, floor_fallback: r.floor_fallback, floor_scale: r.floor_scale, total_cost: r.total_cost, total_cost_applied: r.total_cost_applied, unscaled: r.unscaled, clipped: r.clipped },
-      identity: { set: o.pin.set, a0_sha256: o.pin.a0Sha256, b_sha256: Object.fromEntries(Object.keys(canon).map((p) => [p, o.pin!.poles[p]])) },
+      identity: { set: o.pin.set, a0_sha256: o.pin.a0Sha256, b_sha256: Object.fromEntries(Object.keys(weights).map((p) => [p, hashes[p]])) },
     };
   };
 
@@ -122,6 +125,7 @@ export async function startFakeMixer(o: FakeMixerOptions = {}) {
         return reply(200, { fail, latency });
       }
       if (req.method === "GET" && url.pathname === "/health") {
+        if (o.pin?.p053BSha256 && o.key && req.headers.authorization !== `Bearer ${o.key}`) return reply(401, { error: "unauthorized" });
         const body = {
           vllm: "up", agents: registry.size, loaded: [...registry.values()].filter((e) => e.model !== "base").length, fake: true,
           pole_sets: Object.fromEntries([...sets].map((name) => [name, { poles: [...poles], rank: 16, signature: poleSignature }])),
@@ -168,7 +172,8 @@ export async function startFakeMixer(o: FakeMixerOptions = {}) {
           return reply(200, reply200(old.model, sorted, false));
         }
         const key = JSON.stringify({ set, c: sorted });
-        const model = Object.keys(sorted).length ? `agent-${id.replace(SAFE, "_").slice(0, 64)}-${createHash("sha256").update(key).digest("hex").slice(0, 10)}` : "base";
+        const suffix = createHash("sha256").update(key).digest("hex").slice(0, o.pin?.p053BSha256 ? 12 : 10);
+        const model = Object.keys(sorted).length ? `agent-${id.replace(SAFE, "_").slice(0, 64)}-${suffix}` : o.pin?.p053BSha256 ? `shared-${suffix}` : "base";
         registry.set(id, { id, model, set, coefficients: sorted });
         return reply(200, reply200(model, sorted, true));
       }

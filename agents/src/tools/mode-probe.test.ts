@@ -239,3 +239,16 @@ test("TRACE_FORMAT=1 (the pilot's files as they are): the mode probe sends trace
     fake.close();
   }
 });
+
+test("the fixed and mixed student probe pins base to the larger think context only", async () => {
+  const { modelLenCheck } = await import("./mode-probe.ts");
+  const mixed = { studyArm: "mixed" as const, llmModel: "base", thinkMaxModelLen: 24576,
+    mixedIdentity: { set: "raw", p053BSha256: "a".repeat(64), a0Sha256: "", poles: {}, scalingVersion: "", scalingSha256: "", isolationAudit: true } };
+  const models = { data: [{ id: "other", max_model_len: 16384 }, { id: "base", max_model_len: 24576 }] };
+  for (const cfg of [mixed, { llmModel: "qwen32b-night-adapter", thinkMaxModelLen: 24576 }]) {
+    assert.deepEqual(modelLenCheck(models, 16384, cfg), { len: 24576, problem: null });
+    assert.match(modelLenCheck({ data: [{ id: "base", max_model_len: 16384 }] }, 16384, cfg).problem!, /THINK_MAX_MODEL_LEN/);
+    assert.match(modelLenCheck({ data: [{ id: "other", max_model_len: 24576 }] }, 16384, cfg).problem!, /not reported/);
+  }
+  assert.deepEqual(modelLenCheck(models, 16384, { ...mixed, mixedIdentity: null }), { len: 16384, problem: null });
+});

@@ -119,3 +119,61 @@ test("an urgent event after completion shares only a finished conclusion and goa
   assert.match(R.A.trace.results.join(" "), /I can eat[.].*Find a gooseberry bush/);
   checkPrivate(R);
 });
+
+function mixedStudent() {
+  const R = student(24576, 24576);
+  Object.assign(R.A.cfg, { llmModel: "base", studyArm: "mixed", mixedIdentity: { p053BSha256: "a".repeat(64) } });
+  const route = { kind: "mixer", via: "dense", model: "agent-life-17-abcdef012345", baseUrl: "https://pod.invalid/v1", pod: "pilot" };
+  R.A.route = { route: () => route, wait: async () => route };
+  return { R, route };
+}
+
+test("p053 mixed actions use the life model, full-context thinking and memory use plain base on that pod", async () => {
+  const { R, route } = mixedStudent();
+  const chat = R.A.llm.chat;
+  const seen: ChatOptions[] = [];
+  R.A.llm.chat = async (messages: ChatMessage[], opts: ChatOptions) => {
+    seen.push(opts);
+    return { ...await chat(messages, opts), servedModel: opts.route?.model };
+  };
+  R.A.mem.tick(0, 20);
+  R.A.mem.add("I found a berry bush.");
+  await R.A.mem.tick(60_000, 21);
+  assert.equal(R.A.mem.years.length, 1);
+  commitTurn(R.A.trace, "A berry bush is here.", "snap", { name: "look", args: {}, thought: "I must look." },
+    { max: 75, keep: 50, years: "" });
+  assert.equal((await R.agent.decideTurn())?.kind, "reply");
+  R.A.traceGauge.ratio = 100; // deliberately pessimistic estimate must not pre-trim the side call
+  await R.A.startThinking();
+  await R.agent.awaitReturn();
+  const row = R.lines.find(l => l.kind === "think")!;
+  assert.equal(row.outcome, "kept");
+  assert.equal(row.thinkWindow.trimmedTurns, 0);
+  assert.equal(R.thinkCalls[0].messages.length, 6);
+  R.A.traceGauge.ratio = 0.27;
+  assert.equal((await R.agent.decideTurn())?.kind, "reply");
+  const side = { model: "base", baseUrl: route.baseUrl, pod: route.pod };
+  assert.deepEqual(seen.map(o => o.route), [side, route, side, route]);
+  assert.match(R.world(1), /I can eat[.].*Find a gooseberry bush/);
+  checkPrivate(R);
+});
+
+test("p053 mixed actions require an actual dense route and reject another life's reply", async () => {
+  for (const bad of [{ model: "base" }, { via: "mixer" }, { kind: "control" }, null]) {
+    const { R, route } = mixedStudent();
+    if (bad) Object.assign(route, bad);
+    else R.A.route = null;
+    assert.equal(await R.agent.decideTurn(), null);
+    assert.equal(R.calls.length, 0);
+    assert.equal(R.A.traceContractHeld(), true);
+  }
+  for (const servedModel of ["base", MATCHED_STUDENT_MODEL, "agent-life-18-abcdef012345"]) {
+    const { R, route } = mixedStudent();
+    const chat = R.A.llm.chat;
+    R.A.llm.chat = async (messages: ChatMessage[], opts: ChatOptions) => ({ ...await chat(messages, opts), servedModel });
+    assert.equal(await R.agent.decideTurn(), null);
+    assert.equal(R.calls[0].opts.route?.model, route.model);
+    assert.match(R.agent.lastProblem()!, /expected agent-life-17/);
+    assert.equal(R.A.trace.turns.length, 0);
+  }
+});

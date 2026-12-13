@@ -11,7 +11,7 @@ import {sayLimit} from '../../agents/src/game/body.ts';
 import {YEAR_LINE_SYSTEM,yearLineInput} from '../../agents/src/agent/memory.ts';
 import {thinkPromptOptions,thinkSuffix} from '../../agents/src/agent/prompt.ts';
 import {thinkingProblems,summaryProblems} from '../../agents/src/tools/mode-probe.ts';
-import {MATCHED_STUDENT_MODEL} from '../../agents/src/agent/thinkturn.ts';
+import {isMatchedStudent,isMixedStudent} from '../../agents/src/agent/thinkturn.ts';
 import {SAMPLE_YEAR} from '../../agents/src/tools/adapter-probe.ts';
 
 const student = JSON.parse(readFileSync(new URL('./teacher-student-render.json', import.meta.url), 'utf8'));
@@ -61,11 +61,14 @@ export function decoderChallenge(ex: Example, nonce: string) {
   return {options:{...ex.options,extra}, thought:nonce, speech:word};
 }
 
-export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], options: ChatOptions)=>Promise<LlmResult>, nonce=()=>randomBytes(10).toString('hex')) {
+export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], options: ChatOptions)=>Promise<LlmResult>, nonce=()=>randomBytes(10).toString('hex'), registered?: string) {
   assert.equal(config.traceStrictReply,true); assert.equal(config.traceWire,'qwen'); assert.equal(config.traceThought,'required');
   assert.equal(config.llmOrdinaryThinking,'off'); assert.equal(config.llmReasoningStyle,'vllm');
   assert.deepEqual([...new Set(config.pods.pods.map(p=>p.llm))],[config.llmBaseUrl], 'probe must use the exact game endpoint');
-  const matchedStudent = config.llmModel === MATCHED_STUDENT_MODEL;
+  const matchedStudent = isMatchedStudent(config);
+  if (isMixedStudent(config)) assert.match(registered ?? '',/^agent-persona-preflight-[a-f0-9]{12}$/,'expected registered persona');
+  else assert.equal(registered,undefined,'unexpected persona route');
+  const ordinaryModel = registered ?? config.llmModel;
   if (matchedStudent) {
     assert.ok(thinkPromptOptions(config), 'matched student must offer think');
     assert.equal(config.llmVisibleSideReplies,false,'matched student requires extended reasoning');
@@ -88,8 +91,8 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
   for (const ex of examples) {
     for (const kind of ['decoder','ordinary']) {
       const challenge = kind==='decoder' ? decoderChallenge(ex,nonce()) : null;
-      const r=await chat(ex.messages,{...(challenge?.options ?? ex.options),deadline:Date.now()+20_000});
-      assert.equal(r.servedModel,config.llmModel,'wrong served teacher model');
+      const r=await chat(ex.messages,{...(challenge?.options ?? ex.options),...(registered ? {model:registered} : {}),deadline:Date.now()+20_000});
+      assert.equal(r.servedModel,ordinaryModel,'wrong served teacher model');
       if (config.llmProviderOrder.length) assert.equal(r.provider?.toLowerCase(),config.llmProviderOrder[0].toLowerCase(),'wrong served teacher provider');
       const parsed=parseStrictTraceReply(r,ex.tools,sayLimit(ex.age),!challenge && config.traceSingleSentence);
       if (!parsed.ok) throw Error('ordinary turn violated student rules: ' + parsed.reason);
@@ -105,7 +108,7 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
   const adult=examples[1];
   const think=thinkPromptOptions(config);
   if (think) {
-    const ask=`You are thinking. Your body stands still.\n\nYou have saved nothing yet.\n\nYou have no goal.\n\n${adult.messages[1].content}\n\n${thinkSuffix(think)}`;
+    const ask=`You are thinking. Your body stands still.\n\nYou have saved nothing yet.\n\nYou have no goal yet.\n\n${adult.messages[1].content}\n\n${thinkSuffix(think)}`;
     const history:ChatMessage[]=[...adult.messages,{role:'assistant',content:callText({thought:'I need a plan.',name:'think',args:{}})},
       {role:'user',content:'<tool_response>\n'+ask+'\n</tool_response>'}];
     const opts=thinkRequestOptions(config);
@@ -120,7 +123,7 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
     assert.deepEqual(summaryProblems(r,config.memoryYearThinking===false,config.llmVisibleMemoryReplies),[],'annual memory violated the student rules');
     record(adult.age,'year',r);
   }
-  return {ok:true,endpoint:config.llmBaseUrl,model:config.llmModel,studentTemplateSha256:student.templateSha256,renderedTokens:tokens,calls};
+  return {ok:true,endpoint:config.llmBaseUrl,model:config.llmModel,ordinaryModel,studentTemplateSha256:student.templateSha256,renderedTokens:tokens,calls};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -130,6 +133,34 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!r.ok) throw Error('endpoint did not verify the student renderer: '+new URL(url).pathname+' HTTP '+r.status);
     return r.json();
   };
-  const proof=await runTeacherProbe(post,(ms,opts)=>llm.chat(ms,opts));
+  const proof = await withProbeRoute(fetch, model=>runTeacherProbe(post,(ms,opts)=>llm.chat(ms,opts),undefined,model));
   console.log(JSON.stringify(proof));
+}
+
+// The GPU identity test leaves one non-neutral life for the grammar test.
+// Only completions are routed. The renderer and tokenizer use the shared base.
+export async function withProbeRoute<T>(send: typeof fetch, run: (model?: string)=>Promise<T>): Promise<T> {
+  if (!isMixedStudent(config)) return run();
+  const mixer = config.pods.pods[0]?.mixer;
+  assert.equal(mixer,new URL(config.llmBaseUrl).origin+'/mixer');
+  assert.ok(config.mixerApiKey,'missing mixer key');
+  const agents = async (path:string,method:string) => {
+    const r = await send(mixer+'/agents'+path,{method,redirect:'error',signal:AbortSignal.timeout(12_000),
+      headers:{authorization:'Bearer '+config.mixerApiKey}});
+    assert.ok(r.ok,'cannot verify persona registration');
+    return r.json();
+  };
+  const {agents:rows} = await agents('','GET');
+  assert.equal(rows.length,1,'expected only the preflight persona');
+  const [entry] = rows;
+  assert.equal(entry.id,'persona-preflight');
+  try {
+    assert.equal(entry.weights?.p053,1,'wrong trace adapter weight');
+    assert.ok(entry.loaded && !entry.stale && !entry.load_error && entry.set==='raw' &&
+      Object.keys(entry.coefficients).length===5 && Object.entries(entry.weights).some(([pole,v])=>pole!=='p053' && Number(v)>0),
+      'inactive personality adapter');
+    return await run(entry.model);
+  } finally {
+    assert.equal((await agents('/persona-preflight','DELETE')).deleted,true,'failed to unregister preflight persona');
+  }
 }

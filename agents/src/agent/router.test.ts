@@ -12,7 +12,7 @@ import { FakeEvents } from "../test-helpers.ts";
 import { drawGenome, genomeParamsFromEnv, lifeSeed, poleCoefficients, simplexFounder, type GenomeParams } from "../traits.ts";
 import { LifeRouter, coefficientProblem, isLostModelError, type RouterConfig } from "./router.ts";
 import { parseScalingSpec, scaleWeights } from "./scaling.ts";
-import { FAKE_PIN, PIN, SPEC_TEXT } from "./mixed-fixture.ts";
+import { FAKE_PIN, PIN, SPEC_TEXT, STUDENT_PIN } from "./mixed-fixture.ts";
 import { parseControlAdapter, parsePods } from "./pods.ts";
 import { Llm, llmLogFields } from "./llm.ts";
 import type { Config } from "../config.ts";
@@ -687,6 +687,42 @@ test("with the world's pause hook: a pod-level mismatch reports the pod and hold
     assert.ok(s.written.some((w) => w.kind === "pod-problem"));
     r.stop();
   } finally {
+    await mixer.close();
+    s.cleanup();
+  }
+});
+
+test("p053 stays at 1 across neutral and capped lives, including after a mixer restart", async () => {
+  const s = setup();
+  const mixer = await startFakeMixer({ scalingText: SPEC_TEXT, pin: STUDENT_PIN, key: "mk" });
+  const r = s.router({ pods: parsePods(undefined, "http://llm/v1", mixer.url), mixerSet: "raw", mixedIdentity: STUDENT_PIN, mixerApiKey: "mk", llmModel: "base" });
+  try {
+    for (const n of [10, 11, 12, 13]) {
+      s.lives.handle("run1", s.runDir, s.f.eve("a" + n, n));
+      s.lives.get("run1:" + n)!.genome!.p = Array(5).fill(n % 2 ? -1 : 0);
+    }
+    const neutral = r.open("run1:10")!, capped = r.open("run1:11")!;
+    assert.match((await neutral.wait(2000))!.model, /^shared-/);
+    assert.match((await capped.wait(2000))!.model, /^agent-run1_11-/);
+    const a = s.lives.get("run1:10")!.adapter!, b = s.lives.get("run1:11")!.adapter!;
+    assert.deepEqual(a.weights, { p053: 1 });
+    assert.deepEqual(a.identity?.bSha256, { p053: STUDENT_PIN.p053BSha256 });
+    assert.equal(a.routeKind, "mixer");
+    assert.equal(b.weights?.p053, 1);
+    assert.ok(b.scaling?.capBound);
+    assert.equal(b.identity?.bSha256.p053, STUDENT_PIN.p053BSha256);
+    mixer.forget();
+    assert.deepEqual((await r.reverify()).reregistered.sort(), ["run1:10", "run1:11"]);
+    assert.match((await neutral.wait(2000))!.model, /^shared-/);
+    assert.match((await capped.wait(2000))!.model, /^agent-run1_11-/);
+    mixer.setReplyPatch((x) => ({ ...x, weights: { p053: 0.99 } }));
+    assert.equal(await r.open("run1:12")!.wait(1000), null);
+    assert.match(s.lives.get("run1:12")!.adapter!.lastError!, /p053 at scale 1/);
+    mixer.setReplyPatch((x) => ({ ...x, model: b.model }));
+    assert.equal(await r.open("run1:13")!.wait(1000), null);
+    assert.match(s.lives.get("run1:13")!.adapter!.lastError!, /another life/);
+  } finally {
+    r.stop();
     await mixer.close();
     s.cleanup();
   }

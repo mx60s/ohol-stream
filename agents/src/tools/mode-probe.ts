@@ -25,7 +25,7 @@ import { identityText, lookText, statusLine } from "../agent/traceview.ts";
 import { PeopleView } from "../agent/people.ts";
 import { parseReply, checkActions, parseExclusiveReply, checkExclusiveAction } from "../agent/reply.ts";
 import { decisionQuestion, systemPromptFor, thinkPromptOptions, thinkSuffix } from "../agent/prompt.ts";
-import { readThinkingResult } from "../agent/thinkturn.ts";
+import { isMatchedStudent, isMixedStudent, readThinkingResult } from "../agent/thinkturn.ts";
 import { buildObservation } from "../agent/observe.ts";
 import { trimObservation } from "../agent/trims.ts";
 import { Body } from "../game/body.ts";
@@ -154,11 +154,15 @@ export function probePrompt(cfg: Config): ChatMessage[] {
   ];
 }
 
-/** a pod's GET /v1/models against the pinned context (LLM_MAX_MODEL_LEN; 0 = not pinned): the length it serves and a problem, if any */
-export function modelLenCheck(j: unknown, pin: number): { len: number | null; problem: string | null } {
-  const data = ((j as { data?: { max_model_len?: unknown }[] } | null)?.data ?? []) as { max_model_len?: unknown }[];
-  const len = data.map((m) => Number(m.max_model_len)).find((n) => Number.isFinite(n) && n > 0) ?? null;
-  return { len, problem: pin && len !== pin ? `serves max_model_len ${len ?? "(not reported)"}, not the pinned LLM_MAX_MODEL_LEN ${pin}` : null };
+/** Student actions have a smaller prompt window than the capacity served for explicit thinking. */
+export function modelLenCheck(j: unknown, pin: number, cfg?: Partial<Config>): { len: number | null; problem: string | null } {
+  const data = (j as { data?: { id?: string; max_model_len?: unknown }[] } | null)?.data ?? [];
+  const student = cfg && isMatchedStudent(cfg);
+  const capacity = student ? Math.max(pin, cfg.thinkMaxModelLen || 0) : pin;
+  const models = student ? data.filter(m => m.id === "base") : data;
+  const len = models.map((m) => Number(m.max_model_len)).find((n) => Number.isFinite(n) && n > 0) ?? null;
+  const setting = capacity > pin ? "THINK_MAX_MODEL_LEN" : "LLM_MAX_MODEL_LEN";
+  return { len, problem: capacity && len !== capacity ? `serves max_model_len ${len ?? "(not reported)"}, not the pinned ${setting} ${capacity}` : null };
 }
 
 async function main() {
@@ -196,7 +200,7 @@ async function main() {
     try {
       const res = await fetch(`${base}/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(deadlineS * 1000) });
       if (!res.ok) throw new Error(`HTTP ${res.status} from /models`);
-      const { len, problem } = modelLenCheck(await res.json(), pin);
+      const { len, problem } = modelLenCheck(await res.json(), pin, cfg);
       console.log(`${base}: max_model_len ${len ?? "not reported"}${pin ? ` (pinned ${pin})` : ""}`);
       if (problem) fail(`${base}: ${problem}`);
     } catch (e) {
@@ -225,13 +229,19 @@ async function main() {
       }
     }
     try {
+      if (isMixedStudent(cfg) && (!model || model === "base")) {
+        fail(`${base}: the student probe did not receive a registered life model`);
+        continue;
+      }
       console.log(`== ${base} (model ${model})`);
-      const run = async (what: string, f: (llm: Llm, deadline: number) => Promise<LlmResult>, check: (r: LlmResult) => string[]) => {
+      const run = async (what: string, f: (llm: Llm, deadline: number) => Promise<LlmResult>, check: (r: LlmResult) => string[], expected = model) => {
         const llm = new Llm({ ...cfg, llmBaseUrl: base, llmModel: model } as Config);
         const t0 = Date.now();
         try {
           const r = await f(llm, Date.now() + deadlineS * 1000);
           const problems = check(r);
+          if (isMatchedStudent(cfg) && r.servedModel !== expected)
+            problems.push(`expected ${expected}, got ${r.servedModel ?? "no served model"}`);
           console.log(`${what}: ${Date.now() - t0} ms, finish ${r.finishReason}, ${r.completionTokens} completion tokens, ${r.reasoningTokens ?? 0} reasoning tokens, reasoning ${(r.reasoningText ?? "").length} chars; reply ${JSON.stringify(r.text.slice(0, 120))}`);
           for (const p of problems) fail(`${base} ${what}: ${p}`);
         } catch (e) {
@@ -244,10 +254,10 @@ async function main() {
         await run("trace decision (opening)", (llm, deadline) => llm.chat(tp.first, { ...traceCallOptions(cfg, tp.tools, tp.age), deadline }), (r) => traceProblems(r, cfg, tp.tools));
         await run("trace decision (with history)", (llm, deadline) => llm.chat(tp.second, { ...traceCallOptions(cfg, tp.tools, tp.age), deadline }), (r) => traceProblems(r, cfg, tp.tools));
         if (t) {
-          const ask = `You are thinking. Your body stands still.\n\nYou have saved nothing yet.\n\nYou have no goal.\n\n${tp.opening}\n\n${thinkSuffix(t)}`;
+          const ask = `You are thinking. Your body stands still.\n\nYou have saved nothing yet.\n\nYou have no goal yet.\n\n${tp.opening}\n\n${thinkSuffix(t)}`;
           const think: ChatMessage[] = [...tp.first, { role: "assistant", content: callText({ thought: "I need a plan.", name: "think", args: {} }, cfg.traceThought === "arg") }, { role: "user", content: cfg.traceToolResponse === false ? ask : `<tool_response>\n${ask}\n</tool_response>` }];
           const o = thinkRequestOptions(cfg);
-          await run("thinking turn", (llm, deadline) => llm.chat(think, { ...o, extra: { ...o.extra, tools: tp.tools, tool_choice: "none" }, deadline, ...sideModelOptions(sideModel(cfg, "think"), null) }), (r) => thinkingProblems(r, cfg));
+          await run("thinking turn", (llm, deadline) => llm.chat(think, { ...o, extra: { ...o.extra, tools: tp.tools, tool_choice: "none" }, deadline, ...sideModelOptions(sideModel(cfg, "think"), null) }), (r) => thinkingProblems(r, cfg), "base");
         }
       } else await run("ordinary decision", (llm, deadline) => decisionCall({ chat: (m, o = {}) => llm.chat(m, { ...o, deadline }) }, messages, { ...cfg, llmModel: model }, { uncapped: new Set(), strikes: new Map() }), (r) => ordinaryProblems(r, cfg));
       if (t && !tp) {
@@ -256,12 +266,12 @@ async function main() {
           { role: "system", content: systemPromptFor(cfg, null, { thinking: true }) },
           { role: "user", content: observation + thinkSuffix(t) },
         ];
-        await run("thinking turn", (llm, deadline) => llm.chat(think, { ...thinkRequestOptions(cfg), deadline, ...sideModelOptions(sideModel(cfg, "think"), null) }), (r) => thinkingProblems(r, cfg));
+        await run("thinking turn", (llm, deadline) => llm.chat(think, { ...thinkRequestOptions(cfg), deadline, ...sideModelOptions(sideModel(cfg, "think"), null) }), (r) => thinkingProblems(r, cfg), "base");
       }
       if (summaries) {
         const years = !!cfg.memoryYears && !cfg.memorySummary;
         const sum: ChatMessage[] = [{ role: "system", content: YEAR_LINE_SYSTEM }, { role: "user", content: yearLineInput(20, 21, SAMPLE_YEAR) }];
-        await run("life summary", (llm, deadline) => llm.chat(sum, { ...summaryCallOptions(cfg, years), deadline, ...sideModelOptions(sideModel(cfg, "summary"), null) }), (r) => summaryProblems(r, years && cfg.memoryYearThinking === false, cfg.llmVisibleMemoryReplies));
+        await run("life summary", (llm, deadline) => llm.chat(sum, { ...summaryCallOptions(cfg, years), deadline, ...sideModelOptions(sideModel(cfg, "summary"), null) }), (r) => summaryProblems(r, years && cfg.memoryYearThinking === false, cfg.llmVisibleMemoryReplies), "base");
       }
     } finally {
       await release?.();

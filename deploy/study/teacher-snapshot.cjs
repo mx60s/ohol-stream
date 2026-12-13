@@ -35,7 +35,7 @@ function* lines(files){const bytes=Buffer.alloc(128*1024);for(const {name,fd,n} 
   for(const s of segments)for(const {raw} of lines(logs(s,'trace-decisions'))){const a=JSON.parse(raw);markers.add(ref(a));}
   for(const s of segments)for(const {raw,name,line} of lines(logs(s,'llm'))){const a=JSON.parse(raw),ordinary=('trace' in a && 'messages' in a && (a.kind??'decision')==='decision');
     const sha=digest(raw);if(multi&&seenLLM.has(sha))continue;if(multi)seenLLM.add(sha);
-    const f=fields(a,['t','agentId','lifeIndex','playerId','round','decisionAge','model','requestedModel','servedModel','finishReason','reasoningTokens','reasoningText','reasoning','partialThought','partialReply','partialTokens','partialTokensEstimated','set','startRound','endRound','outcome','roundsOut','heldRounds','returnWaitMs','interruptedBy','trigger','thinkWindow','thinkContext','callMs','completionTokens','promptTokens','nudge','repeatNudge','systemSha','trace','observation','content','reply','error','kind','toolCalls','traceValidationError']);
+    const f=fields(a,['t','agentId','lifeIndex','playerId','round','decisionAge','latencyMs','ttftMs','cachedTokens','routeKind','model','requestedModel','servedModel','finishReason','reasoningTokens','reasoningText','reasoning','partialThought','partialReply','partialTokens','partialTokensEstimated','set','startRound','endRound','outcome','roundsOut','heldRounds','returnWaitMs','interruptedBy','trigger','thinkWindow','thinkContext','callMs','completionTokens','promptTokens','nudge','repeatNudge','systemSha','trace','observation','content','reply','error','kind','toolCalls','traceValidationError']);
     if(a.systemSha){if(!prompts.has(a.systemSha))prompts.set(a.systemSha,new Set());prompts.get(a.systemSha).add(s);}
     if(ordinary){normal++;const accepted=markers.has(ref(a));if(accepted&&emitted.has(ref(a)))throw Error('Distinct ordinary responses share an accepted player and round');if(accepted)emitted.add(ref(a));await emit({type:'decision',...f,accepted,source:refs(s,name,line,sha)});}
     else await emit({type:'side',...f,source:refs(s,name,line,sha)});
@@ -45,6 +45,17 @@ function* lines(files){const bytes=Buffer.alloc(128*1024);for(const {name,fd,n} 
     if(!last||(a.updatedAt??0)>=(last.updatedAt??0))lives.set(a.lifeId,a);
   };const snap=path.join(research,'lives.snapshot.json');if(fs.existsSync(snap))for(const a of js(snap))rememberLife(a);
   for(const {raw} of lines(logs(research,'lives.journal'))){rememberLife(JSON.parse(raw));}
+  // Link each life to the recorded draw and registration without copying request bodies.
+  for(const stem of ['genomes','adapters'])for(const s of segments)for(const {raw,name,line} of lines(logs(s,stem))){
+    const a=JSON.parse(raw);
+    if(stem==='genomes' && a.runId!==run) throw Error('Unexpected genome run');
+    const data=fields(a,stem==='genomes'
+      ? ['t','lifeId','agentId','playerId','generation','traitSource','model','traits','kind','g','e','p','seed','founderIndex','motherLifeId','motherG','civ','params','fallback']
+      : ['t','kind','lifeId','arm','pod','model','routeKind','coefficients','weights','scaling','identity','set','status']);
+    if(stem==='adapters' && a.kind==='registered' && a.response)
+      data.response=fields(a.response,['model','rank','coefficients','identity','weights','scaling','set']);
+    await emit({type:stem==='genomes'?'genome':'adapter',...data,source:refs(s,name,line,digest(raw))});
+  }
   for(const a of lives.values())await emit({type:'life',...fields(a,['lifeId','lineageId','generation','agentId','lifeIndex','playerId','name','bornGame','bornAt','ageAtDeath','diedAt','lostAt','deathReason','motherLifeId','motherPlayerId'])});
   for(const s of segments)for(const {raw} of lines(logs(s,'positions'))){const a=JSON.parse(raw);if(!Number.isFinite(a.t)||!Number.isInteger(a.turn)||!Number.isFinite(a.gameTime))continue;
     if(multi&&clocks.has(a.turn)){if(clocks.get(a.turn)!==a.gameTime)throw Error('Conflicting game times for one round');continue;}if(multi)clocks.set(a.turn,a.gameTime);

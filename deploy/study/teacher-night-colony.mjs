@@ -4,10 +4,15 @@ import path from 'node:path';
 // The final layer for new student runs. The same file is read by the GPU and archive tools.
 const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
 export const studentSettings = Object.freeze(profile.settings);
-export function verifyStudent(settings) {
-  for (const [key, value] of Object.entries(studentSettings)) {
+const personaSettings = Object.freeze({...profile.settings,...profile.persona.settings});
+export function verifyStudent(settings, persona = false) {
+  for (const [key, value] of Object.entries(persona ? personaSettings : studentSettings)) {
     if (settings[key] !== value) throw Error('Student setting changed: '+key);
   }
+  if (persona && (settings.MIXED_ISOLATION_AUDIT !== '1' || settings.MIXER_SET !== 'raw' ||
+      settings.STUDY_ARM !== 'mixed' || settings.LLM_MODEL !== 'base' ||
+      !/^[a-f0-9]{64}$/.test(settings.MIXED_P053_B_SHA256))) throw Error('Unsafe personality adapter configuration');
+  if (!persona && (settings.STUDY_ARM === 'mixed' || settings.MIXED_P053_B_SHA256)) throw Error('Unexpected personality adapter');
   if (settings.LLM_VISIBLE_SIDE_REPLIES !== '0' || settings.LLM_VISIBLE_MEMORY_REPLIES !== '1' ||
       settings.THINK_TURN !== '1' || settings.LLM_SIDE_MODEL !== 'base' ||
       settings.LLM_ORDINARY_THINKING !== 'off' || settings.LLM_CAPTURE_REASONING !== '1' ||
@@ -27,13 +32,19 @@ const collections = {
   'sentence-student': { id:'pilot-qwen32b-adapter-sentence-20261212', name:'32B student', model:'qwen32b-night-adapter', modelName:'Qwen3-32B with the teacher-trace adapter', side:'base' },
 };
 
-export function nightColony(key, attempt = '1') {
+export function nightColony(key, attempt = '1', variant = 'baseline') {
+  if (variant !== 'baseline' && (variant !== 'persona' || key !== 'sentence-student' || Number(attempt) < 5))
+    throw Error('Unexpected pilot variant');
   const spec = collections[key];
   if (!spec) return null;
   if (!/^[1-9]\d?$/.test(attempt)) throw Error('Pilot attempt must be an integer from 1 through 99');
   const runId = spec.id + (attempt === '1' ? '' : '-attempt-' + attempt);
   if (key === 'sentence-student' && Number(attempt) >= 4) {
-    return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,
+    if (variant === 'persona') return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,persona:true,
+      name:'32B student · personality',modelName:'Qwen3-32B with teacher-trace and personality adapters',
+      model:personaSettings.LLM_MODEL,side:personaSettings.LLM_SIDE_MODEL,profile:personaSettings,
+      playMinutes:profile.persona.playMinutes,craftingHelp:true};
+    return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentSettings,
       model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
       playMinutes:profile.playMinutes,craftingHelp:true};
   }
@@ -51,6 +62,6 @@ export function nightSettings(colony) {
     WORLD_DIR:path.join(colony.root,'world'),LOG_DIR:logs,MONITOR_LOG_LINK:logs+'/{logPath}',
     MONITOR_PAUSE_COMMAND:'touch '+logs+'/research/pause.flag',MONITOR_RESUME_COMMAND:'rm '+logs+'/research/pause.flag',
     LLM_MODEL:colony.model,LLM_MODEL_NAME:colony.modelName,LLM_SIDE_MODEL:colony.side,
-    ...(colony.currentStudent ? studentSettings : colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {}),
+    ...(colony.currentStudent ? colony.profile : colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {}),
     ...(!colony.currentStudent && colony.craftingHelp ? {TRACE_CRAFTING_HELP:'1'} : {})};
 }

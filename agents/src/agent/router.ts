@@ -4,9 +4,9 @@
 //                   the life is pinned to one serving pod and registered with that pod's mixer service
 //                   (POST /agents), and every model call of the life uses the model name the mixer returns,
 //                   on that pod. At death the registration is deleted (DELETE /agents/<id>). The zero rule:
-//                   only an exactly all-zero genome (every trait value 0, so no pole coefficient at all) uses the base
-//                   model without asking the mixer; any non-zero value, however small, goes through the mixer. The
-//                   life record says which (adapter.routeKind "base-zero-genome" | "mixer").
+//                   a zero genome uses the base directly unless the study pins p053, when it uses the shared
+//                   p053-only route. The mixer handles every non-zero genome. The life record says which route
+//                   was used (adapter.routeKind "base-zero-genome" | "mixer").
 //                   With a pinned identity (config.mixedIdentity, MIXED_* in shared.env; agent/mixed-identity.ts)
 //                   every registration first checks the pod's mixer /health against the pin (a pinned value that
 //                   differs fails the life for good with an alert; a pod not ready is retried), then checks the
@@ -26,7 +26,7 @@
 //
 // Mixer contract (~/ohol-traits/serving/SERVING.md, lora_mix/mixer.py): POST /agents {"id", "coefficients":
 // {pole: c in [0, 1]}, "set"} with at most one pole per trait -> 200 {"model", ...} ("base" for an all-zero
-// genome); same id and genome again -> the same entry (idempotent). Errors are {"error", "transient", ...}:
+// genome without fixed adapters, "shared-..." with them); same id and genome again -> the same entry (idempotent). Errors are {"error", "transient", ...}:
 //   503 transient   vLLM unreachable or starting: retry (the mixer keeps the agent)      -> retried, turns held
 //   409             same id with another genome, or the pole files changed ("stale")     -> DELETE, POST again (logged "rebuild")
 //   400 / 422       bad request / vLLM rejected the adapter (permanent)                  -> no retry: alert, the life stays held
@@ -43,7 +43,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { LifeAdapter, LifeRecord } from "../api-types.ts";
 import { poleCoefficients } from "../traits.ts";
 import type { ControlAdapter, Pod, StudyArm } from "./pods.ts";
-import { fetchMixerHealth, mixedIdentityProblems, type MixedIdentity } from "./mixed-identity.ts";
+import { fetchMixerHealth, mixedIdentityProblems, mixedWeights, studentRegistrationProblems, type MixedIdentity } from "./mixed-identity.ts";
 import { scaleWeights, weightDifferences, type ScalingSpec } from "./scaling.ts";
 
 /** Where one life's model calls go. */
@@ -275,7 +275,7 @@ export class LifeRouter {
     if (pin) {
       let h: unknown;
       try {
-        h = await fetchMixerHealth(pod.mixer!, this.deps.fetch ?? fetch, this.cfg.mixerTimeoutMs);
+        h = await fetchMixerHealth(pod.mixer!, this.deps.fetch ?? fetch, this.cfg.mixerTimeoutMs, pin.p053BSha256 ? this.cfg.mixerApiKey : "");
       } catch (e) {
         throw new MixerError(0, `mixer /health: ${(e as Error).message}`);
       }
@@ -503,7 +503,8 @@ export class LifeRouter {
       return this.fail(e, null, 0, `not sent: ${(err as Error).message}`);
     }
     const set = this.cfg.mixerSet;
-    if (!Object.keys(coefficients).length) {
+    // A neutral student still needs the shared p053 adapter. Register it and verify its weight like any other life.
+    if (!Object.keys(coefficients).length && !this.cfg.mixedIdentity?.p053BSha256) {
       // the zero rule: only an exactly all-zero genome skips the mixer (with no base adapters, which the launch probe
       // checks, the mixer would answer "base" for it too)
       const pod = this.pick(e.lifeId, false);
@@ -536,7 +537,7 @@ export class LifeRouter {
         if (drift) return this.fail(e, podName, attempt, drift);
         const r = await this.client(pod).register(e.lifeId, coefficients, set);
         const model = typeof r?.model === "string" ? r.model : "";
-        if (!model || model === "base" || model === this.cfg.llmModel) {
+        if (!this.cfg.mixedIdentity?.p053BSha256 && (!model || model === "base" || model === this.cfg.llmModel)) {
           // never play a non-zero genome on the base model
           throw new MixerError(200, `mixer answered model ${JSON.stringify(model)} for a non-zero genome`);
         }
@@ -544,7 +545,7 @@ export class LifeRouter {
           void this.release(e.lifeId);
           return;
         }
-        const checked = this.checkRegistration(pod, coefficients, r);
+        const checked = this.checkRegistration(pod, e.lifeId, coefficients, r);
         if (checked.problem) {
           void this.client(pod).release(e.lifeId).catch(() => {});
           if (this.deps.podProblem) {
@@ -611,7 +612,7 @@ export class LifeRouter {
    * weights against the spec's rule computed here for the same coefficients (agent/scaling.ts). Returns what the life
    * record keeps, or the problem (a permanent failure: never play on weights other than the pinned rule's).
    */
-  private checkRegistration(pod: Pod, coefficients: Record<string, number>, r: any): { problem: string | null; record: Partial<LifeAdapter> } {
+  private checkRegistration(pod: Pod, lifeId: string, coefficients: Record<string, number>, r: any): { problem: string | null; record: Partial<LifeAdapter> } {
     const sc = r?.scaling ?? null;
     const record: Partial<LifeAdapter> = {
       weights: r?.weights && typeof r.weights === "object" ? r.weights : undefined,
@@ -620,7 +621,7 @@ export class LifeRouter {
     };
     const pin = this.cfg.mixedIdentity;
     if (!pin) return { problem: null, record };
-    const problems: string[] = [];
+    const problems = studentRegistrationProblems(r, coefficients, pin, lifeId);
     if (!sc) problems.push("the reply carries no scaling block (a mixer without the scaling spec)");
     else if (sc.version !== pin.scalingVersion || sc.sha256 !== pin.scalingSha256) problems.push(`the reply's scaling spec is ${sc.version} (${String(sc.sha256).slice(0, 12)}...), not the pinned ${pin.scalingVersion}`);
     const id = r?.identity ?? {};
@@ -631,7 +632,7 @@ export class LifeRouter {
     if (!spec) problems.push("no checked scaling spec for this pod to verify the weights with");
     else {
       const want = scaleWeights(coefficients, spec);
-      const d = weightDifferences(r?.weights ?? {}, want.weights);
+      const d = weightDifferences(r?.weights ?? {}, mixedWeights(pin, want.weights));
       if (d.length) problems.push(`the applied weights differ from the scaling spec's: ${d.join("; ")}`);
       if (sc && (!!sc.cap_bound !== want.cap_bound || !!sc.floor_fallback !== want.floor_fallback || Math.abs(Number(sc.scale) - want.scale) > 1e-12)) problems.push(`the reply's cap (bound ${sc.cap_bound}, scale ${sc.scale}) differs from the spec's (bound ${want.cap_bound}, scale ${want.scale})`);
     }

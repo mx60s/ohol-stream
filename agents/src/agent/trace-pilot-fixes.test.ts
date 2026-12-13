@@ -94,7 +94,7 @@ Each turn you take one action by calling one tool. Before the call, write your t
 
 Call look to see everything around you again. look and recall each take your turn.
 
-Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. Call recall to bring to mind all of your memories.`;
+Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. To look up a recipe, call recall with the name of what you want to make as the topic. With no topic, recall brings back your memories.`;
   assert.equal(TRACE_SYSTEM_THOUGHT_REQUIRED, required);
   assert.equal(traceSystem("required"), required);
   assert.deepEqual([traceSystem("text"), traceSystem(undefined)], [TRACE_SYSTEM, TRACE_SYSTEM]);
@@ -272,7 +272,7 @@ function founder(decisions: Parameters<typeof traceRig>[0]["decisions"], over: R
 test("an unnamed founder: ordinary speech gets no line about naming; a line that begins with I AM and does not name her does; the form with a full stop names her", async () => {
   const R = founder([call("say", { text: "Hello, I am Alina." }), call("say", { text: "I AM" }), call("say", { text: "I am Alina of the Lagro" }), call("look"), call("say", { text: "I am Alina." }), call("say", { text: "I am here." }), call("wait", { turns: 1 })]);
   await R.until(() => R.calls.length >= 7, 60_000);
-  assert.match(body(R, 0), /\nYou are the first of the Lagro family\. Choose your first name by saying "I AM" and one word\. You will remember this\.\n/);
+  assert.match(body(R, 0), /\nYou are the first of the Lagro family\. To choose your first name, use say with "I AM" and one word\. The remember action only saves a private note\. You will remember this\.\n/);
   // a greeting: sent as she said it, names nobody, and nothing is said about naming
   assert.ok(R.game.sent.includes("SAY 0 0 HELLO, I AM ALINA."));
   assert.match(body(R, 1), /^You said "HELLO, I AM ALINA\."\.\n\nHands/);
@@ -283,7 +283,7 @@ test("an unnamed founder: ordinary speech gets no line about naming; a line that
   // the form with a full stop: the exact form went to the game, her result has her words, and nothing more
   assert.ok(R.game.sent.includes("SAY 0 0 I AM ALINA"));
   assert.ok(!R.game.sent.includes("SAY 0 0 I AM ALINA."));
-  assert.match(body(R, 5), /^You said "I AM ALINA\."\.\n\nHands/);
+  assert.match(body(R, 5), /^You said "I AM ALINA\."\.\nYour name is ALINA LAGRO\. You will remember this\.\n\nHands/);
   assert.equal(R.game.world.names.get(1), "ALINA LAGRO");
   // named: a later line that begins with I AM is ordinary speech
   assert.match(body(R, 6), /^You said "I AM HERE\."\.\n\nHands/);
@@ -295,7 +295,7 @@ test("an unnamed founder: ordinary speech gets no line about naming; a line that
 test("the exact form is unchanged; a founder who is named, and anyone born into a family, never reads the line", async () => {
   const R = founder([call("say", { text: "I AM AOI" }), call("say", { text: "I AM AOI, DAUGHTER OF THE YOSHI." }), call("wait", { turns: 1 })]);
   await R.until(() => R.calls.length >= 3, 60_000);
-  assert.match(body(R, 1), /^You said "I AM AOI"\.\n\nHands/);
+  assert.match(body(R, 1), /^You said "I AM AOI"\.\nYour name is AOI LAGRO\. You will remember this\.\n\nHands/);
   assert.ok(R.game.sent.includes("SAY 0 0 I AM AOI, DAUGHTER OF THE YOSHI."));
   assert.doesNotMatch(body(R, 2), /named you|did not name/);
   const L = lena([call("say", { text: "I am Lena." }), call("wait", { turns: 1 })]);
@@ -576,4 +576,24 @@ test("the fifth identical choice can prompt reflection even though the guard ski
   assert.equal(R.events.filter(e=>e.data?.repeatSuppressed).length,2);
   assert.match(R.world(5), /same thing .*5 times in a row.*think/);
   for (const i of [0,1,2,3,4,6]) assert.doesNotMatch(R.world(i), /5 times in a row/);
+});
+
+test("remember is private, and the server-assigned name replaces stale naming instructions in recall", async () => {
+  const R = founder([call("remember", { text: "I AM Aoi." }), call("look"), call("recall"), call("wait", { turns: 1 })]);
+  let assigned = false;
+  await R.until(() => {
+    if (!assigned && R.calls.length === 1) {
+      assert.ok(!R.game.world.names.has(1));
+      R.game.world.handle({ type: "NM", names: [{ id: 1, first: "CHASEY", last: "LAGRO" }] } as never);
+      assigned = true;
+    }
+    return R.calls.length >= 4;
+  });
+  assert.ok(assigned);
+  assert.ok(!R.game.sent.some(line => line.startsWith("SAY ")));
+  assert.match(body(R, 1), /Your name is CHASEY LAGRO\./);
+  assert.doesNotMatch(body(R, 2), /Your name is CHASEY LAGRO\./);
+  assert.match(body(R, 3), /I AM Aoi\./);
+  assert.match(body(R, 3), /Your name is CHASEY LAGRO\./);
+  assert.doesNotMatch(body(R, 3), /To choose your first name/);
 });

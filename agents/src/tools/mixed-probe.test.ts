@@ -12,7 +12,7 @@ import path from "node:path";
 import { G1, OVER_CAP, POLES, genomesDiffer, launchProbeId, registrationProblems, resumedIdentityProblems, runMixedProbe } from "./mixed-probe.ts";
 import { startFakeMixer } from "./fake-mixer.ts";
 import { parseScalingSpec, scaleWeights } from "../agent/scaling.ts";
-import { FAKE_PIN, HEX, PIN, SPEC_TEXT } from "../agent/mixed-fixture.ts";
+import { HEX, PIN, SPEC_TEXT, STUDENT_PIN } from "../agent/mixed-fixture.ts";
 
 /** completions: base text for "base" (and for every model when inert), else a text and log-probs of the model's own */
 async function fakeVllm() {
@@ -24,9 +24,9 @@ async function fakeVllm() {
     req.on("end", () => {
       const m = String(JSON.parse(b || "{}").model);
       models.push(m);
-      if (m === "base" || inert) return res.end(JSON.stringify({ choices: [{ text: "Okay, the user", logprobs: { tokens: ["Okay", ",", " the"], token_logprobs: [-0.1, -0.3, -0.2] } }] }));
+      if (m === "base" || inert) return res.end(JSON.stringify({ model: m, choices: [{ text: "Okay, the user", logprobs: { tokens: ["Okay", ",", " the"], token_logprobs: [-0.1, -0.3, -0.2] } }] }));
       const h = createHash("sha256").update(m).digest();
-      res.end(JSON.stringify({ choices: [{ text: `Okay, berries ${h.toString("hex").slice(0, 6)}`, logprobs: { tokens: ["Okay", ",", ` b${h[0]}`], token_logprobs: [-0.1, -(h[1] / 64), -(h[2] / 64)] } }] }));
+      res.end(JSON.stringify({ model: m, choices: [{ text: `Okay, berries ${h.toString("hex").slice(0, 6)}`, logprobs: { tokens: ["Okay", ",", ` b${h[0]}`], token_logprobs: [-0.1, -(h[1] / 64), -(h[2] / 64)] } }] }));
     });
   });
   s.listen(0, "127.0.0.1");
@@ -34,11 +34,11 @@ async function fakeVllm() {
   return { base: `http://127.0.0.1:${(s.address() as AddressInfo).port}/v1`, models, setInert: (x: boolean) => (inert = x), close: () => (s.closeAllConnections(), s.close()) };
 }
 
-async function rig() {
-  const mixer = await startFakeMixer({ scalingText: SPEC_TEXT, pin: FAKE_PIN, key: "mk" });
+async function rig(pin = PIN) {
+  const mixer = await startFakeMixer({ scalingText: SPEC_TEXT, pin, key: "mk" });
   const vllm = await fakeVllm();
   const run = (over: Record<string, unknown> = {}) =>
-    runMixedProbe({ pods: [{ name: "p1", llm: vllm.base, mixer: mixer.url }], pin: PIN, llmKey: "k", mixerKey: "mk", idPrefix: "t", timeoutMs: 5000, ...over });
+    runMixedProbe({ pods: [{ name: "p1", llm: vllm.base, mixer: mixer.url }], pin, llmKey: "k", mixerKey: "mk", idPrefix: "t", timeoutMs: 5000, ...over });
   return { mixer, vllm, run, close: async () => (await mixer.close(), vllm.close()) };
 }
 
@@ -164,4 +164,29 @@ test("movement: the first differing token and the log-prob change against the no
   assert.match(movement(c(["a", "b", "c"], [-1, -1, -1]), c(["a", "b", "c"], [-1, -1, -1]), c(["a", "b", "x"], [-1, -1, -2])), /first differing token #2 of 3, mean \|d log-prob\| 0\.3333 \(base noise 0\.0000\)/);
   assert.match(movement(c(["a"], [-1]), c(["a"], [-1]), c(["a"], [-1])), /first differing token none/);
   assert.match(movement({ text: "a", logprobs: [-1] }, { text: "a", logprobs: [-1] }, { text: "b", logprobs: [-2] }), /unknown \(no tokens returned\)/);
+});
+
+test("p053 probe checks the student against bare base and each trait against the student alone", async () => {
+  const r = await rig(STUDENT_PIN);
+  try {
+    const ok = await r.run();
+    const log = ok.lines.join("\n");
+    assert.equal(ok.failed, 0, log);
+    assert.match(log, /zero genome: p053 only \(shared-.*\) vs base/);
+    assert.equal(ok.lines.filter(l => l.includes("at 1.0 vs p053 only")).length, 10);
+    assert.match(log, /overcap: weights .*"p053":1.*cap bound/);
+    assert.equal(r.mixer.registry.size, 0);
+    for (const patch of [{ base_adapters: {} }, { identity: { base_adapters: { p053: 1, extra: 1 } } }]) {
+      r.mixer.setHealth(patch);
+      assert.match((await r.run()).lines.join("\n"), /only base adapter must be p053/);
+    }
+    r.mixer.setHealth({});
+    r.mixer.setReplyPatch(x => ({ ...x, model: "base" }));
+    assert.match((await r.run()).lines.join("\n"), /expected a shared p053-only/);
+    r.mixer.setReplyPatch(x => ({ ...x, identity: { ...x.identity, b_sha256: {} } }));
+    assert.match((await r.run()).lines.join("\n"), /pinned rank-64 p053/);
+    assert.equal(r.mixer.registry.size, 0);
+  } finally {
+    await r.close();
+  }
 });

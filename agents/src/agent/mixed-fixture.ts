@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sha256Text } from "./scaling.ts";
-import { parseMixedIdentity } from "./mixed-identity.ts";
+import { parseMixedIdentity, P053_A0_SHA256, P053_B_SHA256 } from "./mixed-identity.ts";
 
 const fx = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 export const SPEC_TEXT = readFileSync(path.join(fx, "scaling-spec.json"), "utf8");
@@ -19,5 +19,6 @@ export const PIN_ENV = {
   MIXED_ISOLATION_AUDIT: "1",
 };
 export const PIN = parseMixedIdentity(PIN_ENV)!;
+export const STUDENT_PIN = parseMixedIdentity({ ...PIN_ENV, MIXED_P053_B_SHA256: P053_B_SHA256, MIXED_A0_SHA256: P053_A0_SHA256 })!;
 /** what the fake mixer reports for that pin (tools/fake-mixer.ts `pin`) */
 export const FAKE_PIN = { set: "raw", poles: POLES, a0Sha256: HEX("a") };

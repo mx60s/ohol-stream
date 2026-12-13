@@ -248,13 +248,28 @@ goal-tail ::= "\"" | [^\x00-\x1f"\\] goal-tail | "\\" ["\\/bfnrt] goal-tail | "\
 // The matched student is trained only on ordinary actions. Its side calls must come from base.
 export const MATCHED_STUDENT_MODEL = "qwen32b-night-adapter";
 
+type StudentConfig = {
+  llmModel?: string;
+  studyArm?: string | null;
+  mixedIdentity?: { p053BSha256?: string | null } | null;
+};
+
+/** Only the opt-in p053 mixer shares the fixed student's think and memory contract. */
+export function isMixedStudent(cfg: StudentConfig): boolean {
+  return cfg.studyArm === "mixed" && !!cfg.mixedIdentity?.p053BSha256;
+}
+
+export function isMatchedStudent(cfg: StudentConfig): boolean {
+  return cfg.llmModel === MATCHED_STUDENT_MODEL || isMixedStudent(cfg);
+}
+
 /** A thinking reply, read: a thought, a goal, what to remember, and what it held that isn't done. */
 export type ThinkReply =
   | { ok: true; thought: string | null; goal: string | null; remember: string[]; rememberDropped: number; rememberUnusable: boolean; notDone: ("say" | "forget" | "actions")[] }
   | { ok: false; reason: string; contractViolation?: boolean };
 
-export function readThinkingResult(r: LlmResult, cfg: { llmModel?:string; llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }): ThinkReply {
-  if (cfg.llmModel === MATCHED_STUDENT_MODEL) {
+export function readThinkingResult(r: LlmResult, cfg: StudentConfig & { llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }): ThinkReply {
+  if (isMatchedStudent(cfg)) {
     // Only a finished response can reach this parser. Interrupted streams have no final model/finish fields.
     if (r.servedModel !== "base") return { ok: false, contractViolation: true, reason: `expected base for think, got ${r.servedModel ?? "no served model"}` };
     if (r.finishReason !== "stop") return { ok: false, reason: `incomplete thinking reply (finish reason ${r.finishReason})` };

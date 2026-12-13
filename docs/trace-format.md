@@ -35,7 +35,7 @@ Each turn you take one action by calling one tool. You may write one short thoug
 
 Call look to see everything around you again. look and recall each take your turn.
 
-Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. Call recall to bring to mind all of your memories.
+Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. To look up a recipe, call recall with the name of what you want to make as the topic. With no topic, recall brings back your memories.
 ```
 
 ## 2. Tool list
@@ -203,7 +203,7 @@ eaten since it fell (her own eat, or the reflex's meal), the line of the band sh
 
 | when | the line |
 | --- | --- |
-| At birth | You were born to LENA of the Kretzschmer family, and you take its name. You are a baby. Until you are 3 you need someone to feed you. Cry F when you are hungry. |
+| At birth | You were born to LENA of the Kretzschmer family, and you take its name. You are a baby. Until you are 3 you need someone to feed you. Use say with "F" when you are hungry. |
 | A founder's start | You are the first of the Kretzschmer family. Choose your first name by saying "I AM" and one word. |
 | Every birthday | You are now 7. |
 | Turning 1 | You are now 1. You can wriggle out of someone's arms. |
@@ -222,7 +222,7 @@ eaten since it fell (her own eat, or the reflex's meal), the line of the band sh
 | Food falling to half (added after the first run on the real model, where nobody ate) | You are getting hungry: your food is down to 10 of 20. eat picks and eats the nearest food. |
 | Food falling to a quarter | You are very hungry: 5 of 20. Eat now. |
 | Food at the last pips | You are starving: 2 of 20. Eat now. (Then the reflex eats for her if food is in reach, and its result says so.) |
-| A baby's food dropping to 2 or lower (added after the second run, where both babies starved) | You are hungry: your food is down to 2 of 5. Cry F so someone feeds you. (At 1 or 0: You are starving: 1 of 5. Cry F so someone feeds you. A baby with more food than 2 is told nothing: a pick-up would not feed it.) |
+| A baby's food dropping to 2 or lower (added after the second run, where both babies starved) | You are hungry: your food is down to 2 of 5. Use say with "F" so someone feeds you. (At 1 or 0: You are starving: 1 of 5. Use say with "F" so someone feeds you. A baby with more food than 2 is told nothing: a pick-up would not feed it.) |
 | Speech cut at her age (added; part of the result, every time) | You said: "IT'S GETTING VERY COLD. DO YOU KNOW HOW WE CAN FIND SHELTER". You can say about 59 letters at a time at your age. |
 | Saying a number | Numbers cannot be spoken. Your words came out as "MEET ME AT THE POND". Use landmarks. |
 | A foreign speaker | You could not understand her words. Spending time near her will teach you both. |
@@ -359,8 +359,12 @@ holds the Small Curved Shaft and clicks the Rope sees “Hold the Rope and use i
 Bow Drill Bow on the ground.” The player still has to swap the ingredients and take the action.
 
 After a use that does nothing on its target, one line follows the result, at most once every 5 rounds for each
-person: `recall "Big Hard Rock" shows how a thing is made.` (the target's name). In the third run 347 of 487 uses
-failed that way and recall was called 3 times.
+person. It explains that the topic of a recipe lookup is the thing you want to make. The target of a failed
+action might be a wild ingredient or a tool with no recipe. No topic is filled in and no action is taken for her.
+
+For a founder with an assigned surname, the first notice distinguishes public speech from a private note.
+When the server reports her name, the trace tells her once and replaces the naming instructions in learned
+memory. Anything she wrote with `remember` is still her own.
 
 Her own child can be named as the look calls her: "your baby", "my baby", "baby", "my daughter", "my son", "my child"
 work in pick_up_baby, give, go and drop. Her own child in view comes first; "baby" with none of her own in view is the

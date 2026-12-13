@@ -7,7 +7,7 @@ import { GameData } from "../game/gameData.ts";
 import { search } from "../game/search.ts";
 import { call, traceRig, type Step } from "./trace-rig.ts";
 import { commitTurn, cutWindow, emptyTrace, readTrace, selectTraceRecipe, traceMessages, traceNativeMessages, type TraceSaved } from "./trace.ts";
-import { recallTopic, type RecallCtx } from "./traceview.ts";
+import { recallAll, recallTopic, type RecallCtx } from "./traceview.ts";
 
 const gd = new GameData();
 function life(decisions: string[] = []) {
@@ -201,4 +201,15 @@ test("using the shaft on the rope reports how to reverse them without making the
   assert.match(r.world(1), /Nothing happened: a Small Curved Shaft does nothing on a Rope\. Hold the Rope and use it on the Small Curved Shaft to make a Bow Drill Bow on the ground\./);
   assert.equal(r.game.world.self!.held.id, shaft);
   assert.equal(r.game.world.objAt(1, 0).id, gd.idByName("Rope"));
+});
+
+test("recalling a life distinguishes a goal still to be chosen from an existing goal", () => {
+  const c = recallContext();
+  for (const read of [() => recallAll(c), () => recallTopic("me", c, 20)]) {
+    c.goal = null;
+    assert.match(read(), /You have no goal yet\./);
+    c.goal = "Meet my family.";
+    assert.match(read(), /Your goal: Meet my family\./);
+    assert.doesNotMatch(read(), /no goal/);
+  }
 });

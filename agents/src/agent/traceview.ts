@@ -242,7 +242,7 @@ function nursingWhileHeld(c: ViewCtx, previous: string | null): { state: string 
     : "Your food does not drain while this woman holds you." };
   return { state, text: canEat
     ? "This person cannot nurse you. Your food still drains in their arms. You can jump down and eat."
-    : "This person cannot nurse you. Your food still drains in their arms. Cry F when hungry so someone can feed you." };
+    : "This person cannot nurse you. Your food still drains in their arms. Use say with \"F\" when hungry so someone can feed you." };
 }
 
 /** a sound a baby makes for food: "F", "FF", "FE", "FEE", "FEED", "FOOD" */
@@ -1139,8 +1139,8 @@ const OLD_AGE_NOTICE = "You will die of old age at 60.";
 
 export const NOTICE = {
   born: (mother: string | null, family: string | null) =>
-    `You were born to ${mother ?? "a woman"}${family ? ` of the ${family} family, and you take its name` : ""}. You are a baby. Until you are 3 you need someone to feed you. Cry F when you are hungry.`,
-  founder: (family: string) => `You are the first of the ${family} family. Choose your first name by saying "I AM" and one word.`,
+    `You were born to ${mother ?? "a woman"}${family ? ` of the ${family} family, and you take its name` : ""}. You are a baby. Until you are 3 you need someone to feed you. Use say with "F" when you are hungry.`,
+  founder: (family: string) => `You are the first of the ${family} family. To choose your first name, use say with "I AM" and one word. The remember action only saves a private note.`,
   /** a founder whose family has no name yet (founder surnames not assigned) */
   founderNoSurname: `You are the first of your family. Name yourself and your family by saying "I AM" and two words: your first name, then a family name.`,
   birthday: (age: number, female: boolean) =>
@@ -1168,10 +1168,10 @@ export const NOTICE = {
   noLongerCold: "You are no longer cold.",
   noLongerHot: "You are no longer hot.",
   /** food falling to half and to a quarter of what she can hold, each time it crosses downward; and at the last pips */
-  hungry: (food: number, cap: number, baby: boolean) => (baby ? `You are hungry: your food is down to ${food} of ${cap}. Cry F so someone feeds you.` : `You are getting hungry: your food is down to ${food} of ${cap}. eat picks and eats the nearest food.`),
+  hungry: (food: number, cap: number, baby: boolean) => (baby ? `You are hungry: your food is down to ${food} of ${cap}. Use say with "F" so someone feeds you.` : `You are getting hungry: your food is down to ${food} of ${cap}. eat picks and eats the nearest food.`),
   babyFed: (food: number, cap: number) => `You were fed: your food is ${food} of ${cap}. You are not hungry now, and crying F will not get you more.`,
-  veryHungry: (food: number, cap: number, baby: boolean) => `You are very hungry: ${food} of ${cap}. ${baby ? "Cry F so someone feeds you." : "Eat now."}`,
-  starving: (food: number, cap: number, baby: boolean) => `You are starving: ${food} of ${cap}. ${baby ? "Cry F so someone feeds you." : "Eat now."}`,
+  veryHungry: (food: number, cap: number, baby: boolean) => `You are very hungry: ${food} of ${cap}. ${baby ? "Use say with \"F\" so someone feeds you." : "Eat now."}`,
+  starving: (food: number, cap: number, baby: boolean) => `You are starving: ${food} of ${cap}. ${baby ? "Use say with \"F\" so someone feeds you." : "Eat now."}`,
   /** speech is cut to a length that grows with age (the game's limit). The result of a cut line says it each time; this is the line kept for recall */
   speech: (age: number, letters: number) => `${age < 1 ? "As a newborn" : `At ${Math.floor(age)}`} you can say about ${letters} letters at a time. The length grows as you grow up.`,
   /** at 3 the notes and the goal of the baby years are cleared (LIFE_STAGES_CLEAR_NOTES, as on the page): said when it happens */
@@ -1219,7 +1219,7 @@ export function recallAll(c: RecallCtx): string {
   const L: string[] = [];
   L.push(c.kept.length ? `What you saved:\n${noteLines(c.kept).join("\n")}` : "You have saved nothing yet.");
   if (c.learned.length) L.push(`What you have learned:\n${c.learned.map((t) => `- ${t}`).join("\n")}`);
-  L.push(c.goal ? `Your goal: ${c.goal}` : "You have no goal.");
+  L.push(c.goal ? `Your goal: ${c.goal}` : "You have no goal yet.");
   if (c.years) L.push(c.years);
   return L.join("\n\n");
 }
@@ -1305,7 +1305,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const key = normFull(t).replace(/^(my|your) /, "");
   const myName = me.name ?? w.names.get(me.id) ?? null;
   if (myName && (normFull(myName) === key || normFull(myName).split(" ")[0] === key) || key === "me" || key === "myself") {
-    return [identityText(c), c.goal ? `Your goal: ${c.goal}` : "You have no goal.", ...(c.learned.length ? [`What you have learned:\n${c.learned.map((x) => `- ${x}`).join("\n")}`] : [])].join("\n");
+    return [identityText(c), c.goal ? `Your goal: ${c.goal}` : "You have no goal yet.", ...(c.learned.length ? [`What you have learned:\n${c.learned.map((x) => `- ${x}`).join("\n")}`] : [])].join("\n");
   }
   const mother = /^(mother|mom|mum|mama)$/.test(key) ? me.ancestors[0] ?? null : null;
   const inView = peopleAround(c);
@@ -1528,6 +1528,12 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
       const mName = mother ? c.pv.knownName(mother) ?? w.names.get(mother.id) ?? null : w.names.get(me.ancestors[0]) ?? null;
       out.push({ key: "start", text: NOTICE.born(mName ? mName.split(" ")[0] : null, family), learn: "start" });
     }
+  }
+  // A private note can conflict with the name the server eventually assigns.
+  // Supersede the old naming instruction without editing the player's notes.
+  if (me.ancestors.length === 0 && !told("founderName") && mem.learned.some(n => n.key === "start")) {
+    const name = me.name ?? w.names.get(me.id);
+    if (name) out.push({ key: "founderName", text: `Your name is ${name}.`, learn: "start" });
   }
   // An older saved life may have already received an ordinary 55th birthday.
   // Attach the warning to its true current age; the receipt survives restarts.

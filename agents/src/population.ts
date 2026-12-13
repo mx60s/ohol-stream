@@ -1660,9 +1660,9 @@ export class Population implements SpeechSink {
     if (pin) {
       const pods = this.cfg.pods?.pods ?? [];
       return {
-        label: "mixed adapters", describe: `pole set ${pin.set}, A0 ${pin.a0Sha256}, B ${JSON.stringify(pin.poles)}, scaling spec ${pin.scalingVersion} (${pin.scalingSha256})`, record: { mixedIdentity: pin },
+        label: "mixed adapters", describe: `pole set ${pin.set}, A0 ${pin.a0Sha256}, B ${JSON.stringify(pin.poles)}${pin.p053BSha256 ? `, p053 B ${pin.p053BSha256} at scale 1` : ""}, scaling spec ${pin.scalingVersion} (${pin.scalingSha256})`, record: { mixedIdentity: pin },
         run: async () => {
-          const c = await mixedServedCheck(pods, pin);
+          const c = await mixedServedCheck(pods, pin, fetch, 30_000, pin.p053BSha256 ? this.cfg.mixerApiKey : "");
           if (c.hard.length) return { problem: [...c.hard, ...c.soft].join("; "), soft: false };
           if (c.soft.length) return { problem: c.soft.join("; "), soft: true };
           const r = await this.router?.reverify();
@@ -1749,7 +1749,7 @@ export class Population implements SpeechSink {
     if (this.outage || this.ownerPause) return void reset();
     w.polling = true;
     w.nextAt = now + (this.cfg.mixedHealthPollMs ?? 60_000);
-    void mixedServedCheck(this.cfg.pods?.pods ?? [], pin)
+    void mixedServedCheck(this.cfg.pods?.pods ?? [], pin, fetch, 30_000, pin.p053BSha256 ? this.cfg.mixerApiKey : "")
       .then((c) => {
         const t = Date.now();
         if (!c.hard.length && !c.soft.length) return void reset();

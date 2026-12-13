@@ -553,7 +553,7 @@ test("birthdays, a change of food capacity and a baby's tools arrive when they h
   while (R.calls.length < 6 && Date.now() < end) await sleep(5);
   await R.coord.stop();
   // a new life that is born: the birth notice, and a baby's tool list (jump, no think, no pick_up_baby)
-  assert.match(body(R, 0), /^You are a baby girl, 2, of the Kretzschmer family\. You have no first name yet\.\nYou are at \(0, 0\) on grassland\.\n[\s\S]*\nYou were born to LENA of the Kretzschmer family, and you take its name\. You are a baby\. Until you are 3 you need someone to feed you\. Cry F when you are hungry\. You will remember this\.\n\nHands: empty\. Food: 5 of 20\./);
+  assert.match(body(R, 0), /^You are a baby girl, 2, of the Kretzschmer family\. You have no first name yet\.\nYou are at \(0, 0\) on grassland\.\n[\s\S]*\nYou were born to LENA of the Kretzschmer family, and you take its name\. You are a baby\. Until you are 3 you need someone to feed you\. Use say with "F" when you are hungry\. You will remember this\.\n\nHands: empty\. Food: 5 of 20\./);
   assert.deepEqual((R.calls[0].opts.extra as any).tools.map((t: any) => t.function.name), names(1));
   // the malformed reply: not in the conversation; the next message says the turn was lost, after the last real result
   assert.equal(R.calls[2].messages.length, R.calls[1].messages.length);

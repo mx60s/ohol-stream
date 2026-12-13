@@ -127,10 +127,10 @@ test("a baby is told it is hungry each time its food drops to 2 or lower, and a 
     return noticesDue(c, { ...emptyMemory(), told: ["start"], food: last, age: 1, cap: 5, heat: 0 }, { newLife: false, alerts, heard: [], foreign: () => false, assignedSurnames: true }).notices.map((n) => n.text);
   };
   assert.deepEqual(due(3, 4, ["your food fell to half (3/5)"]), [], "above the feeding level: crying would not get her fed");
-  assert.deepEqual(due(2, 3, ["you are STARVING (2/5)"]), ["You are hungry: your food is down to 2 of 5. Cry F so someone feeds you."]);
+  assert.deepEqual(due(2, 3, ["you are STARVING (2/5)"]), ["You are hungry: your food is down to 2 of 5. Use say with \"F\" so someone feeds you."]);
   assert.deepEqual(due(2, 2), [], "no drop, no repeat");
-  assert.deepEqual(due(1, 2), ["You are starving: 1 of 5. Cry F so someone feeds you."]);
-  assert.deepEqual(due(0, 1), ["You are starving: 0 of 5. Cry F so someone feeds you."]);
+  assert.deepEqual(due(1, 2), ["You are starving: 1 of 5. Use say with \"F\" so someone feeds you."]);
+  assert.deepEqual(due(0, 1), ["You are starving: 0 of 5. Use say with \"F\" so someone feeds you."]);
 });
 
 test("a man who picks up a child gets a factual nursing result once in the next model message", async () => {
@@ -180,7 +180,7 @@ test("both sides learn when nursing changes while held, including weaning, a bir
   assert.match(message(), /Your food does not drain while she holds you/);
   adult.age = 13.99;
   child.age = 2;
-  assert.match(message(), /Your food still drains in their arms\. Cry F when hungry/);
+  assert.match(message(), /Your food still drains in their arms\. Use say with "F" when hungry/);
   adult.female = false;
   adult.age = 24;
   assert.equal(message(), "", "a change with the same feeding capability adds no chatter");
@@ -270,7 +270,7 @@ test("hunger assist uses the current ability to eat, including hand, age, capaci
   assert.match(draft(3, 8), /Use jump to get down so you can get food\./);
   w.players.get(4)!.held.id = 0;
   me.age = 2.999;
-  assert.match(draft(1, 8), /Cry F so someone feeds you\./);
+  assert.match(draft(1, 8), /Use say with "F" so someone feeds you\./);
   assert.doesNotMatch(draft(1, 8), /Use eat|within 20 tiles/);
   assert.equal(scan.mock.callCount(), 0, "ineligible players, held meals and physical restrictions do not scan the map");
   me.age = 3;
@@ -826,7 +826,7 @@ test("a baby that has been fed is told so once, and a full baby is never told to
   assert.deepEqual(due(4, 2), ["You were fed: your food is 4 of 4. You are not hungry now, and crying F will not get you more."]);
   assert.deepEqual(due(4, 4), []);
   assert.deepEqual(due(3, 4), [], "above the feeding level nothing nudges her to cry");
-  assert.doesNotMatch(NOTICE.babyFed(4, 4), /Cry F so/);
+  assert.doesNotMatch(NOTICE.babyFed(4, 4), /Use say with "F" so/);
 });
 
 test("drop on 'ground' or 'beside you' is a plain drop; pick_up_baby on a thing says what it is for", async () => {
@@ -843,9 +843,9 @@ test("after a use that does nothing she is pointed to recall, at most once every
   const R = lena(steps);
   await R.until(() => R.calls.length >= 6, 40_000);
   const all = [1, 2, 3, 4, 5].map((i) => body(R, i));
-  assert.match(all[0], /^(You walked [^\n]*\. )?Nothing happened: bare hands do nothing on a Big Hard Rock[^\n]*\nrecall "Big Hard Rock" shows how a thing is made\.\n/);
+  assert.match(all[0], /^(You walked [^\n]*\. )?Nothing happened: bare hands do nothing on a Big Hard Rock[^\n]*\nFor a recipe, use recall with the name of what you want to make as the topic\.\n/);
   const rounds = R.calls.slice(1, 6).map((x) => x.turn);
-  const told = all.map((t, i) => (/\nrecall "Big Hard Rock" shows/.test(t) ? rounds[i] : null)).filter((x): x is number => x != null);
+  const told = all.map((t, i) => (/\nFor a recipe, use recall/.test(t) ? rounds[i] : null)).filter((x): x is number => x != null);
   for (let i = 1; i < told.length; i++) assert.ok(told[i] - told[i - 1] >= 5, `pointers ${told.join(", ")} are at least five rounds apart`);
   assert.ok(told.length < 5, "not after every failure");
 });

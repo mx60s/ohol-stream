@@ -152,3 +152,38 @@ test('matched student verifies both base calls, rejects a reverted flag and reco
     await assert.rejects(probe(),/must offer think/);
   } finally { Object.assign(config,initial); }
 });
+
+test('persona completions use a registered mix, base renders and writes memory, and the probe unregisters on rejection',async()=>{
+  const {withProbeRoute}=await import('../study/teacher-turn-probe.mts');
+  const initial={...config};
+  const url='https://abc-8000.proxy.runpod.net/v1';
+  const model='agent-persona-preflight-abcdef123456';
+  const entry={id:'persona-preflight',model,loaded:true,set:'raw',coefficients:{O_high:.1,C_high:.2,E_high:.5,A_high:.2,N_high:.1},weights:{p053:1,E_high:.5}};
+  let deleted=0;
+  const send=async (where:any,o:any)=>{
+    assert.equal(o.headers.authorization,'Bearer fixture');
+    const path='/mixer/agents'+(o.method==='DELETE'?'/persona-preflight':'');
+    assert.equal(where,new URL(path,url).href);
+    if(o.method==='DELETE'){ deleted++;return Response.json({deleted:true}); }
+    return Response.json({agents:[entry]});
+  };
+  try {
+    Object.assign(config,{studyArm:'mixed',mixedIdentity:{p053BSha256:'a'.repeat(64)},mixerApiKey:'fixture',
+      llmBaseUrl:url,llmModel:'base',llmSideModel:'base',pods:{pods:[{name:'teacher',llm:url,mixer:new URL('/mixer',url).href}]}});
+    const probe=(wrong=false)=>withProbeRoute(send,route=>runTeacherProbe(async (u,b)=>{
+      assert.equal((b as any).model,'base');return okPost(u,b);
+    },async (ms,opts)=>{
+      const r=await okChat(ms,opts);
+      const ordinary=!!opts.extra?.response_format;
+      if (ordinary) assert.equal(opts.model,model);
+      return {...r,servedModel:ordinary && !wrong ? model : 'base'};
+    },()=>fixed,route));
+    const proof=await probe();
+    assert.deepEqual(proof.calls.map(x=>x.servedModel),[model,model,model,model,'base','base']);
+    await assert.rejects(probe(true),/wrong served/);
+    entry.weights.p053=.5;
+    await assert.rejects(probe(),/trace adapter weight/);
+    assert.equal(deleted,3);
+    await assert.rejects(runTeacherProbe(okPost,okChat,()=>fixed),/expected registered/);
+  } finally { Object.assign(config,initial); }
+});

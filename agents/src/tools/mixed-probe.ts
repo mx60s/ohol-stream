@@ -5,14 +5,16 @@
 //
 //   npx tsx src/tools/mixed-probe.ts --pods '<LLM_PODS json>' --key-file <LLM_API_KEY_FILE> --mixer-key-file <MIXER_API_KEY_FILE>
 //        --set raw --poles-b-sha256 '<MIXED_POLES_B_SHA256>' --a0-sha256 <hex> --scaling-version <v> --scaling-sha256 <hex>
-//        [--log-dir <LOG_DIR> [--new-run 1]] [--model base] [--timeout-s 180]
+//        [--log-dir <LOG_DIR> [--new-run 1]] [--model base] [--timeout-s 180] [--p053-b-sha256 <hex>]
+// The optional p053 pilot pins one base adapter. The zero genome then gets a shared p053-only model, which must
+// differ from bare base and becomes the reference for each trait test. The trait cap never changes the student weight.
 // deploy/study/launch-checks.sh runs it for STUDY_ARM=mixed with shared.env's MIXER_SET and MIXED_*. Refused, with the
 // reason, when:
 // 0. --log-dir (unless --no-resume-check 1: the launch's study-config.ts resume-check compares it then, with the same
 //    rule): the run a start would resume (LOG_DIR/research/current-run.json, not halted, unless --new-run 1) recorded
 //    another pinned identity (or none) in its settings.json (effective.config.mixedIdentity);
 // 1. identity, per pod, from its mixer's GET /health (agent/mixed-identity.ts mixedIdentityProblems): vLLM up; the
-//    mixer's canary passing (a fixed agent differs from base: weights reach the model); mode "dense"; no base adapters;
+//    mixer's canary passing (a fixed agent differs from base: weights reach the model); mode "dense"; only pinned base adapters;
 //    the pinned pole set with exactly the pinned poles; the manifest on the pod and the vLLM worker's own record of the
 //    files it verified and attached both give the pinned B sha256 for every pole and the pinned A0 sha256; the worker
 //    alive, written for this config, dual stream off; the pole files unchanged since the server started; the scaling
@@ -45,7 +47,7 @@
 // Keys are read from files and never printed.
 
 import { readFileSync } from "node:fs";
-import { fetchMixerHealth, mixedIdentityProblems, parseMixedIdentity, type MixedIdentity } from "../agent/mixed-identity.ts";
+import { fetchMixerHealth, mixedIdentityProblems, mixedWeights, parseMixedIdentity, studentRegistrationProblems, type MixedIdentity } from "../agent/mixed-identity.ts";
 import { scaleWeights, weightDifferences, type ScalingSpec } from "../agent/scaling.ts";
 import { adapterEffect, resumedSettingsProblems, type Completion } from "./adapter-probe.ts";
 import { probeExitCode, transientProbeError } from "./probe-exit.ts";
@@ -110,9 +112,9 @@ export function genomesDiffer(base1: Completion, base2: Completion, g1a: Complet
 
 /** d (and e for an over-cap genome). A registration reply against the spec and the pin: problems, empty = fine */
 export function registrationProblems(reply: any, coefficients: Record<string, number>, spec: ScalingSpec, pin: MixedIdentity, overCap = false): string[] {
-  const out: string[] = [];
+  const out = studentRegistrationProblems(reply, coefficients, pin);
   const want = scaleWeights(coefficients, spec);
-  out.push(...weightDifferences(reply?.weights ?? {}, want.weights, WEIGHT_REL_TOL).map((d) => `weights: ${d}`));
+  out.push(...weightDifferences(reply?.weights ?? {}, mixedWeights(pin, want.weights), WEIGHT_REL_TOL).map((d) => `weights: ${d}`));
   const sc = reply?.scaling;
   if (!sc) out.push("the reply has no scaling block");
   else {
@@ -127,10 +129,12 @@ export function registrationProblems(reply: any, coefficients: Record<string, nu
     if (!want.cap_bound) out.push(`the over-cap genome does not exceed the spec's cap (${want.total_cost} <= ${want.cap}): pick another`);
     if (!sc?.cap_bound || !(Number(sc?.scale) < 1)) out.push(`the over-cap genome came back unscaled (cap_bound ${sc?.cap_bound}, scale ${sc?.scale})`);
     else if (Math.abs(Number(sc.total_cost_applied) - Number(want.cap)) > CAP_ABS_TOL) out.push(`the over-cap genome's cost-weighted total is ${sc.total_cost_applied}, not the cap ${want.cap}`);
-    for (const [p, w] of Object.entries(reply?.weights ?? {})) if (!(Number(w) < want.unscaled[p])) out.push(`the over-cap genome's ${p} weight ${w} is not below its unscaled ${want.unscaled[p]}`);
+    // The fixed student is applied after capping. Only the active trait poles can shrink.
+    const active = Object.keys(want.weights).map(p => [p, Number(reply?.weights?.[p])] as const);
+    for (const [p, w] of active) if (!(w < want.unscaled[p])) out.push(`the over-cap genome's ${p} weight ${w} is not below its unscaled ${want.unscaled[p]}`);
     if (sc && !!sc.floor_fallback !== want.floor_fallback) out.push(`the reply's floor_fallback ${sc.floor_fallback} differs from the spec's ${want.floor_fallback}`);
     const floor = (p: string) => spec.poles[p].floor;
-    if (!want.floor_fallback) for (const [p, w] of Object.entries(reply?.weights ?? {})) if (floor(p) != null && Number(w) < Math.min(want.unscaled[p], floor(p)!) - CAP_ABS_TOL) out.push(`the over-cap genome's ${p} weight ${w} fell below its floor ${floor(p)}`);
+    if (!want.floor_fallback) for (const [p, w] of active) if (floor(p) != null && Number(w) < Math.min(want.unscaled[p], floor(p)!) - CAP_ABS_TOL) out.push(`the over-cap genome's ${p} weight ${w} fell below its floor ${floor(p)}`);
   }
   return out;
 }
@@ -180,6 +184,7 @@ export async function runMixedProbe(o: ProbeOptions): Promise<{ lines: string[];
   const timeoutMs = o.timeoutMs ?? 180_000;
   const model = o.model ?? "base";
   const pin = o.pin;
+  if (pin.p053BSha256) lines.push(`pinned: p053 B ${pin.p053BSha256} at scale 1`);
   lines.push(`pinned: set ${pin.set}, ${Object.keys(pin.poles).length} poles, A0 ${pin.a0Sha256.slice(0, 12)}..., scaling ${pin.scalingVersion} (${pin.scalingSha256.slice(0, 12)}...)`);
   if (o.logDir && !o.noResumeCheck) {
     const r = resumedIdentityProblems(o.logDir, pin, !!o.newRun);
@@ -198,7 +203,7 @@ export async function runMixedProbe(o: ProbeOptions): Promise<{ lines: string[];
     const tag = `${pod.name}:`;
     let spec: ScalingSpec | null = null;
     try {
-      const c = mixedIdentityProblems(await fetchMixerHealth(pod.mixer!, f, timeoutMs), pin);
+      const c = mixedIdentityProblems(await fetchMixerHealth(pod.mixer!, f, timeoutMs, pin.p053BSha256 ? o.mixerKey : ""), pin);
       for (const x of c.found) lines.push(`${tag} found ${x}`);
       for (const p of c.hard) fail(`${tag} ${p}`);
       for (const p of c.soft) fail(`${tag} ${p}`, softIsTransient(p));
@@ -234,12 +239,16 @@ export async function runMixedProbe(o: ProbeOptions): Promise<{ lines: string[];
     };
     const complete = async (m: string): Promise<Completion> => {
       const j = await call(`${pod.llm}/completions`, o.llmKey, "POST", { model: m, prompt: PROMPT, max_tokens: PROBE_TOKENS, temperature: 0, logprobs: 1, seed: 0 });
+      if (pin.p053BSha256 && (j?.model !== m || !j?.choices?.[0]?.text)) throw new Error(`missing completion or served model mismatch for ${m}`);
       const ch = j?.choices?.[0] ?? {};
       return { text: String(ch.text ?? ""), logprobs: (ch.logprobs?.token_logprobs ?? []).map(Number), tokens: (ch.logprobs?.tokens ?? []).map(String) };
     };
     try {
       const zero = await register("zero", {});
-      if (zero?.model !== "base") fail(`${tag} the zero genome got model ${JSON.stringify(zero?.model)} from the mixer, not "base" (base adapters configured?)`);
+      if (pin.p053BSha256) {
+        const problems = registrationProblems(zero, {}, spec, pin);
+        if (problems.length) throw new Error(`zero genome: ${problems.join("; ")}`);
+      } else if (zero?.model !== "base") fail(`${tag} the zero genome got model ${JSON.stringify(zero?.model)} from the mixer, not "base" (base adapters configured?)`);
       // a tiny but non-zero genome goes through the mixer (the zero rule): an adapter model with the spec's small weights
       const regs: [string, Record<string, number>, boolean][] = [["tiny", TINY, false], ...POLES.map((p): [string, Record<string, number>, boolean] => [`pole-${p}`, { [p]: 1 }, false]), ["g1", G1, false], ["g2", G2, false], ["overcap", OVER_CAP, true]];
       const models: Record<string, string> = {};
@@ -251,12 +260,16 @@ export async function runMixedProbe(o: ProbeOptions): Promise<{ lines: string[];
         if (typeof r?.model !== "string" || !r.model || r.model === "base") fail(`${tag} ${name}: the mixer answered model ${JSON.stringify(r?.model)} for a non-zero genome`);
         models[name] = r?.model;
       }
-      lines.push(`${tag} a. zero genome: model "base" (no completion compared: it is the base model by name); the tiny genome ${JSON.stringify(TINY)} got its own adapter model with the spec's weights`);
-      const b1 = await complete(model), b2 = await complete(model);
+      const reference = pin.p053BSha256 ? zero.model : model;
+      const b1 = await complete(reference), b2 = await complete(reference);
+      if (pin.p053BSha256) {
+        const effect = adapterEffect(await complete("base"), await complete("base"), b1);
+        (effect.ok ? lines.push.bind(lines) : fail)(`${tag} a. zero genome: p053 only (${reference}) vs base: ${effect.detail}`);
+      } else lines.push(`${tag} a. zero genome: model "base" (no completion compared: it is the base model by name); the tiny genome ${JSON.stringify(TINY)} got its own adapter model with the spec's weights`);
       for (const p of POLES) {
         const c = await complete(models[`pole-${p}`]);
         const sr = adapterEffect(b1, b2, c);
-        (sr.ok ? lines.push.bind(lines) : fail)(`${tag} b. ${p} at 1.0 vs base: ${sr.detail}; ${movement(b1, b2, c)}`);
+        (sr.ok ? lines.push.bind(lines) : fail)(`${tag} b. ${p} at 1.0 vs ${pin.p053BSha256 ? "p053 only" : "base"}: ${sr.detail}; ${movement(b1, b2, c)}`);
       }
       const g1a = await complete(models.g1), g1b = await complete(models.g1), g2 = await complete(models.g2);
       const gr = genomesDiffer(b1, b2, g1a, g1b, g2);
@@ -269,7 +282,7 @@ export async function runMixedProbe(o: ProbeOptions): Promise<{ lines: string[];
       if (left.length) fail(`${tag} probe agents still registered after the probe: ${left.map((x) => x.id).join(", ")}`);
     }
   }
-  lines.push(failed ? `MIXED PROBE FAILED (${failed})` : `MIXED PROBE OK: ${mixers.length} pod${mixers.length > 1 ? "s" : ""} serve the pinned identity; adapters reach the model, the zero genome is base, genomes differ, weights follow the spec and the cap binds`);
+  lines.push(failed ? `MIXED PROBE FAILED (${failed})` : `MIXED PROBE OK: ${mixers.length} pod${mixers.length > 1 ? "s" : ""} serve the pinned identity; adapters reach the model, the zero genome is ${pin.p053BSha256 ? "p053 only" : "base"}, genomes differ, weights follow the spec and the cap binds`);
   return { lines, failed, transient, exitCode: probeExitCode(failed, transient) };
 }
 
@@ -290,7 +303,7 @@ async function main() {
   if (!pods.length && arg("base") && arg("mixer")) pods = [{ name: "default", llm: trim(arg("base")!), mixer: trim(arg("mixer")!) }];
   let pin: MixedIdentity | null;
   try {
-    pin = parseMixedIdentity({ MIXER_SET: arg("set"), MIXED_POLES_B_SHA256: arg("poles-b-sha256"), MIXED_A0_SHA256: arg("a0-sha256"), MIXED_SCALING_VERSION: arg("scaling-version"), MIXED_SCALING_SHA256: arg("scaling-sha256"), MIXED_ISOLATION_AUDIT: arg("isolation-audit", "0") });
+    pin = parseMixedIdentity({ MIXER_SET: arg("set"), MIXED_P053_B_SHA256: arg("p053-b-sha256"), MIXED_POLES_B_SHA256: arg("poles-b-sha256"), MIXED_A0_SHA256: arg("a0-sha256"), MIXED_SCALING_VERSION: arg("scaling-version"), MIXED_SCALING_SHA256: arg("scaling-sha256"), MIXED_ISOLATION_AUDIT: arg("isolation-audit", "0") });
   } catch (e) {
     console.log(`FAIL ${(e as Error).message}`);
     process.exit(1);

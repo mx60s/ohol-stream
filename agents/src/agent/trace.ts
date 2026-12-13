@@ -19,7 +19,7 @@ Each turn you take one action by calling one tool. You may write one short thoug
 
 Call look to see everything around you again. look and recall each take your turn.
 
-Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. Call recall to bring to mind all of your memories.`;
+Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. To look up a recipe, call recall with the name of what you want to make as the topic. With no topic, recall brings back your memories.`;
 
 /** TRACE_THOUGHT=arg: the system prompt's sentence about the thought, when the thought is an argument of every tool */
 export const TRACE_SYSTEM_THOUGHT_ARG = TRACE_SYSTEM.replace("You may write one short thought before the call.", 'You may give one short thought in the call\'s "thought".');

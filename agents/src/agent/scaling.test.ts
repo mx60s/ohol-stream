@@ -11,7 +11,7 @@ import { mixedIdentityProblems, parseMixedIdentity } from "./mixed-identity.ts";
 import { poleCoefficients } from "../traits.ts";
 import { startFakeMixer } from "../tools/fake-mixer.ts";
 import { fetchMixerHealth, mixedServedProblem } from "./mixed-identity.ts";
-import { HEX, PIN_ENV, POLES, SPEC_TEXT } from "./mixed-fixture.ts";
+import { HEX, PIN_ENV, POLES, SPEC_TEXT, STUDENT_PIN } from "./mixed-fixture.ts";
 
 const fx = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const VECTORS = JSON.parse(readFileSync(path.join(fx, "scaling-vectors.json"), "utf8"));
@@ -182,6 +182,36 @@ test("a pod whose vLLM will not start: the reason is a problem (not ready while 
     c = mixedIdentityProblems(await fetchMixerHealth(m.url), pin);
     assert.ok(c.hard.some((x) => /vLLM will not start on this pod \(3 failed starts .*\): .*lora_alpha 128/.test(x)));
     assert.match((await mixedServedProblem([{ name: "p1", mixer: m.url }], pin))!, /will not start.*lora_alpha 128/, "the alert text carries the reason");
+  } finally {
+    await m.close();
+  }
+});
+
+test("p053 requires the exact checkpoint and audited raw OCEAN poles", () => {
+  const env = { ...PIN_ENV, MIXED_P053_B_SHA256: STUDENT_PIN.p053BSha256, MIXED_A0_SHA256: STUDENT_PIN.a0Sha256 };
+  assert.deepEqual(parseMixedIdentity(env), STUDENT_PIN);
+  assert.throws(() => parseMixedIdentity({ ...env, MIXED_P053_B_SHA256: HEX("1") }), /verified p053/);
+  assert.throws(() => parseMixedIdentity({ ...env, MIXED_A0_SHA256: HEX("a") }), /verified p053/);
+  assert.throws(() => parseMixedIdentity({ ...env, MIXED_ISOLATION_AUDIT: "0" }), /MIXED_ISOLATION_AUDIT/);
+  assert.throws(() => parseMixedIdentity({ ...env, MIXED_POLES_B_SHA256: "" }), /MIXED_POLES_B_SHA256/);
+  assert.throws(() => parseMixedIdentity({ ...env, MIXER_SET: "cleaned" }), /raw OCEAN/);
+});
+
+test("p053 health requires authenticated worker and manifest hashes for the fixed student and all poles", async () => {
+  const m = await startFakeMixer({ scalingText: SPEC_TEXT, pin: STUDENT_PIN, key: "mk" });
+  try {
+    const pod = [{ name: "p1", mixer: m.url }];
+    assert.equal(await mixedServedProblem(pod, STUDENT_PIN, fetch, 2000, "mk"), null);
+    assert.ok(await mixedServedProblem(pod, STUDENT_PIN, fetch, 2000, "wrong"));
+    const h = await fetchMixerHealth(m.url, fetch, 2000, "mk");
+    const { expected, worker } = h.identity;
+    assert.match(mixedIdentityProblems({ ...h, identity: { ...h.identity, expected: { ...expected, b_sha256: POLES } } }, STUDENT_PIN).hard.join(), /manifest on the pod has p053 B/);
+    for (const key of ["p053", "A_high"]) {
+      const b_sha256 = { ...worker.verified.b_sha256 };
+      delete b_sha256[key];
+      m.setHealth({ identity: { worker: { ...worker, verified: { ...worker.verified, b_sha256 } } } });
+      assert.match((await mixedServedProblem(pod, STUDENT_PIN, fetch, 2000, "mk"))!, new RegExp("worker loaded " + key + " B"));
+    }
   } finally {
     await m.close();
   }

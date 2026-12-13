@@ -78,3 +78,26 @@ test('all new student IDs inherit the same settings and leave room for launch an
     assert.equal(launchDeadline(begin,begin+120000,c.playMinutes),begin);
   }
 });
+
+test('personality is an explicit variant of a fresh student world, with unchanged game rules',async()=>{
+  const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  const {teacherRoute}=await import('../study/teacher-pilot.mjs');
+  const persona=nightColony('sentence-student','5','persona');
+  const control=nightColony('sentence-student','5');
+  assert.equal(persona.playMinutes,90);
+  assert.equal(control.playMinutes,180);
+  const mixed=nightSettings(persona);
+  assert.equal(mixed.STUDY_ARM,'mixed');
+  assert.equal(mixed.LLM_MODEL,'base');
+  assert.deepEqual(Object.keys(control.profile).filter(k=>mixed[k]!==control.profile[k]),['LLM_MODEL']);
+  const checked={...mixed,MIXER_SET:'raw',MIXED_ISOLATION_AUDIT:'1'};
+  verifyStudent(checked,true);
+  assert.throws(()=>verifyStudent(checked));
+  assert.throws(()=>verifyStudent({...checked,MIXED_ISOLATION_AUDIT:'0'},true));
+  assert.throws(()=>nightColony('sentence-student','4','persona'));
+  assert.throws(()=>nightColony('sentence-teacher','5','persona'));
+  assert.throws(()=>nightColony('sentence-student','5','personna'));
+  const host='https://abc-8000.proxy.runpod.net';
+  assert.equal(JSON.parse(teacherRoute(host+'/v1',true).LLM_PODS)[0].mixer,host+'/mixer');
+  assert.equal(JSON.parse(teacherRoute(host+'/v1').LLM_PODS)[0].mixer,undefined);
+});

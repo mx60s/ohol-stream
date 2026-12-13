@@ -1,6 +1,6 @@
 // The mixed arm's pinned adapter identity (shared.env, read only with STUDY_ARM=mixed; docs/study-config.md "Mixed arm
 // adapter identity") and the check of a serving pod against it. The pod's mixer reports what it serves in GET /health
-// (open, no key; ~/ohol-traits/serving/lora_mix/mixer.py Mixer.identity): the dense config's pole set, poles and the
+// (authenticated for p053; ~/ohol-traits/serving/lora_mix/mixer.py Mixer.identity): the dense config's pole set, poles and the
 // manifest's hashes, the vLLM worker's own record of the B files and A0 it verified and attached, the base adapters,
 // and the scaling spec's version, sha256 and full text. The launch probe (tools/mixed-probe.ts), every registration
 // (agent/router.ts) and every resume from a pause (population.ts) run mixedIdentityProblems on it.
@@ -8,6 +8,7 @@
 //   MIXER_SET               the pole set (raw)
 //   MIXED_POLES_B_SHA256    <pole>:<sha256 of its published B.safetensors>, comma-separated, all ten poles
 //   MIXED_A0_SHA256         sha256 of the shared A0.safetensors
+//   MIXED_P053_B_SHA256     optional fixed p053 B, weight 1 outside the trait cap (combined student pilot)
 //   MIXED_SCALING_VERSION   the scaling spec's version string
 //   MIXED_SCALING_SHA256    sha256 of the scaling spec file (adapters/scaling.json)
 //   MIXED_ISOLATION_AUDIT   1 = every pod must report a passed isolation audit for its current vLLM start (serve.sh
@@ -19,6 +20,8 @@ export interface MixedIdentity {
   set: string;
   /** pole -> sha256 of its B file */
   poles: Record<string, string>;
+  /** Absent in the original mixed study. Applies even to a neutral genome. */
+  p053BSha256?: string;
   a0Sha256: string;
   scalingVersion: string;
   scalingSha256: string;
@@ -26,11 +29,17 @@ export interface MixedIdentity {
   isolationAudit: boolean;
 }
 
+// Verified rank-64 student at revision 69f1fcca8266897d995b2fd886faa173adbaa6f8.
+export const P053_B_SHA256 = "7d001d0c81076b863bda678c7c1f3a3b12255c2a9efe45e45b224e2db54d9755";
+export const P053_A0_SHA256 = "5b99c80e3a4ef4c60f1dbb2eec900ff6a029c48cc91fc0d802452629d5d40eba";
+
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /** The pin from the environment; null when MIXED_POLES_B_SHA256 is empty (study-diff then reports a mixed arm without a pin) */
 export function parseMixedIdentity(env: Record<string, string | undefined>): MixedIdentity | null {
   const raw = env.MIXED_POLES_B_SHA256?.trim() ?? "";
+  const p053BSha256 = env.MIXED_P053_B_SHA256?.trim().toLowerCase();
+  if (p053BSha256 && !raw) throw new Error("MIXED_P053_B_SHA256 requires MIXED_POLES_B_SHA256");
   if (!raw) return null;
   const poles: Record<string, string> = {};
   for (const item of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
@@ -48,7 +57,34 @@ export function parseMixedIdentity(env: Record<string, string | undefined>): Mix
   if (!scalingVersion) throw new Error("MIXED_POLES_B_SHA256 needs MIXED_SCALING_VERSION: the scaling spec's version");
   if (!HEX64.test(scalingSha256)) throw new Error("MIXED_POLES_B_SHA256 needs MIXED_SCALING_SHA256: the sha256 of the scaling spec file (64 hex)");
   const set = env.MIXER_SET?.trim() || "cleaned";
-  return { set, poles: Object.fromEntries(Object.entries(poles).sort(([a], [b]) => (a < b ? -1 : 1))), a0Sha256, scalingVersion, scalingSha256, isolationAudit: env.MIXED_ISOLATION_AUDIT?.trim() === "1" };
+  if (p053BSha256) {
+    if (p053BSha256 !== P053_B_SHA256 || a0Sha256 !== P053_A0_SHA256) throw new Error("MIXED_P053_B_SHA256 and MIXED_A0_SHA256 must match the verified p053 checkpoint");
+    if (set !== "raw" || [...traits].sort().join(",") !== "A,C,E,N,O" || env.MIXED_ISOLATION_AUDIT?.trim() !== "1")
+      throw new Error("The p053 pilot requires the ten raw OCEAN poles and MIXED_ISOLATION_AUDIT=1");
+  }
+  return { set, ...(p053BSha256 ? { p053BSha256 } : {}), poles: Object.fromEntries(Object.entries(poles).sort(([a], [b]) => (a < b ? -1 : 1))), a0Sha256, scalingVersion, scalingSha256, isolationAudit: env.MIXED_ISOLATION_AUDIT?.trim() === "1" };
+}
+
+/** The dense mixer adds the fixed student after scaling only the trait coefficients. */
+export function mixedWeights(pin: MixedIdentity, weights: Record<string, number>): Record<string, number> {
+  return pin.p053BSha256 ? { ...weights, p053: 1 } : weights;
+}
+
+/** Additional invariants for the combined pilot, shared by the launch probe and registration at birth. */
+export function studentRegistrationProblems(reply: any, coefficients: Record<string, number>, pin: MixedIdentity, lifeId?: string): string[] {
+  if (!pin.p053BSha256) return [];
+  const problems: string[] = [];
+  const keys = Object.keys(coefficients);
+  const model = keys.length ? /^agent-.+-[a-f0-9]{12}$/ : /^shared-[a-f0-9]{12}$/;
+  if (typeof reply?.model !== "string" || !model.test(reply.model)) problems.push(`expected a ${keys.length ? "per-life" : "shared p053-only"} mixer model`);
+  else if (keys.length && lifeId && reply.model.slice(0, -13) !== "agent-" + lifeId.replace(/[^A-Za-z0-9_.-]/gu, "_").slice(0, 64))
+    problems.push("the registered model belongs to another life");
+  if (reply?.rank !== 64 || reply?.identity?.b_sha256?.p053 !== pin.p053BSha256 || reply?.weights?.p053 !== 1)
+    problems.push("the registration must include the pinned rank-64 p053 at scale 1");
+  if (!reply?.coefficients || Object.keys(reply.coefficients).length !== keys.length || keys.some(k => reply.coefficients[k] !== coefficients[k]))
+    problems.push("the registered coefficients differ from the requested genome");
+  if (!Number.isFinite(reply?.scaling?.scale)) problems.push("missing or invalid trait scale");
+  return problems;
 }
 
 export interface IdentityCheck {
@@ -69,7 +105,9 @@ export function mixedIdentityProblems(health: any, pin: MixedIdentity): Identity
   const hard: string[] = [], soft: string[] = [], found: string[] = [];
   const h = health ?? {};
   const id = h.identity ?? {};
-  const want = Object.keys(pin.poles).sort();
+  // The mixer includes fixed adapters in the worker and manifest, but not in the trait scaling spec.
+  const hashes = pin.p053BSha256 ? { ...pin.poles, p053: pin.p053BSha256 } : pin.poles;
+  const want = Object.keys(hashes).sort();
   found.push(`vLLM ${h.vllm ?? "?"}, mode ${h.mode ?? id.mode ?? "?"}, health ok ${h.ok ?? "?"}, canary ${h.canary?.ok ? "ok" : `not ok (${h.canary?.state ?? "no canary"})`}`);
   // a vLLM that does not start: the reason from the pod's start record (serve.sh, lora_mix/start_status.py)
   const st = (h.identity ?? {}).start ?? null;
@@ -85,14 +123,17 @@ export function mixedIdentityProblems(health: any, pin: MixedIdentity): Identity
   if ((h.mode ?? id.mode) !== "dense") hard.push(`mode is ${JSON.stringify(h.mode ?? id.mode ?? null)}, not "dense" (the study's shared-A path)`);
   const base = id.base_adapters ?? h.base_adapters;
   found.push(`base adapters ${JSON.stringify(base ?? null)}`);
-  if (!base || typeof base !== "object" || Object.keys(base).length) hard.push(`base adapters must be none (the study uses no concision adapter); the mixer has ${JSON.stringify(base ?? null)}`);
+  if (pin.p053BSha256) {
+    const fixed = (b: any) => b?.p053 === 1 && Object.keys(b).length === 1;
+    if (!fixed(id.base_adapters) || !fixed(h.base_adapters)) hard.push("the only base adapter must be p053 at scale 1");
+  } else if (!base || typeof base !== "object" || Object.keys(base).length) hard.push(`base adapters must be none (the study uses no concision adapter); the mixer has ${JSON.stringify(base ?? null)}`);
   found.push(`set ${id.set ?? "?"}, ${Array.isArray(id.poles) ? id.poles.length : 0} poles ${JSON.stringify(id.poles ?? null)}`);
   if (id.set !== pin.set) hard.push(`pole set ${JSON.stringify(id.set ?? null)}, not the pinned ${pin.set}`);
   const poles = Array.isArray(id.poles) ? [...id.poles].sort() : [];
   if (JSON.stringify(poles) !== JSON.stringify(want)) hard.push(`poles ${JSON.stringify(poles)}, not the pinned ${JSON.stringify(want)}`);
   const exp = id.expected ?? {};
   if (exp.a0_sha256 !== pin.a0Sha256) hard.push(`the manifest on the pod has A0 ${short(exp.a0_sha256)}, not the pinned ${short(pin.a0Sha256)}`);
-  for (const p of want) if ((exp.b_sha256 ?? {})[p] !== pin.poles[p]) hard.push(`the manifest on the pod has ${p} B ${short((exp.b_sha256 ?? {})[p])}, not the pinned ${short(pin.poles[p])}`);
+  for (const p of want) if ((exp.b_sha256 ?? {})[p] !== hashes[p]) hard.push(`the manifest on the pod has ${p} B ${short((exp.b_sha256 ?? {})[p])}, not the pinned ${short(hashes[p])}`);
   if (id.signature && id.current_signature && id.signature !== id.current_signature) hard.push("the pole files on the pod changed after the server started (signature differs): restart the server");
   const w = id.worker ?? null;
   if (!w) soft.push("the mixer reports no worker status (an older mixer, or not dense)");
@@ -110,10 +151,11 @@ export function mixedIdentityProblems(health: any, pin: MixedIdentity): Identity
     }
     if (Number(w.invalid_requests) > 0) hard.push(`${w.invalid_requests} request(s) reached the worker with invalid weights and ran WITHOUT their adapter (last: ${w.last_invalid?.error ?? "?"})`);
     const v = w.verified ?? {};
-    if (v.a0_sha256 && v.a0_sha256 !== pin.a0Sha256) hard.push(`the worker loaded A0 ${short(v.a0_sha256)}, not the pinned ${short(pin.a0Sha256)}`);
+    if (pin.p053BSha256 && w.ok && (!Array.isArray(w.poles) || [...w.poles].sort().join(",") !== want.join(","))) hard.push("the worker must load all ten trait poles and p053");
+    if ((v.a0_sha256 || (pin.p053BSha256 && w.ok)) && v.a0_sha256 !== pin.a0Sha256) hard.push(`the worker loaded A0 ${short(v.a0_sha256)}, not the pinned ${short(pin.a0Sha256)}`);
     for (const p of want) {
       const got = (v.b_sha256 ?? {})[p];
-      if (got && got !== pin.poles[p]) hard.push(`the worker loaded ${p} B ${short(got)}, not the pinned ${short(pin.poles[p])}`);
+      if ((got || (pin.p053BSha256 && w.ok)) && got !== hashes[p]) hard.push(`the worker loaded ${p} B ${short(got)}, not the pinned ${short(hashes[p])}`);
     }
     if (w.ok !== true) soft.push(`the worker status is not ok: ${w.state ?? "?"}`);
   }
@@ -146,7 +188,7 @@ export function mixedIdentityProblems(health: any, pin: MixedIdentity): Identity
       try {
         spec = parseScalingSpec(sc.text);
         if (spec.set && spec.set !== pin.set) hard.push(`the scaling spec is for set ${spec.set}, not ${pin.set}`);
-        const missing = want.filter((p) => !spec!.poles[p]);
+        const missing = Object.keys(pin.poles).filter((p) => !spec!.poles[p]);
         if (missing.length) hard.push(`the scaling spec has no entry for ${missing.join(", ")}`);
       } catch (e) {
         hard.push(`the scaling spec does not parse: ${(e as Error).message}`);
@@ -158,8 +200,8 @@ export function mixedIdentityProblems(health: any, pin: MixedIdentity): Identity
 }
 
 /** GET <mixer>/health; the body is read on 503 too (the mixer answers 503 with its state when it is not ok) */
-export async function fetchMixerHealth(mixer: string, fetchFn: typeof fetch = fetch, timeoutMs = 30_000): Promise<any> {
-  const res = await fetchFn(`${mixer.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(timeoutMs) });
+export async function fetchMixerHealth(mixer: string, fetchFn: typeof fetch = fetch, timeoutMs = 30_000, key = ""): Promise<any> {
+  const res = await fetchFn(`${mixer.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(timeoutMs), ...(key ? { headers: { authorization: `Bearer ${key}` } } : {}) });
   const text = await res.text();
   try {
     return JSON.parse(text);
@@ -173,13 +215,13 @@ export async function fetchMixerHealth(mixer: string, fetchFn: typeof fetch = fe
  * (not ready or not confirmable now: vLLM down, canary not passing, worker restarting, /health unreachable), each
  * prefixed with the pod's name; `unreachable` repeats the soft ones that are only "/health could not be read". Both empty = every pod serves exactly the pinned build.
  */
-export async function mixedServedCheck(pods: { name: string; mixer: string | null }[], pin: MixedIdentity, fetchFn: typeof fetch = fetch, timeoutMs = 30_000): Promise<{ hard: string[]; soft: string[]; unreachable: string[] }> {
+export async function mixedServedCheck(pods: { name: string; mixer: string | null }[], pin: MixedIdentity, fetchFn: typeof fetch = fetch, timeoutMs = 30_000, key = ""): Promise<{ hard: string[]; soft: string[]; unreachable: string[] }> {
   const hard: string[] = [], soft: string[] = [], unreachable: string[] = [];
   const mixers = pods.filter((p) => p.mixer);
   if (!mixers.length) hard.push("no pod with a mixer is configured");
   for (const pod of mixers) {
     try {
-      const c = mixedIdentityProblems(await fetchMixerHealth(pod.mixer!, fetchFn, timeoutMs), pin);
+      const c = mixedIdentityProblems(await fetchMixerHealth(pod.mixer!, fetchFn, timeoutMs, key), pin);
       hard.push(...c.hard.map((x) => `${pod.name}: ${x}`));
       soft.push(...c.soft.map((x) => `${pod.name}: ${x}`));
     } catch (e) {
@@ -196,12 +238,12 @@ export async function mixedServedCheck(pods: { name: string; mixer: string | nul
  * a paused run resumes (population.ts), so a pod restarted with other files, another spec or a base adapter can't take
  * over a run.
  */
-export async function mixedServedProblem(pods: { name: string; mixer: string | null }[], pin: MixedIdentity, fetchFn: typeof fetch = fetch, timeoutMs = 30_000): Promise<string | null> {
+export async function mixedServedProblem(pods: { name: string; mixer: string | null }[], pin: MixedIdentity, fetchFn: typeof fetch = fetch, timeoutMs = 30_000, key = ""): Promise<string | null> {
   const mixers = pods.filter((p) => p.mixer);
   if (!mixers.length) return "no pod with a mixer is configured";
   for (const pod of mixers) {
     try {
-      const c = mixedIdentityProblems(await fetchMixerHealth(pod.mixer!, fetchFn, timeoutMs), pin);
+      const c = mixedIdentityProblems(await fetchMixerHealth(pod.mixer!, fetchFn, timeoutMs, key), pin);
       const all = [...c.hard, ...c.soft];
       if (all.length) return `${pod.name}: ${all.join("; ")}`;
     } catch (e) {

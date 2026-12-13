@@ -7,12 +7,12 @@ import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { collectionTarget } from './teacher-collection-target.mjs';
-import { nightColony, nightSettings, studentSettings, verifyStudent } from './teacher-night-colony.mjs';
+import { nightColony, nightSettings, verifyStudent } from './teacher-night-colony.mjs';
 
 const study = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(study, '../..');
 const collection = process.env.TEACHER_COLLECTION || 'dinner';
-const night = nightColony(collection,process.env.PILOT_ATTEMPT || '1');
+const night = nightColony(collection,process.env.PILOT_ATTEMPT || '1',process.env.PILOT_VARIANT);
 if (!night && !['dinner','lineage','matched'].includes(collection)) throw Error('unknown teacher collection');
 const continuation = collection === 'lineage';
 const matched = collection === 'matched' || Boolean(night);
@@ -39,22 +39,22 @@ for (const filename of settingsFiles) {
 if (night) {
   const overrides = nightSettings(night);
   for (const name of Object.keys(overrides)) {
-    if (night.currentStudent && Object.hasOwn(studentSettings,name)) continue;
+    if (night.currentStudent && Object.hasOwn(night.profile,name)) continue;
     if (!teacherOverrides.has(name) && !(night.playMinutes && name === 'TRACE_HUNGER_ASSIST') && !(night.craftingHelp && name === 'TRACE_CRAFTING_HELP'))
       throw Error('Night colony overrides a game or decision setting: '+name);
   }
   Object.assign(settings,overrides);
-  if (night.currentStudent) verifyStudent(settings);
+  if (night.currentStudent) verifyStudent(settings,night.persona);
   digest.update(JSON.stringify([night.playMinutes,overrides]));
 }
-export function teacherRoute(raw) {
+export function teacherRoute(raw, persona = false) {
   const u=new URL(raw);
   if (u.protocol!=='https:' || u.username || u.password || u.port || u.search || u.hash || u.pathname!=='/v1' || !/^[a-z0-9]+-8000\.proxy\.runpod\.net$/.test(u.hostname))
     throw Error('TEACHER_BASE_URL must point to the booked teacher pod’s HTTPS /v1 service');
-  return {LLM_BASE_URL:u.href,LLM_PODS:JSON.stringify([{name:'teacher',llm:u.href}])};
+  return {LLM_BASE_URL:u.href,LLM_PODS:JSON.stringify([{name:'teacher',llm:u.href,...(persona ? {mixer:u.origin+'/mixer'} : {})}])};
 }
 if (matched && process.env.TEACHER_BASE_URL) {
-  const route=teacherRoute(process.env.TEACHER_BASE_URL);
+  const route=teacherRoute(process.env.TEACHER_BASE_URL,night?.persona);
   Object.assign(settings,route);
   digest.update(JSON.stringify(route));
 }
@@ -163,7 +163,7 @@ function identity() {
   return { app: process.env.FLY_APP_NAME, machine: process.env.FLY_MACHINE_ID, runIdPrefix: settings.RUN_ID, collectionId,
     ...(matched?{endpoint:settings.LLM_BASE_URL}:{}),
     ...(night?.playMinutes ? {playMinutes:night.playMinutes,hungerAssist:settings.TRACE_HUNGER_ASSIST==='1',craftingHelp:settings.TRACE_CRAFTING_HELP==='1'} : {}),
-    ...(night?.currentStudent ? {studentSettings} : {}),
+    ...(night?.currentStudent ? {studentSettings:night.profile} : {}),
     commit: fs.readFileSync(path.join(repo, 'STUDY_COMMIT'), 'utf8').trim(), model: settings.LLM_MODEL,
     maxRounds: Number(settings.MAX_WORLD_TURNS), maxCostUsd: Number(settings.MAX_COST_USD),
     // Keep a margin for provider requests already in flight when the supervisor stops new decisions.
@@ -245,6 +245,7 @@ async function main() {
   if (night) {
     phoneEnv.PILOT_COLLECTION = night.key;
     phoneEnv.PILOT_ATTEMPT = night.attempt;
+    if (night.persona) phoneEnv.PILOT_VARIANT = 'persona';
   }
   if (process.env.TEACHER_PHONE_TOKEN_FILE) phoneEnv.TEACHER_PHONE_TOKEN_FILE = process.env.TEACHER_PHONE_TOKEN_FILE;
   const phone = gameHandle(process.execPath, [path.join(study, 'teacher-phone.mjs')], { env: phoneEnv });

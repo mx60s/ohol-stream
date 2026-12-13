@@ -20,7 +20,7 @@ function collection(root) {
 const current = collection(dir);
 const dinner = archive ? collection(archive) : null;
 const previous = lineage ? collection(lineage) : null;
-const night = nightColony(process.env.PILOT_COLLECTION, process.env.PILOT_ATTEMPT || '1');
+const night = nightColony(process.env.PILOT_COLLECTION, process.env.PILOT_ATTEMPT || '1',process.env.PILOT_VARIANT);
 const currentKey = night ? night.key + '-' + night.attempt : 'current';
 const choices = new Map([[currentKey,{state:current,label:night?.name || (lineage ? 'Matched teacher' : 'Longer run')}]]);
 const invitations = {'397b-collection':lineage ? 'lineage' : currentKey,'397b-matched':night ? 'matched' : currentKey};
@@ -34,7 +34,11 @@ if (night) {
       const attempt=name===first.id ? '1' : (new RegExp('^'+first.id+'-attempt-([1-9]\\d?)$')).exec(name)?.[1];
       if (!attempt) continue;
       const previousKey=key+'-'+attempt;
-      if (previousKey!==currentKey) choices.set(previousKey,{state:collection(path.join(parent,name)),label:nightColony(key,attempt).name+' · run '+attempt});
+      if (previousKey===currentKey) continue;
+      const state = collection(path.join(parent,name));
+      const receipt = await jsonFile(path.join(state.lifecycle,'started.json'));
+      const variant = receipt?.studentSettings?.MIXED_P053_B_SHA256 ? 'persona' : 'baseline';
+      choices.set(previousKey,{state,label:nightColony(key,attempt,variant).name+' · run '+attempt});
     }
   }
   const firstMatched='pilot-qwen397b-teacher-matched-20261211';

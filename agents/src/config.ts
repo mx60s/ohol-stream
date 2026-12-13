@@ -74,6 +74,9 @@ if (env.TRAIT_SOURCE) console.warn(`TRAIT_SOURCE=${env.TRAIT_SOURCE} is no longe
 const genome = genomeParamsFromEnv(env);
 /** STUDY_ARM: "mixed" (personality adapters), "control" (base model), unset = no study arm (traits recorded only) */
 const studyArm = parseStudyArm(env.STUDY_ARM);
+const mixedIdentity = parseMixedIdentity(env);
+if (mixedIdentity?.p053BSha256 && (studyArm !== "mixed" || llmModel !== "base" || env.LLM_SIDE_MODEL?.trim() !== "base" || (env.THINK_MODEL?.trim() || "route") !== "route"))
+  throw new Error("MIXED_P053_B_SHA256 requires STUDY_ARM=mixed, LLM_MODEL=base, LLM_SIDE_MODEL=base and THINK_MODEL=route");
 // the mixer takes coefficients in [0, 1]: a mixed arm with a wider clip would send values it refuses
 if (studyArm === "mixed" && genome.clip > 1) throw new Error(`STUDY_ARM=mixed needs TRAIT_CLIP <= 1 (adapter coefficients are in [0, 1]); got ${genome.clip}`);
 
@@ -471,7 +474,7 @@ export const config = {
    * MIXED_SCALING_VERSION, MIXED_SCALING_SHA256 in shared.env, parsed in both arms so a malformed pin stops either
    * start): the launch probe, every registration and every resume check the pods against it. null outside the mixed arm
    */
-  mixedIdentity: ((m) => (studyArm === "mixed" ? m : null))(parseMixedIdentity(env)),
+  mixedIdentity: studyArm === "mixed" ? mixedIdentity : null,
   /** mixed arm with a pin: how often the run checks each pod's mixer /health during play (MIXED_HEALTH_POLL_S, 60) */
   /** 1 = a study start whose alerts reach only the outbox (MONITOR_EMAIL=file) is accepted (study-diff refuses it otherwise) */
   allowFileOnlyAlerts: env.ALLOW_FILE_ONLY_ALERTS === "1",

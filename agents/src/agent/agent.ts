@@ -11,7 +11,7 @@ import { nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
 import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError, Llm, LlmDeadlineError, LlmHttpError, LlmStreamError, llmLogFields, type ChatMessage, type ChatOptions, type LlmResult } from "./llm.ts";
-import { MATCHED_STUDENT_MODEL, ThinkCooldown, thinkCooldownPath, readThinkingResult, requiresThinkingGoal, visibleGoalThinkFormat, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
+import { MATCHED_STUDENT_MODEL, isMatchedStudent, isMixedStudent, ThinkCooldown, thinkCooldownPath, readThinkingResult, requiresThinkingGoal, visibleGoalThinkFormat, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
 import { isLostModelError, type LifeRoute, type LifeRouteHandle } from "./router.ts";
 import { YearMemory, blocksShown, summaryMaxTokens, yearLinesPath, YEAR_LINE_REPLY_TOKENS, type YearLine } from "./memory.ts";
 import { KEPT_MAX, KeptMemory, keptMemoryPath } from "./kept.ts";
@@ -43,7 +43,7 @@ import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
 import { traceCraftingScene } from "./trace-crafting.ts";
 import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
-import { alertText, babyHungry, babyLines, shownName, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
+import { alertText, babyHungry, babyLines, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
 import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, saveResumeState, shiftResumeTimes, type ResumeState } from "./resumestate.ts";
@@ -662,9 +662,8 @@ export class Agent implements TurnAgent<TurnPlan> {
   private traceNamed: number[] | null = null;
   /** TRACE_FORMAT: her babies whose present hungry spell has already pulled her out of a wait or a think (once per spell) */
   private cryAlerted = new Set<number>();
-  /** TRACE_FORMAT: the round of the last pointer to recall after a use that did nothing, and that use's target */
+  /** TRACE_FORMAT: the round of the last pointer to recall after a use that did nothing */
   private recallPointerRound: number | null = null;
-  private traceStep0Target: string | null = null;
   /** TRACE_FORMAT: the window was cut for the token budget since the last answered message (what she was told is new again) */
   private traceBudgetCut = false;
   /** TRACE_FORMAT: prompt tokens per character, learned from the server's own counts (trace.ts TokenGauge) */
@@ -746,7 +745,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         // LLM_SIDE_MODEL: the year lines and blocks go to that model on the life's pod, not to the life's own
         const side = sideModel(this.cfg, "summary");
         if (side) return this.lifeLlm(null, Date.now() + ms).chat(messages, { ...summaryCallOptions(this.cfg, years), attemptTimeoutMs: ms, accounting: "summary", ...sideModelOptions(side, route) }).then((r) => {
-          if (this.cfg.llmModel !== MATCHED_STUDENT_MODEL || r.servedModel === "base") return r;
+          if (!isMatchedStudent(this.cfg) || r.servedModel === "base") return r;
           const reason = `expected base for memory, got ${r.servedModel ?? "no served model"}`;
           this.failTraceContract(reason);
           // YearMemory rejects the envelope and retains the actual reply for the log.
@@ -1678,6 +1677,11 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
       if (!this.alive || !this.body || !this.world?.self) return null;
     }
+    // An unregistered life must never play an ordinary turn on the plain side model.
+    if (isMixedStudent(this.cfg) && (route?.kind !== "mixer" || route.via !== "dense" || !route.model || route.model === "base")) {
+      this.failTraceContract("p053 student action requires a registered dense mixer route");
+      return null;
+    }
     const world = this.world!;
     const me = world.self!;
     // LIFE_STAGES: a step of life passed since the last decision (shown under JUST HAPPENED with this observation)
@@ -2137,8 +2141,11 @@ export class Agent implements TurnAgent<TurnPlan> {
     // all the same (a server that ignored the grammar) is not used and does not join the conversation: a turn kept
     // without its thought is what the following turns copy
     if (parsed.ok && this.cfg.traceThought === "required" && !parsed.call.thought) parsed = { ok: false, reason: TRACE_NO_THOUGHT };
-    if (this.cfg.llmModel === MATCHED_STUDENT_MODEL && res.servedModel !== MATCHED_STUDENT_MODEL) {
-      parsed = { ok: false, reason: `expected ${MATCHED_STUDENT_MODEL} for action, got ${res.servedModel ?? "no served model"}` };
+    if (isMatchedStudent(this.cfg)) {
+      const expected = isMixedStudent(this.cfg) ? route?.model : MATCHED_STUDENT_MODEL;
+      if (!expected || res.servedModel !== expected) {
+        parsed = { ok: false, reason: `expected ${expected} for action, got ${res.servedModel ?? "no served model"}` };
+      }
     }
     const acted = parsed.ok ? traceAction(parsed.call, tools.map((x) => x.function.name)) : null;
     // the messages as sent are in the replay fields (llmLogFields); `observation` is the new world message alone, and
@@ -2824,7 +2831,6 @@ export class Agent implements TurnAgent<TurnPlan> {
             reached = `where ${reached} was`;
           }
         }
-        this.traceStep0Target = action.type === "use" ? (at > 0 ? shownName(this.gd.name(at)) : action.target ?? null) : null;
         this.traceStep = {
           action, from: before.from, to: me ? this.world!.posOf(me) : null, heldBefore: before.heldBefore, pronoun: baby ? (baby.female === false ? "he" : "she") : null, targetName: at > 0 ? this.gd.name(at) : action.target ?? null,
           carriedBy: carrier ? shortRef(vc, carrier.id) : null, reached, reachedNow,
@@ -2847,11 +2853,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
       // TRACE_FORMAT: a use that does nothing on its target: where to look up what does, at most once every 5 rounds
       if (this.cfg.traceFormat && this.trace && action.type === "use" && /\bdo(es)? nothing on /.test(result) && (this.recallPointerRound == null || this.round() - this.recallPointerRound >= RECALL_POINTER_EVERY)) {
-        const about = this.traceStep0Target;
-        if (about) {
-          this.recallPointerRound = this.round();
-          this.trace.results.push(`recall "${about}" shows how a thing is made.`);
-        }
+        this.recallPointerRound = this.round();
+        this.trace.results.push("For a recipe, use recall with the name of what you want to make as the topic.");
       }
       if (i === 0) this.noteRepeat(action, desc, result, sameSay?.again ? sameSay : null);
       const noop = this.body?.lastNoop;
@@ -3169,7 +3172,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       const limit = this.cfg.thinkMaxModelLen || this.cfg.llmMaxModelLen || 0;
       // The matched server has extra space for recall. A character estimate must never
       // discard a useful fact before the tokenizer has seen the full conversation.
-      const fullFirst = this.cfg.llmModel === MATCHED_STUDENT_MODEL;
+      const fullFirst = isMatchedStudent(this.cfg);
       const budget = thinkRequestOptions(this.cfg).maxTokens!;
       const trimmedTurns = fullFirst ? 0 : fitWindow(tr, { limit, budget, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, observation, wire), tools)) });
       const window: NonNullable<ThinkJob["thinkWindow"]> = { limit, trimmedTurns, retried: false };
@@ -3388,7 +3391,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
     }
     // Leave incomplete student replies and the entire reasoning stream in endThinking's log only.
-    const partial = this.cfg.llmModel === MATCHED_STUDENT_MODEL || this.cfg.llmVisibleSideReplies
+    const partial = isMatchedStudent(this.cfg) || this.cfg.llmVisibleSideReplies
       ? "" : job.partial || job.result?.reasoningText || "";
     const tokens = job.partialTokens || Math.round(partial.trim().length / 4);
     // the same cleaning as an ordinary thought (control characters, whitespace), then the excerpt
