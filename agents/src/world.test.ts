@@ -1,7 +1,7 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { World, MAX_AGE, walkMs } from "./game/world.ts";
-import type { GameData } from "./game/gameData.ts";
+import { GameData } from "./game/gameData.ts";
 import type { PlayerUpdate } from "./protocol/types.ts";
 
 const gd = { isFemaleDisplay: () => true } as unknown as GameData;
@@ -86,4 +86,64 @@ test("TIME_SCALE: walk-time fallback scales the stock speed; mismatch with the s
   } finally {
     warn.mock.restore();
   }
+});
+
+const objects = new GameData();
+const tinder = objects.idByName("Juniper Tinder")!, tree = objects.idByName("Juniper Tree")!, leaf = objects.idByName("Leaf")!;
+function timerWorld() {
+  let now = 0;
+  const world = new World(objects, {}, () => now);
+  const hand = (id: number, origin?: number, source = -1) => world.handle({ type: "PU", updates: [pu(7, {
+    held: { id, contained: [] }, heldOriginValid: origin != null, heldOrigin: [origin ?? 0, 0], heldTransitionSourceId: source,
+  })] });
+  const tile = (x: number, id: number, responsibleId = -7) => world.handle({ type: "MX",
+    changes: [{ x, y: 0, floor: 0, obj: { id, contained: [] }, responsibleId }] });
+  hand(0);
+  return { world, hand, tile, at: (t: number) => { now = t; } };
+}
+
+test("a Juniper Tree creates fresh tinder next to an expiring piece, even if another player just picked one up", () => {
+  const { world, hand, tile, at } = timerWorld();
+  assert.equal(objects.transition(0, tree)?.newActor, tinder);
+  assert.equal(objects.transition(-1, tinder)?.autoDecaySeconds, 120);
+  tile(-1, tinder);
+  tile(0, tinder);
+  tile(1, tree);
+  at(119_000);
+  tile(0, 0, -8);
+  hand(tinder, undefined, tree);
+  assert.deepEqual(world.heldSince, { t: 119_000, exact: true });
+  assert.deepEqual(world.sinceAt(-1, 0), { t: 0, exact: true });
+  at(119_100);
+  tile(0, tinder, 8);
+  assert.deepEqual(world.sinceAt(0, 0), { t: 119_100, exact: false }, "someone else's drop cannot inherit our timer");
+  hand(0);
+  tile(0, 0, -8);
+  tile(0, tinder, 7);
+  assert.deepEqual(world.sinceAt(0, 0), { t: 119_000, exact: true });
+  at(119_200);
+  hand(tinder, undefined, tree);
+  assert.deepEqual(world.heldSince, { t: 119_200, exact: true }, "the next harvest cannot borrow the previous drop");
+});
+
+for (const first of ["PU", "MX"]) test(`pickup, swap and drop keep their own timers with ${first} first`, () => {
+  const { world, hand, tile, at } = timerWorld();
+  function pair(pu: () => void, mx: () => void) {
+    if (first === "PU") { pu(); mx(); } else { mx(); pu(); }
+  }
+  tile(-1, tinder); // older duplicate, first in a proximity scan
+  at(1000);
+  tile(1, tinder);
+  at(2100);
+  tile(0, leaf);
+  at(7000);
+  pair(() => hand(tinder, 1), () => tile(1, 0));
+  assert.deepEqual(world.heldSince, { t: 1000, exact: true });
+  at(7300);
+  pair(() => hand(leaf, 0), () => tile(0, tinder, 7));
+  assert.deepEqual(world.sinceAt(0, 0), { t: 1000, exact: true });
+  assert.deepEqual(world.heldSince, { t: 2100, exact: true });
+  at(7500);
+  pair(() => hand(0), () => tile(1, leaf, 7));
+  assert.deepEqual(world.sinceAt(1, 0), { t: 2100, exact: true });
 });

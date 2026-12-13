@@ -48,7 +48,7 @@ export interface Since {
   exact: boolean;
 }
 
-/** an object that left a cell or our hands within this many ms is the same one turning up elsewhere */
+/** Maximum gap between the PU and MX halves of a pickup, drop or swap. */
 const HANDOFF_MS = 3000;
 
 export interface Player {
@@ -471,8 +471,9 @@ export class World {
    * changes on the body (Hog Cut -> Clean Hog Cut).
    */
   private wound: { at: [number, number]; t: number; by: string | null } | null = null;
-  /** objects that just left a cell or our hands, by id: their timers carry over when they turn up again */
-  private handoff = new Map<number, Since & { at: number }>();
+  /** One action can move two objects in opposite directions. Either PU or MX can arrive first. */
+  private pickedUp: { id: number; tile: string; since: Since; at: number } | null = null;
+  private putDown: { id: number; since: Since; at: number } | null = null;
   /** what this character saw happen nearby, oldest first (see SeenEvent); this World is one life */
   seen: SeenEvent[] = [];
   /** events with the same key within this many ms (one turn of the clock `now` runs on) are one line */
@@ -544,28 +545,29 @@ export class World {
     return this.selfId == null ? undefined : this.players.get(this.selfId);
   }
 
-  /**
-   * When an object that just turned up (in a cell or in our hands) came to
-   * be: if the same kind just left our hands or a cell (picked up, dropped),
-   * it's that object and keeps its age; if `near` (our tile) has one next to
-   * it, the pickup's map update hasn't arrived yet; else it is new now.
-   */
-  private arrivalOf(id: number, now: number, near?: [number, number]): Since {
-    if (!(id > 0)) return { t: now, exact: true };
-    const h = this.handoff.get(id);
-    if (h && now - h.at < HANDOFF_MS) {
-      this.handoff.delete(id);
-      return { t: h.t, exact: h.exact };
+  /** The server tags a pickup or swap with its tile. A transition such as picking tinder from a
+   * tree creates a new held item, even if another item of the same kind was just beside us. */
+  private heldArrival(u: PlayerUpdate, now: number): Since {
+    const pickup = this.pickedUp;
+    this.pickedUp = null;
+    if (u.held.id <= 0 || u.heldTransitionSourceId > 0 || !u.heldOriginValid) return { t: now, exact: true };
+    const tile = u.heldOrigin.join(",");
+    const c = this.cells.get(tile);
+    if (c?.obj.id === u.held.id && c.since != null) return { t: c.since, exact: !!c.sinceExact };
+    if (pickup?.id === u.held.id && pickup.tile === tile && now - pickup.at < HANDOFF_MS) return pickup.since;
+    return { t: now, exact: false }; // pickup from an unseen tile or a container
+  }
+
+  /** Positive MX responsibility identifies who dropped the item. Negative IDs include crafting. */
+  private groundArrival(id: number, responsibleId: number, now: number): Since {
+    if (id <= 0 || responsibleId <= 0 || this.gd.isPermanent?.(id)) return { t: now, exact: true };
+    if (responsibleId === this.selfId) {
+      const drop = this.putDown;
+      this.putDown = null;
+      if (this.self?.held.id === id && this.heldSince) return { ...this.heldSince };
+      if (drop?.id === id && now - drop.at < HANDOFF_MS) return drop.since;
     }
-    const me = this.self;
-    if (!near && me && me.held.id === id && this.heldSince) return { ...this.heldSince };
-    if (near)
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) {
-          const c = this.cells.get(`${near[0] + dx},${near[1] + dy}`);
-          if (c && c.obj.id === id && c.since != null) return { t: c.since, exact: !!c.sinceExact };
-        }
-    return { t: now, exact: true };
+    return { t: now, exact: responsibleId === this.selfId }; // another player may have held it for some time
   }
 
   /**
@@ -694,8 +696,9 @@ export class World {
           const prev = this.cells.get(k);
           const by = ch.responsibleId < -1 ? -ch.responsibleId : ch.responsibleId;
           const same = prev && prev.obj.id === ch.obj.id && prev.since != null;
-          if (!same && prev && prev.obj.id > 0 && prev.since != null) this.handoff.set(prev.obj.id, { t: prev.since, exact: !!prev.sinceExact, at: now });
-          const since = same ? { t: prev.since!, exact: !!prev.sinceExact } : this.arrivalOf(ch.obj.id, now);
+          if (!same && prev && prev.obj.id > 0 && prev.since != null && Math.abs(ch.responsibleId) === this.selfId)
+            this.pickedUp = { id: prev.obj.id, tile: k, since: { t: prev.since, exact: !!prev.sinceExact }, at: now };
+          const since = same ? { t: prev.since!, exact: !!prev.sinceExact } : this.groundArrival(ch.obj.id, ch.responsibleId, now);
           this.cells.set(k, { biome: prev?.biome ?? -1, floor: ch.floor, obj: ch.obj, t: now, by: by > 0 ? by : undefined, prev: prev?.obj.id, since: since.t, sinceExact: since.exact });
           if (ch.from) {
             // moving object (animal) left its old cell
@@ -1271,8 +1274,8 @@ export class World {
       console.warn(`TIME_SCALE mismatch: server reports ${u.ageRate} s/year, client TIME_SCALE=${this.timeScale} expects ${STOCK_SECONDS_PER_YEAR * this.timeScale}`);
     }
     if (u.id === this.selfId && (isNew || p.held.id !== u.held.id || !this.heldSince)) {
-      if (!isNew && p.held.id > 0 && this.heldSince) this.handoff.set(p.held.id, { ...this.heldSince, at: now });
-      this.heldSince = isNew && u.held.id > 0 ? { t: now, exact: false } : this.arrivalOf(u.held.id, now, [u.x, u.y]);
+      this.putDown = !isNew && p.held.id > 0 && this.heldSince ? { id: p.held.id, since: this.heldSince, at: now } : null;
+      this.heldSince = isNew && u.held.id > 0 ? { t: now, exact: false } : this.heldArrival(u, now);
     }
     if (u.id === this.selfId) {
       const c = this.gd.condition?.(u.held.id);
