@@ -915,7 +915,8 @@ function failureReason(raw: string): string | null {
   if ((m = /: not done: ([\s\S]*)$/.exec(raw))) return m[1];
   if ((m = /^couldn't reach ([\s\S]*?): ([\s\S]*)$/.exec(raw))) return `you could not reach ${m[1].replace(/^person /, "")}: ${m[2]}`;
   if ((m = /^couldn't ([\s\S]*)$/.exec(raw))) return `you could not ${m[1]}`;
-  if ((m = /^tried to pick up [\s\S]*?: ([\s\S]*)$/.exec(raw))) return m[1];
+  if ((m = /^tried to pick up [\s\S]*?: ([\s\S]*)$/.exec(raw)))
+    return m[1].replace(/; drop it first$/, '. Use "drop" first. With no arguments it looks for an empty tile');
   if ((m = /^can't[^:]*: ([\s\S]*)$/.exec(raw))) return m[1];
   if (/^didn't wait: /.test(raw)) return "you did not wait: something had just happened";
 

@@ -56,7 +56,7 @@ no coordinates.
 | `drop` | `target`, or `x`, `y` (all optional) | Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it. |
 | `eat` | `target` (optional) | Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that. |
 | `give` | `person` | Give what you hold to another person, by name or flower. A starving baby is fed. Anything else is set down beside them to pick up. |
-| `pick_up_baby` | `person` | Pick up and carry a baby or small child, by name or flower. |
+| `pick_up_baby` | `person` | Pick up and carry a baby or small child by name or flower. For your own baby in view, you can use "my baby". |
 | `say` | `text` | Say these words aloud. People within 16 tiles hear you. |
 | `emote` | `name` | Show a face or gesture to people near you: happy, mad, angry, sad, devious, joy, blush, hubba, ill, yoohoo, hmph, love, oreally, shock, point, wait, wave, here, upyours. |
 | `wait` | `turns` | Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer. |

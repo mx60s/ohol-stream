@@ -91,7 +91,7 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     tool("eat", "Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that.", { target: str }),
     tool("give", "Give what you hold to another person, by name or flower. A starving baby is fed. Anything else is set down beside them to pick up.", { person: str }, ["person"]),
   );
-  if (o.age >= 10) out.push(tool("pick_up_baby", "Pick up and carry a baby or small child, by name or flower.", { person: str }, ["person"]));
+  if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up and carry a baby or small child by name or flower. For your own baby in view, you can use "my baby".', { person: str }, ["person"]));
   out.push(
     tool("say", `Say these words aloud. People within ${SPEECH_RADIUS_TILES} tiles hear you.`, { text: str }, ["text"]),
     tool("emote", `Show a face or gesture to people near you: ${Object.keys(EMOTES).join(", ")}.`, { name: str }, ["name"]),

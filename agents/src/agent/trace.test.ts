@@ -971,6 +971,21 @@ test("hunger is told when it happens: at half and at a quarter of her food, each
 
 // --- from the review of 58f97af
 
+test('"my baby" targets your own baby in view, and a full hand explains the empty-tile search', async () => {
+  const pickup = call("pick_up_baby", { person: "my baby" });
+  const stranger = { id: 2, x: 0, y: 0, age: 1, held: 0, female: true, motherId: 4 };
+  const me = { id: 1, x: 0, y: 0, age: 25, held: gd.idByName("Sharp Stone")!, female: true };
+  const r = traceRig({ gd, players: [me, stranger, { ...stranger, id: 3, x: 1, motherId: 1 }],
+    decisions: [pickup, call("drop"), pickup, call("look")] });
+  await r.until(() => r.calls.length >= 4);
+  assert.match(r.world(1), /your hands are full \(holding Sharp Stone\)\. Use "drop" first\. With no arguments it looks for an empty tile\./);
+  assert.equal(r.game.world.self!.held.id, -3);
+  const lone = traceRig({ gd, players: [{ ...me, held: 0 }, stranger], decisions: [pickup, call("look")] });
+  await lone.until(() => lone.calls.length >= 2);
+  assert.match(lone.world(1), /nobody in view is "my baby"/);
+  assert.equal(lone.game.world.self!.held.id, 0);
+});
+
 test("a carried baby reads that she is carried: her mother is 'carrying you', and a move in her arms is not 'You walked'", async () => {
   const R = traceRig({
     gd, players: [{ id: 1, x: 0, y: 0, age: 1.5, held: 0, female: true, motherId: 2 }, { id: 2, x: 0, y: 0, age: 25, held: -1, female: true }],
