@@ -1,4 +1,4 @@
-// The project turn reader, bundled from logreader commit 8b34eda095761fdeadf842367db0413ab23657b9.
+// The project turn reader, bundled from logreader commit 5b55f9a8a56251c6255acee6cb56debfe6a6d42c.
 
 // agents/src/turnlog.ts
 import { closeSync, openSync, promises as fsp, readdirSync as readdirSync2, readFileSync, readSync, statSync as statSync2 } from "node:fs";
@@ -110,6 +110,9 @@ function str(x) {
 }
 function lifeKey(agentId, lifeIndex) {
   return `${agentId}.${lifeIndex ?? 0}`;
+}
+function familyOfName(name) {
+  return name?.trim().split(/\s+/).slice(1).find((part) => !/^[IVX]+$/.test(part)) ?? null;
 }
 function toTurnLife(r) {
   if (!r || typeof r.lifeId !== "string" || typeof r.agentId !== "string") return null;
@@ -392,7 +395,7 @@ var TurnLog = class {
   async refreshRun(runId) {
     let idx = this.runsIdx.get(runId);
     if (!idx) {
-      idx = { runId, turns: [], byLife: /* @__PURE__ */ new Map(), bySlot: /* @__PURE__ */ new Map(), counts: /* @__PURE__ */ new Map(), lastTurn: /* @__PURE__ */ new Map(), streams: /* @__PURE__ */ new Map(), lastT: null, trace: false, lastDecision: /* @__PURE__ */ new Map(), cuts: /* @__PURE__ */ new Map(), ages: /* @__PURE__ */ new Map(), lastTold: /* @__PURE__ */ new Map() };
+      idx = { runId, turns: [], byLife: /* @__PURE__ */ new Map(), bySlot: /* @__PURE__ */ new Map(), counts: /* @__PURE__ */ new Map(), lastTurn: /* @__PURE__ */ new Map(), streams: /* @__PURE__ */ new Map(), lastT: null, trace: false, lastDecision: /* @__PURE__ */ new Map(), cuts: /* @__PURE__ */ new Map(), ages: /* @__PURE__ */ new Map(), families: /* @__PURE__ */ new Map(), lastTold: /* @__PURE__ */ new Map() };
       this.runsIdx.set(runId, idx);
     }
     const ix = idx;
@@ -529,6 +532,10 @@ var TurnLog = class {
         if (a != null) ix.ages.set(agent, a);
       }
       for (const m of obs.matchAll(/^You are now (\d+)\b/gm)) ix.ages.set(agent, Number(m[1]));
+      if (!ix.families.has(agent)) {
+        const family = /^You are a (?:woman|man|girl|boy|baby girl|baby boy|person), (?:newborn|\d+), (?:the first )?of the ([A-Za-z]+) family\. You have no first name yet\./.exec(obs);
+        if (family) ix.families.set(agent, family[1].toUpperCase());
+      }
     } else if (kind === "decision") {
       const reply = parseReplyObject(d.reply);
       if (!reply) {
@@ -724,9 +731,13 @@ var TurnLog = class {
       if (r.lifeId == null) r.alive = !last.marks.includes("died");
       if (r.age == null) for (let i = seqs.length - 1; i >= 0 && r.age == null; i--) r.age = ix.turns[seqs[i]].age;
     }
+    const familiesByLife = /* @__PURE__ */ new Map();
     for (const r of rows.values()) {
-      const parts = (r.name ?? "").split(/\s+/).filter(Boolean);
-      r.family = parts.slice(1).find((p) => !/^[IVX]+$/.test(p)) ?? null;
+      r.family = familyOfName(r.name) ?? ix?.families.get(r.agent) ?? null;
+      if (r.family && r.lifeId) familiesByLife.set(r.lifeId, r.family);
+    }
+    for (const r of rows.values()) {
+      r.family ??= familiesByLife.get(r.motherLifeId ?? "") ?? familiesByLife.get(r.lineageId ?? "") ?? null;
     }
     return { run: runId, runs: this.runs(), now, lastT: ix?.lastT ?? null, lastSeq: ix && ix.turns.length ? ix.turns.length - 1 : null, agents: [...rows.values()].sort((a, b) => a.agent < b.agent ? -1 : 1) };
   }

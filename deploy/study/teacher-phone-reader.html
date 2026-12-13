@@ -252,8 +252,11 @@
     }
     return { state: "alive", label: a.age == null ? "alive" : `alive at ${ageText(a.age)}` };
   }
+  function displayName(a) {
+    return a.name || (a.family ? "(no first name yet)" : "(no name yet)");
+  }
   function personLabel(a) {
-    const name = a.name || "(no name yet)";
+    const name = displayName(a);
     return a.flower ? `${name}, ${a.flower} in hair` : name;
   }
   function sexWord(a) {
@@ -289,7 +292,7 @@
         const l1 = el("div");
         const dot = el("span", "dot");
         if (a.flowerHex) dot.style.background = a.flowerHex;
-        l1.append(dot, el("span", "nm", a.name || "(no name yet)"));
+        l1.append(dot, el("span", "nm", displayName(a)));
         if (a.flower) l1.append(el("span", null, `, ${a.flower}`));
         const bits = [];
         const sex = sexWord(a);
