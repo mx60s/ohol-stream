@@ -269,6 +269,50 @@ test("concurrent USE reports only the observed tile and hands, without crediting
   assert.deepEqual(madeNames(empty), []);
 });
 
+test("a timed change during USE is observed without crediting the player for making it", async () => {
+  for (const [before, after, held, facts] of [
+    ["Smoldering Tinder", "Burning Tinder", 0, "It now holds a Burning Tinder. Your hands are empty."],
+    ["Leaf", "nothing", SHARP_STONE, "It is now empty. You still hold Sharp Stone."],
+    ["Ember Shaft", "Long Straight Shaft", gd.idByName("Leaf")!, "It now holds a Long Straight Shaft. You still hold Leaf."],
+  ] as const) {
+    const target = gd.idByName(before)!;
+    const product = gd.transition(-1, target)!.newTarget;
+    assert.equal(gd.name(product), after);
+    const g = setup(held, [9, 9]);
+    g.setTile(1, 0, target);
+    g.start();
+    const sent: string[] = [];
+    const body = new Body({ send(cmd) {
+      sent.push(cmd);
+      g.world.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: product, contained: [] }, responsibleId: -1 }] });
+    } }, g.world, gd);
+    const raw = await body.use(1, 0);
+    assert.equal(resultText("use", raw, { action: { type: "use" } }), `The tile at (1, 0) changed during your attempt. ${facts}`);
+    assert.deepEqual(madeNames(raw), []);
+    assert.equal(body.lastNoop, null);
+    assert.deepEqual(sent, [`USE 1 0 ${target}`]);
+  }
+});
+
+test("USE can make the same tile as a timed change, with or without changing hands", async () => {
+  for (const [held, before, result] of [
+    [0, "Open Fence Gate", "Open Fence Gate -> Fence Gate"],
+    [gd.idByName("Leaf")!, "Ember Shaft", "Ember Shaft -> Long Straight Shaft; holding Leaf -> Ember Leaf"],
+  ] as const) {
+    const target = gd.idByName(before)!;
+    assert.equal(gd.transition(held, target)!.newTarget, gd.transition(-1, target)!.newTarget);
+    const g = setup(held, [9, 9]);
+    g.setTile(1, 0, target);
+    g.start();
+    const receive = g.world.handle.bind(g.world);
+    g.world.handle = m => {
+      if (m.type === "MX") m.changes[0].responsibleId = -1;
+      receive(m);
+    };
+    assert.equal(await new Body(g.conn, g.world, gd).use(1, 0), `use: tile (1,0) ${result}`);
+  }
+});
+
 test("an earlier player's edit does not invalidate our own successful USE", async () => {
   const drill = gd.idByName("Fire Bow Drill")!;
   const g = setup(gd.idByName("Flint Arrowhead")!, [9, 9]);

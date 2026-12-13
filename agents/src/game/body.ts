@@ -459,6 +459,7 @@ export class Body {
     this.syncForce();
     const before = this.tile(x, y);
     const heldBefore = this.heldName();
+    const heldIdBefore = this.world.self?.held.id ?? 0;
     const selfUpdates = this.world.selfUpdates;
     const cellBefore = this.world.cell(x, y);
     this.send(cmd);
@@ -467,7 +468,7 @@ export class Body {
     if (await this.waitForReply(2500, changed, Math.max(25, Math.round(100 * f)))) {
       await sleep(Math.max(40, Math.round(150 * f))); // allow the rest of the network frame to arrive
     }
-    return { before, after: this.tile(x, y), heldBefore, heldAfter: this.heldName(), cellBefore, cellChanged: this.world.cell(x, y) !== cellBefore };
+    return { before, after: this.tile(x, y), heldBefore, heldIdBefore, heldAfter: this.heldName(), cellBefore, cellChanged: this.world.cell(x, y) !== cellBefore };
   }
 
   /** what we hold, as the character sees it; omniscient: true names (the public view and event data) */
@@ -505,10 +506,19 @@ export class Body {
     if (Body.unchanged(r)) return `${verb} at (${x},${y}): nothing happened`;
     // MX coalesces edits on one tile and identifies only the last writer. A change in our hand
     // can be real even when another player took the product. Don't record their edit as our recipe.
-    const by = verb === "use" && r.cellChanged ? this.world.cell(x, y)?.by : undefined;
-    if (by && by !== this.world.selfId) {
+    const cell = verb === "use" && r.cellChanged ? this.world.cell(x, y) : undefined;
+    const other = cell?.by && cell.by !== this.world.selfId;
+    // A timer can finish while USE is in flight. Report only what we saw when
+    // time explains the tile change and no use of this pair leaves both that tile
+    // and the same hands. A fence gate, for instance, can also be closed by hand.
+    const target = r.cellBefore?.obj.id;
+    const timed = cell && target && r.heldBefore === r.heldAfter && r.heldIdBefore === this.world.self?.held.id
+      && this.gd.transition(-1, target)?.newTarget === cell.obj.id
+      && !this.gd.usesAsTarget(target).some(t => t.actor === r.heldIdBefore && t.newActor === r.heldIdBefore && t.newTarget === cell.obj.id);
+    if (other || timed) {
       const tile = r.after === "nothing" ? "It is now empty" : `It now holds ${withArticle(r.after)}`;
       const hands = r.heldAfter === "nothing" ? "Your hands are empty" : `You ${r.heldBefore === r.heldAfter ? "still" : "now"} hold ${r.heldAfter}`;
+      if (!other) return `The tile at (${x},${y}) changed during your attempt. ${tile}. ${hands}.`;
       const editor = this.world.witnessedEditor(x, y, r.cellBefore);
       const name = editor && this.editorName?.(editor);
       return `${name ? name + " last" : "Someone else"} changed the tile at (${x},${y}) during your attempt. ${tile}. ${hands}.`;
