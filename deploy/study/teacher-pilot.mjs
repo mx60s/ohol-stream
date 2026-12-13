@@ -154,9 +154,18 @@ export function extinction(eventsDir, logDir, runId) {
   } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
+export function pilotHostMatches(env, colony) {
+  if (env.FLY_APP_NAME === 'artificial-selection-pilot')
+    return env.FLY_MACHINE_ID === '83d492c7de0398' && env.EXPECTED_PERSONA_MACHINE_ID === undefined;
+  return env.FLY_APP_NAME === 'artificial-selection-persona'
+    && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
+    && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID
+    && env.FLY_MACHINE_ID !== '83d492c7de0398'
+    && colony?.key === 'sentence-student' && colony.attempt === '6' && colony.persona === true;
+}
 function identity() {
   const expectedRoot = night ? night.root : matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;
-  if (process.env.FLY_APP_NAME !== 'artificial-selection-pilot' || process.env.FLY_MACHINE_ID !== '83d492c7de0398'
+  if (!pilotHostMatches(process.env, night)
       || folder !== expectedRoot || settings.RUN_ID !== path.basename(matched ? expectedRoot : archive)
       || settings.WORLD_DIR !== folder + '/world' || settings.LOG_DIR !== folder + '/logs')
     throw Error('teacher pilot must run on its dedicated Fly machine and volume');

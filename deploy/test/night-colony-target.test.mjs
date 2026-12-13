@@ -111,3 +111,19 @@ test('personality is an explicit variant of a fresh student world, with unchange
   assert.equal(JSON.parse(teacherRoute(host+'/v1',true).LLM_PODS)[0].mixer,host+'/mixer');
   assert.equal(JSON.parse(teacherRoute(host+'/v1').LLM_PODS)[0].mixer,undefined);
 });
+
+test('parallel pilot host is pinned to the dedicated machine and persona collection', async () => {
+  const {pilotHostMatches} = await import('../study/teacher-pilot.mjs');
+  const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398'};
+  const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd'};
+  const main = nightColony('sentence-student','5');
+  const mixed = nightColony('sentence-student','6','persona');
+  assert.ok(pilotHostMatches(baseline,main));
+  assert.ok(pilotHostMatches(persona,mixed));
+  for (const wrong of [main, null, nightColony('sentence-teacher'),nightColony('sentence-student','6'),nightColony('sentence-student','7','persona')])
+    assert.equal(pilotHostMatches(persona,wrong),false);
+  for (const bad of [{FLY_APP_NAME:'unknown'}, {FLY_MACHINE_ID:baseline.FLY_MACHINE_ID},
+      {EXPECTED_PERSONA_MACHINE_ID:undefined}, {FLY_MACHINE_ID:'',EXPECTED_PERSONA_MACHINE_ID:''}])
+    assert.equal(pilotHostMatches({...persona,...bad},mixed),false);
+  assert.equal(pilotHostMatches({...baseline,FLY_MACHINE_ID:persona.FLY_MACHINE_ID},main),false);
+});
