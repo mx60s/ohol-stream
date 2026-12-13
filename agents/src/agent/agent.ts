@@ -7,7 +7,7 @@ import { World, GraveBook, EMOTE_WORDS, homesickNotice, type FoodSighting, type 
 import { Body, foodAtSighting, rememberedFoodHint, sayLimit } from "../game/body.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
 import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
-import { nurses, trackBabyCare } from "./babycare.ts";
+import { fedSecondsLeft, nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
 import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError, Llm, LlmDeadlineError, LlmHttpError, LlmStreamError, llmLogFields, type ChatMessage, type ChatOptions, type LlmResult } from "./llm.ts";
@@ -44,7 +44,7 @@ import { sameBirth } from "../lives.ts";
 import { traceCraftingScene } from "./trace-crafting.ts";
 import { traceStall } from "./trace-stall.ts";
 import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
-import { alertText, babyHungry, babyLines, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
+import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
 import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, saveResumeState, shiftResumeTimes, type ResumeState } from "./resumestate.ts";
@@ -1464,6 +1464,29 @@ export class Agent implements TurnAgent<TurnPlan> {
     }
   }
 
+  /** Defer suggestions throughout a known hungry spell, including after the one urgent wake-up.
+   * This is a prompt choice only. It does not change whether a voluntary think can start or continue. */
+  private hungryDependent(w: World, consumed: Salient[]): boolean {
+    const me = w.self!;
+    for (const p of w.players.values()) {
+      const mine = p.ancestors[0] === me.id;
+      if ((!mine && me.held.id !== -p.id) || w.currentAge(p) >= BABY_AGE) continue;
+      if (this.cfg.traceFormat) {
+        // Same evidence as babyLines. A full or nursing baby saying F is not a hunger alert.
+        const hungry = babyHungry(this.viewCtx(w), p);
+        if (hungry === false) continue;
+        if (hungry && (mine || w.currentAge(me) >= 14)) return true;
+        if (w.heard.some(h => h.speakerId === p.id && !h.read && !h.notice && !this.traceTold.has(h) && isFoodCry(h.text))) return true;
+      } else {
+        // The page reports cries and the mother's estimate, not another player's food count.
+        if (nurses(w, w.carrierOf(p))) continue;
+        if (this.cfg.resultHints && mine && nurses(w, me) && (fedSecondsLeft(w, p.id) ?? Infinity) <= 0) return true;
+      }
+      if (consumed.some(s => s.urgent && s.key === `cry:${p.id}`)) return true;
+    }
+    return false;
+  }
+
   /** Game progress for event cooldowns and repeat nudges. */
   private round(): number {
     const t = this.hooks.turns;
@@ -1699,9 +1722,10 @@ export class Agent implements TurnAgent<TurnPlan> {
     // THINK_NUDGE=1: on a nudge's decision its line takes the hint line's place. Decided before the observation is built:
     // a repeat nudge may be shown inside the thinking cooldown, and then the observation leaves out the cooldown's "not
     // now" line (the think it suggests is accepted inside the cooldown: startThinking)
-    const nudge = this.nudgeLine() ?? this.repeatNudgeLine();
+    const defer = this.thinkOn && this.hungryDependent(world, consumed);
+    const nudge = this.nudgeLine(!defer) ?? (defer ? null : this.repeatNudgeLine());
     // TRACE_FORMAT: the decision is the next message of this life's conversation (docs/trace-format.md)
-    if (this.cfg.traceFormat) return this.traceDecision(world, consumed, nudge, route, deadline, obsWorldT);
+    if (this.cfg.traceFormat) return this.traceDecision(world, consumed, defer ? null : nudge ?? this.thinkHintLine(), route, deadline, obsWorldT);
     // Hide availability notices in the pilot without altering the checks used to schedule nudges or start a call.
     const cooldownNote = !this.cfg.exclusiveActions && !this.repeatShown;
     let obs = this.observation(world, alerts, cooldownNote);
@@ -1712,7 +1736,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.goalNudgeShown = false;
     if (this.hooks.reviewGoal && this.cfg.exclusiveActions && this.thinkOn && !child && this.goal && this.goalSetAt != null) {
       const goal = this.goal, goalSetAt = this.goalSetAt;
-      const canNudge = !nudge && this.thinkAvailable();
+      const canNudge = !defer && !nudge && this.thinkAvailable();
       const suggest = await this.hooks.reviewGoal({
         agentId: this.id, playerId: me.id, lifeIndex: this.lifeIndex, round: this.roundField().round ?? this.historyN,
         committedWindows: this.hooks.turns?.acts?.(),
@@ -1730,7 +1754,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       if (this.goalNudgeShown) this.lastGoalReminderAt = obsWorldT;
     }
     const goalHint = this.hooks.goalReviewHint ?? 'You can choose "think" to review your goals and decide what to work on next.';
-    const hint = nudge ?? (this.goalNudgeShown ? goalHint : this.thinkHintLine());
+    const hint = defer ? null : nudge ?? (this.goalNudgeShown ? goalHint : this.thinkHintLine());
     // Log the choice context at prompt time, before the game can change. Never send it to the model.
     // Exclude babies and turns with thinking disabled. Repeat nudges can override the normal cooldown.
     const thinkContext = this.cfg.exclusiveActions && this.thinkOn && !child
@@ -2050,7 +2074,7 @@ export class Agent implements TurnAgent<TurnPlan> {
    * with a short thought and one tool call. A reply that cannot be read does not join the conversation: the turn is
    * lost, and the next message says so. null = the call failed or was held (logged only), as on the page.
    */
-  private async traceDecision(world: World, consumed: Salient[], nudge: string | null, route: LifeRoute | null, deadline: number | undefined, obsWorldT: number): Promise<Decision | null> {
+  private async traceDecision(world: World, consumed: Salient[], hint: string | null, route: LifeRoute | null, deadline: number | undefined, obsWorldT: number): Promise<Decision | null> {
     // A different life can discover a broken endpoint while this one awaits its model route.
     if (this.traceContractHeld()) {
       this.pending = [...consumed, ...this.pending].slice(-PENDING_MAX);
@@ -2060,7 +2084,6 @@ export class Agent implements TurnAgent<TurnPlan> {
     const tr = (this.trace ??= emptyTrace());
     const child = world.currentAge(me) < BABY_AGE;
     this.goalNudgeShown = false;
-    const hint = nudge ?? this.thinkHintLine();
     const thinkContext = this.thinkOn && !child ? (this.nudgeShown ? "scheduled" : this.repeatShown ? "repeat" : hint ? "hint" : this.thinkAvailable() ? "open" : "blocked") : undefined;
     const draft = this.traceDraft(world, consumed, hint);
     const obsBuiltAt = Date.now();
@@ -3121,7 +3144,7 @@ export class Agent implements TurnAgent<TurnPlan> {
    * due and thinking is available now (it then takes the hint line's place), else null. Skipped nudges are recorded
    * (llm.jsonl kind "nudge") and counted.
    */
-  private nudgeLine(): string | null {
+  private nudgeLine(allowPrompt: boolean): string | null {
     this.nudgeShown = false;
     const w = this.world;
     const me = w?.self;
@@ -3135,7 +3158,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // TRACE_FORMAT: nor before she has taken TRACE_NUDGE_MIN_TURNS turns in this life (in the pilot a founder read it on
     // her very first turn, beside the line on choosing her name): a nudge due then waits, as for any turn she cannot think
     const tooEarly = !!this.cfg.traceFormat && (this.trace ? this.trace.dropped + this.trace.turns.length : 0) < TRACE_NUDGE_MIN_TURNS;
-    const r = n.schedule.check(round, age, age >= NUDGE_MIN_AGE && this.thinkAvailable() && !justThought && !tooEarly);
+    const r = n.schedule.check(round, age, allowPrompt && age >= NUDGE_MIN_AGE && this.thinkAvailable() && !justThought && !tooEarly);
     for (const dueRound of r.skipped) {
       this.hooks.thinkGate?.nudge("skipped");
       this.log.write("llm.jsonl", { t: Date.now(), kind: "nudge", outcome: "skipped", agentId: this.id, playerId: me.id, lifeIndex: this.lifeIndex, ...this.roundField(), nudgeRound: round, dueRound, nudgeGroup: n.assignment.group });

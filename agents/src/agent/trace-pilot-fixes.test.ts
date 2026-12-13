@@ -340,6 +340,67 @@ test("LLM_SIDE_MODEL: the year lines and the thinking call go to that model on t
 
 // --- 6. smaller things
 
+test("a later hunger cry defers a due suggestion without blocking voluntary thinking", async () => {
+  const food = 1;
+  const R = lena([call("think"), call("look")], {
+    thinkNudge: true, thinkNudgeEveryTurns: 20, thinkNudgeShare: 1, thinkNudgeText: "Scheduled.",
+    thinkHint: true, thinkHintText: "Hint.",
+  }, { hooks: { foodOf: (id: number) => id === 3 ? { food, cap: 5 } : null } });
+  R.A.trace.dropped = TRACE_NUDGE_MIN_TURNS;
+  R.A.cryAlerted.add(3);
+  R.A.babyCryRound = 202;
+  R.A.round = () => 207;
+  R.A.trace.mem.cry["3"] = 203;
+  R.A.gameTimeNow = () => (200 - R.A.nudgeFor(1).assignment.offset) * 2.4;
+  await R.until(() => R.thinkCalls.length > 0);
+  assert.match(body(R, 0), /Your baby LENA III is crying with hunger/);
+  assert.doesNotMatch(body(R, 0), /Scheduled\.|Hint\./);
+  const row = R.lines.find(l => l.observation);
+  assert.equal(row?.nudge, false);
+  assert.equal(row?.thinkContext, "open");
+  assert.equal(R.thinkCalls.length, 1);
+  assert.equal(R.A.hooks.thinkGate.counts().nudgesShown, 0);
+});
+
+test("a scheduled suggestion waits within its normal window while a dependent is hungry", async () => {
+  let food = 2;
+  const R = lena([call("look"), call("look")], {
+    thinkNudge: true, thinkNudgeEveryTurns: 20, thinkNudgeShare: 1, thinkNudgeText: "Scheduled.",
+  }, { hooks: { foodOf: (id: number) => id === 3 ? { food, cap: 5 } : null } });
+  R.A.trace.dropped = TRACE_NUDGE_MIN_TURNS;
+  let round = 200 - R.A.nudgeFor(1).assignment.offset;
+  R.A.gameTimeNow = () => round * 2.4;
+  await R.A.think();
+  assert.doesNotMatch(body(R, 0), /Scheduled\./);
+  food = 5;
+  round++;
+  await R.A.think();
+  assert.match(body(R, 1), /Scheduled\./);
+  assert.equal(R.A.hooks.thinkGate.counts().nudgesShown, 1);
+});
+
+test("early repeat and hint prompts defer only for one's own or carried hungry child", async () => {
+  for (const mode of ["own", "carried", "fed", "nursing", "other", "cry", "unknown"] as const) {
+    const R = lena([call("look")], {
+      thinkHint: true, thinkHintText: "Hint.", thinkNudgeOnRepeat: 3, thinkNudgeRepeatWording: "b",
+    }, { hooks: { foodOf: (id: number) => id !== 3 || mode === "cry" || mode === "unknown" ? null : { food: mode === "fed" ? 5 : 1, cap: 5 } } });
+    const w = R.game.world;
+    if (mode === "carried" || mode === "other") w.players.get(3)!.ancestors = [];
+    if (mode === "carried" || mode === "nursing") w.self!.held.id = -3;
+    if (mode === "carried") w.self!.age = 45;
+    if (mode === "cry" || mode === "fed") w.handle({ type: "PS", says: [{ id: 3, isCurse: false, text: "F" }] } as never);
+    R.A.repeatRun = { key: "look", desc: "look", n: 3 };
+    await R.A.think();
+    const defer = ["own", "carried", "cry"].includes(mode);
+    assert.equal(R.lines.find(l => l.observation)?.repeatNudge, !defer, mode);
+    assert.equal(body(R, 0).includes("stop and think"), !defer, mode);
+    if (defer) {
+      assert.doesNotMatch(body(R, 0), /Hint\./);
+      assert.equal(R.A.repeatNudgeAt, -Infinity);
+    }
+  }
+});
+
 test("the scheduled thinking nudge is not shown before she has taken 10 turns in this life; it comes with the first one due after", async () => {
   const text = 'You could choose "think" to reflect on your goals and what you have learned.';
   const R = lena(Array.from({ length: 16 }, () => call("look")), { thinkNudge: true, thinkNudgeEveryTurns: 3, thinkNudgeShare: 1, thinkNudgeText: text });

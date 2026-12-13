@@ -337,6 +337,24 @@ test("people without a visible ID can be targeted by tile, and nesting the tile 
   }
 });
 
+test("a dependent hunger alert defers a goal prompt without blocking voluntary thinking", async () => {
+  const r = rig('{"goal":"Keep going"}');
+  r.A.cfg.thinkNudgeOnRepeat = 3;
+  const seen: boolean[] = [];
+  r.A.hooks.reviewGoal = async (input: { canNudge: boolean }) => (seen.push(input.canNudge), true);
+  await r.turn({ action: { type: "goal", text: "Find a berry" } });
+  const w = r.game.world;
+  w.self!.age = 45;
+  w.self!.held.id = -2;
+  w.players.set(2, { ...w.self!, id: 2, age: 1, held: { id: 0, contained: [] }, ancestors: [1] });
+  r.agent.noteSalient({ key: "cry:2", reason: "Your baby is hungry", urgent: true, notWhileThinking: true, t: Date.now() });
+  await r.turn({ action: { type: "think" } });
+  await r.agent.awaitReturn();
+  assert.deepEqual(seen, [false]);
+  assert.doesNotMatch(r.calls[1], /review your goals/);
+  assert.equal(r.logged.find(l => l.kind === "think")?.trigger, "voluntary");
+});
+
 test("optional goal reviews prompt a choice, respect cooldown, and stay distinct from scheduled thinking", async () => {
   const r = rig('{"goal":"Find the pond"}');
   const seen: boolean[] = [];
