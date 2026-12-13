@@ -1121,6 +1121,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.body.who = (id, fallback) => this.cfg.traceFormat ? shortRef(this.viewCtx(world), id, fallback ?? "someone") : this.people(world)!.ref(id, fallback ?? (this.cfg.personNames ? "someone" : `#${id}`));
     // PERSON_NAMES: the game's pointer notices ("Your leader is ...", a new baby in the family) name people the same way
     if (this.cfg.personNames) world.personRef = (id) => this.cfg.traceFormat ? shortRef(this.viewCtx(world), id) : this.people(world)!.ref(id, "someone");
+    this.body.editorName = actor => this.people(world)!.uniqueKnownName(actor);
     this.body.tileName = (x, y) => thingName(world, gd, this.people(world)!, x, y);
     // where people walk (docs/data-format.md, positions.jsonl)
     this.body.onWalk = (from, to) => this.log.write("positions.jsonl", { t: Date.now(), kind: "walk", id: world.selfId, from, to });
@@ -2486,8 +2487,7 @@ export class Agent implements TurnAgent<TurnPlan> {
           if (!change?.skip) return null;
           const actor = w.witnessedEditor(x, y, before);
           if (!actor) return change.text;
-          const name = c.pv.knownName(actor);
-          const who = name && name !== c.pv.knownName(me) && knownByName(c.pv, name)?.id === actor.id ? name : "Someone";
+          const who = c.pv.uniqueKnownName(actor) ?? "Someone";
           return `${change.text}. ${who} last changed the tile`;
         } : undefined;
         // empty hands on a container with something in it: the top item comes out

@@ -5,7 +5,7 @@
 import type { Connection } from "../protocol/connection.ts";
 import type { TurnLink } from "../turnclock.ts";
 import type { ObjStack } from "../protocol/types.ts";
-import { TILE_JUST_CHANGED_MS, type FoodSighting, type TriedNothing, type World } from "./world.ts";
+import { TILE_JUST_CHANGED_MS, type FoodSighting, type Player, type TriedNothing, type World } from "./world.ts";
 import { withArticle, type GameData } from "./gameData.ts";
 import { COMMANDS, EMOTES } from "../agent/reply.ts";
 import { OBS_LEGACY } from "../config.ts";
@@ -73,6 +73,8 @@ export class Body {
    * (people.ts PeopleView.ref: a stranger by description, never by #id or name). Default "#id".
    */
   who: ((id: number, fallback?: string) => string) | null = null;
+  /** A witnessed editor may be named only if this life knows an unambiguous name. */
+  editorName?: (actor: Player) => string | null;
   /** set by the agent: the thing on a tile as the character sees it (a fresh grave says whose it is); default its name */
   tileName: ((x: number, y: number) => string) | null = null;
 
@@ -465,7 +467,7 @@ export class Body {
     if (await this.waitForReply(2500, changed, Math.max(25, Math.round(100 * f)))) {
       await sleep(Math.max(40, Math.round(150 * f))); // allow the rest of the network frame to arrive
     }
-    return { before, after: this.tile(x, y), heldBefore, heldAfter: this.heldName(), cellChanged: this.world.cell(x, y) !== cellBefore };
+    return { before, after: this.tile(x, y), heldBefore, heldAfter: this.heldName(), cellBefore, cellChanged: this.world.cell(x, y) !== cellBefore };
   }
 
   /** what we hold, as the character sees it; omniscient: true names (the public view and event data) */
@@ -499,7 +501,7 @@ export class Body {
     if (t.held >= 0) this.lastNoop = t;
   }
 
-  private summarize(verb: string, x: number, y: number, r: { before: string; after: string; heldBefore: string; heldAfter: string; cellChanged: boolean }) {
+  private summarize(verb: string, x: number, y: number, r: Awaited<ReturnType<Body["actNow"]>>) {
     if (Body.unchanged(r)) return `${verb} at (${x},${y}): nothing happened`;
     // MX coalesces edits on one tile and identifies only the last writer. A change in our hand
     // can be real even when another player took the product. Don't record their edit as our recipe.
@@ -507,7 +509,9 @@ export class Body {
     if (by && by !== this.world.selfId) {
       const tile = r.after === "nothing" ? "It is now empty" : `It now holds ${withArticle(r.after)}`;
       const hands = r.heldAfter === "nothing" ? "Your hands are empty" : `You ${r.heldBefore === r.heldAfter ? "still" : "now"} hold ${r.heldAfter}`;
-      return `Someone else changed the tile at (${x},${y}) during your attempt. ${tile}. ${hands}.`;
+      const editor = this.world.witnessedEditor(x, y, r.cellBefore);
+      const name = editor && this.editorName?.(editor);
+      return `${name ? name + " last" : "Someone else"} changed the tile at (${x},${y}) during your attempt. ${tile}. ${hands}.`;
     }
     const parts: string[] = [];
     if (r.before !== r.after) parts.push(`tile (${x},${y}) ${r.before} -> ${r.after}`);

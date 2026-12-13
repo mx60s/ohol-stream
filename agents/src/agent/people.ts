@@ -406,6 +406,13 @@ export class PeopleView {
     return (known ? this.visibleName(p.id, this.nameOf(p), p) : this.acq!.names.get(p.id)?.name) ?? null;
   }
 
+  /** Only a name this life knows and can attribute to exactly one other person. */
+  uniqueKnownName(p: Player): string | null {
+    const name = this.knownName(p);
+    const me = this.w.self;
+    return me && name && name !== this.knownName(me) && knownByName(this, name)?.id === p.id ? name : null;
+  }
+
   /**
    * Whose body a fresh grave is: "your mother LIRA TIDEWICK", "AURORA WILLOWHOLLOW [same family]",
    * "LIRA (as you knew her)", or a stranger, "a woman, 60, with a yellow tulip [other family]".

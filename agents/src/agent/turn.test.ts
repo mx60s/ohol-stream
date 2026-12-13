@@ -296,6 +296,59 @@ test("named use attributes one witnessed edit only by a name this life knows una
   }
 });
 
+test("named use credits just the last witnessed edit during a walk, including two changes to wall stakes", async () => {
+  // Pilot 7 rounds 154–155: the floor stakes changed twice before Elara arrived with adobe.
+  for (const last of [7, 8, 9]) {
+    const { g, body, A, use } = namedUse("Adobe", "Floor Stakes", 4, [7, 8, 9]);
+    A.acq.learn(7, "LIORA");
+    A.acq.learn(8, "HARUKA");
+    g.world.names.set(9, "UNINTRODUCED");
+    body.onWalk = () => {
+      changeTile(g, 4, 0, id("Auto-Orienting Wall Stakes"), 7);
+      changeTile(g, 4, 0, id("Free-standing North-South Wall Stakes"), -last);
+    };
+    const text = resultText("use", await use());
+    const who = last === 7 ? "LIORA" : last === 8 ? "HARUKA" : "Someone";
+    assert.ok(text.endsWith(`it is now Free-standing North-South Wall Stakes. ${who} last changed the tile.`), text);
+    assert.equal(g.sent.some(c => c.startsWith("USE ")), false);
+  }
+});
+
+test("a stale, hidden or missing first edit or a map refresh breaks the witness chain", async () => {
+  for (const why of ["stale", "hidden", "missing", "refresh"]) {
+    const { g, body, A, use } = namedUse("Adobe", "Floor Stakes", 1, [7, 8]);
+    A.acq.learn(8, "LIORA");
+    body.actionWindow = async () => {
+      if (why === "hidden") g.world.players.get(7)!.x = 80;
+      changeTile(g, 1, 0, id("Auto-Orienting Wall Stakes"), why === "missing" ? -1 : 7);
+      const first = g.world.cell(1, 0)!;
+      if (why === "stale") first.t -= 7000;
+      if (why === "refresh") g.world.handle({ type: "MC", chunk: { x: 1, y: 0, w: 1, h: 1,
+        cells: [{ biome: 0, floor: 0, obj: first.obj }] } });
+      changeTile(g, 1, 0, id("Free-standing North-South Wall Stakes"), 8);
+    };
+    assert.match(await use(), /Free-standing North-South Wall Stakes; you did nothing$/, why);
+  }
+});
+
+test("a post-send USE conflict names only a witnessed editor known unambiguously", async () => {
+  for (const why of ["known", "unknown", "ambiguous", "hidden"]) {
+    const { g, A } = namedUse("Stone", "Free-standing North-South Wall Stakes", 1, [7, 8]);
+    g.world.names.set(7, "ELARA");
+    if (why !== "unknown") A.acq.learn(7, "ELARA");
+    if (why === "ambiguous") A.acq.learn(8, "ELARA");
+    if (why === "hidden") g.world.players.get(7)!.x = 80;
+    const body = new Body({ send(cmd) {
+      assert.match(cmd, /^USE /);
+      changeTile(g, 1, 0, id("Partial Adobe Wall"), 7);
+    } }, g.world, gd);
+    body.editorName = actor => A.people().uniqueKnownName(actor);
+    const text = resultText("use", await body.use(1, 0));
+    const who = why === "known" ? "ELARA last" : "Someone else";
+    assert.equal(text, `${who} changed the tile at (1, 0) during your attempt. It now holds a Partial Adobe Wall. You still hold Stone.`);
+  }
+});
+
 test("named use omits attribution for unseen, stale or intervening changes", async () => {
   for (const why of ["hidden at edit", "left before action", "old", "multiple", "other tile"]) {
     const { g, body, A, use } = namedUse("", "Stone", 1, [7]);

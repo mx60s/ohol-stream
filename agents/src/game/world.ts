@@ -409,7 +409,7 @@ const WOUND_SOURCE_MS = 3000;
 
 export class World {
   cells = new Map<string, Cell>();
-  // Only a direct, witnessed MX links two cell snapshots. A refresh or second edit breaks the match.
+  // Each link is one witnessed MX. Map refreshes and unwitnessed edits leave gaps.
   private readonly witnessedEdits = new WeakMap<Cell, Cell>();
   players = new Map<number, Player>();
   heard: Heard[] = [];
@@ -627,10 +627,17 @@ export class World {
     if (actor && this.inSight([x, y], VIEW_RADIUS) && this.inSight(this.posOf(actor), PEOPLE_RADIUS)) return actor;
   }
 
-  /** The editor must be visible both when the MX arrived and at the attempted action. */
+  /** Only credit the last visible editor if every change from the original snapshot was witnessed and recent. */
   witnessedEditor(x: number, y: number, before: Cell | undefined): Player | undefined {
     const current = this.cell(x, y);
-    if (!before || !current || this.witnessedEdits.get(before) !== current || this.now() - current.t >= TILE_JUST_CHANGED_MS) return;
+    if (!before || !current || before === current) return;
+    const now = this.now();
+    let cell = before;
+    while (cell !== current) {
+      const next = this.witnessedEdits.get(cell);
+      if (!next || next.t > now || now - next.t >= TILE_JUST_CHANGED_MS) return;
+      cell = next;
+    }
     return this.visibleEditor(x, y, current.by);
   }
 
