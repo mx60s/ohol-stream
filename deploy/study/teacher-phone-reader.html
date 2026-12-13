@@ -800,6 +800,11 @@
       raw.append(el("summary", null, "Raw thinking reply"), el("pre", "tall", entry.rawReply));
       box.append(raw);
     }
+    if (entry.partialReply != null && entry.partialReply !== entry.rawReply) {
+      const raw = el("details");
+      raw.append(el("summary", null, "Incomplete thinking reply · recorded portion"), el("pre", "tall", entry.partialReply));
+      box.append(raw);
+    }
   }
 
   function fillAnswer(box, full) {

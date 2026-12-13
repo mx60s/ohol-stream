@@ -1,4 +1,4 @@
-// The project turn reader, bundled from logreader commit 21114768e3b34b6363ff02643724d248da2b6210.
+// The project turn reader, bundled from logreader commit 1ee43365f58749ab6007d5ff9a90980b70aeac7c.
 
 // agents/src/turnlog.ts
 import { closeSync, openSync, promises as fsp, readdirSync as readdirSync2, readFileSync, readSync, statSync as statSync2 } from "node:fs";
@@ -211,6 +211,7 @@ function thinkingNotebook(d) {
     partialReasoning: !reasoning && !!partial,
     reasoningDisabled: d.request?.chat_template_kwargs?.enable_thinking === false || d.request?.reasoning?.enabled === false,
     rawReply,
+    partialReply: str(d.partialReply),
     memories: (Array.isArray(notes) ? notes : [notes]).filter((n) => typeof n === "string" && !!n.trim()),
     interruptedBy: str(d.interruptedBy),
     error: str(d.error)
@@ -852,7 +853,7 @@ var TurnLog = class {
       const body = typeof d.observation === "string" ? d.observation : typeof d.input === "string" ? d.input : null;
       if (body != null) messages.push({ role: "user", content: body });
     }
-    const big = /* @__PURE__ */ new Set(["observation", "reply", "content", "messages", "canonical", "reasoning", "reasoningText", "input", "partialThought", "systemSha", "error", "t", "agentId", "playerId", "lifeIndex", "round"]);
+    const big = /* @__PURE__ */ new Set(["observation", "reply", "content", "messages", "canonical", "reasoning", "reasoningText", "input", "partialThought", "partialReply", "systemSha", "error", "t", "agentId", "playerId", "lifeIndex", "round"]);
     const meta = {};
     for (const [k, v] of Object.entries(d)) if (!big.has(k)) meta[k] = v;
     let trace;
