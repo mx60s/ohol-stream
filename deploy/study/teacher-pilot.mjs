@@ -155,15 +155,16 @@ export function extinction(eventsDir, logDir, runId) {
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 export function pilotHostMatches(env, colony) {
-  // Attempt 8 is reserved for the separate personality site. Older worlds remain readable archives.
-  const reserved = colony?.key === 'sentence-student' && colony.attempt === '8';
+  // Only these two worlds can be started. The phone reader discovers archives independently.
+  if (colony?.key !== 'sentence-student' || colony.profile?.TRACE_LOOP_COMPRESSION !== '1') return false;
   if (env.FLY_APP_NAME === 'artificial-selection-pilot')
-    return !reserved && !colony?.persona && env.FLY_MACHINE_ID === '83d492c7de0398' && env.EXPECTED_PERSONA_MACHINE_ID === undefined;
+    return colony.attempt === '9' && !colony.persona && colony.playMinutes === 30
+      && env.FLY_MACHINE_ID === '83d492c7de0398' && env.EXPECTED_PERSONA_MACHINE_ID === undefined;
   return env.FLY_APP_NAME === 'artificial-selection-persona'
     && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
     && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID
     && env.FLY_MACHINE_ID !== '83d492c7de0398'
-    && reserved && colony.persona === true;
+    && colony.attempt === '10' && colony.persona === true && colony.playMinutes === 60;
 }
 function identity() {
   const expectedRoot = night ? night.root : matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;

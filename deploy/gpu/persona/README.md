@@ -4,16 +4,18 @@ Use this opt-in deployment only for a fresh sentence-student world. The game rea
 `deploy/study/teacher-student-profile.json` and selects its personality overlay
 when `PILOT_VARIANT=persona`. The default is the ordinary student.
 
-## Parallel pilot
+## Sequential pilots
 
-The ordinary student runs on the original pilot host. The separate
-`artificial-selection-persona` host accepts only personality attempt 8. Attempt 6 is archived.
+Baseline 9 runs on the original pilot host. The separate
+`artificial-selection-persona` host accepts only personality attempt 10.
+Keep 6, 7 and 8 archived. The controller must keep the personality site unchanged
+until 9 has closed, cleanup is verified and its results support proceeding.
 Set `EXPECTED_PERSONA_MACHINE_ID` to the assigned ID before booting it.
 Each colony needs its own world volume, inference host and watchdog.
 
-Review each colony 30 minutes after its own game ledger starts. Baseline
-attempts from 7 onward have a 120-minute limit, measured from that start.
-The personality pilot retains its 90-minute limit.
+Both pilots use `TRACE_LOOP_COMPRESSION=1`. Baseline 9 runs up to 30 minutes and
+personality 10 up to 60 minutes from each game’s own ledger start. Historical
+durations and serving settings come from each prior run’s receipts and commit.
 Verify fire from actual world changes. Plans, speech and tools do not
 establish success.
 
@@ -30,16 +32,17 @@ establish success.
 
 ## Personality strength
 
-Attempt 8 keeps the founder genotypes and inheritance rules from attempt 6. Each life draws
+Attempt 10 keeps the founder genotypes and inheritance rules from attempt 8. Each life draws
 new environmental noise from its run-specific life ID, so even founders can express different traits.
 In this pilot, per-life noise SD is 0.02 and inherited mutation SD is 0.06. The shared
 defaults remain 0.25 and 0.13 respectively. These pilot values target a median Euclidean
 distance near 0.15 between mother and child in expressed five-trait space. They place
 no fixed limit on individual differences. The maternal and adult-mean weights are unchanged.
-The controller derives `v3-2026-12-05-x0.85` from the pinned v3 spec, reducing each pole’s floor
-and multiplier and the total cost cap by the same factor. The cap moves from 4.5 to 3.825.
-For identical coefficients, each personality weight is 85% of its previous value, including
+The controller derives `v3-2026-12-05-x0.60` from the pinned v3 spec, reducing each pole’s floor
+and multiplier and the total cost cap by the same factor. The cap moves from 4.5 to 2.7.
+For identical coefficients, each personality weight is 60% of its original v3 value, including
 when the cap binds or the floors alone exceed it. The mixer then adds p053 at 1.0.
+Attempt 8 used 85% of v3. Attempt 10 retains 60/85 of each matched personality weight.
 
 The persona profile overrides the version and SHA-256 in `shared.env`. Verify both on mixer
 health and each registration. Compare applied weights with the original spec evaluated on

@@ -68,13 +68,15 @@ test('archived student worlds keep their original time limits',()=>{
   assert.equal(nightColony('sentence-student','6','persona').playMinutes,90);
 });
 
-test('baseline 7 and later have two hours from game start with room for launch and shutdown',async()=>{
+test('archived baseline 7 keeps its original duration and settings',async()=>{
   const {launchDeadline}=await import('../study/teacher-pilot.mjs');
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
-  for (const attempt of ['7','8','10','99']) {
+  for (const attempt of ['7','8','99']) {
     const c=nightColony('sentence-student',attempt), s=nightSettings(c);
     assert.equal(c.playMinutes,120);
     assert.equal(c.persona,undefined);
+    assert.equal(s.TRACE_LOOP_COMPRESSION,undefined);
+    assert.throws(()=>verifyStudent({...s,TRACE_LOOP_COMPRESSION:'1'}),/TRACE_LOOP_COMPRESSION/);
     assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,90);
     assert.equal(nightColony('sentence-teacher',attempt).playMinutes,undefined);
     assert.ok(c.root.endsWith('-attempt-'+attempt));
@@ -123,20 +125,60 @@ test('personality is an explicit variant of a fresh student world, with unchange
   assert.equal(JSON.parse(teacherRoute(host+'/v1').LLM_PODS)[0].mixer,undefined);
 });
 
-test('parallel pilot host is pinned to the dedicated machine and persona attempt 8', async () => {
+test('compression only on baseline 9 and persona 10, with independent time limits from ledger start',async()=>{
+  const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  const {launchDeadline}=await import('../study/teacher-pilot.mjs');
+  const prior=nightColony('sentence-student','7'), archived=nightColony('sentence-student','8','persona');
+  const control=nightColony('sentence-student','9'), mixed=nightColony('sentence-student','10','persona');
+  assert.deepEqual(control.profile,{...prior.profile,TRACE_LOOP_COMPRESSION:'1'});
+  assert.equal(control.model,'qwen32b-night-adapter');
+  assert.equal(archived.playMinutes,90);
+  assert.equal(archived.profile.TRACE_LOOP_COMPRESSION,undefined);
+  assert.equal(archived.profile.MIXED_SCALING_VERSION,'v3-2026-12-05-x0.85');
+  assert.deepEqual(mixed.profile,{...archived.profile,TRACE_LOOP_COMPRESSION:'1',
+    MIXED_SCALING_VERSION:'v3-2026-12-05-x0.60',
+    MIXED_SCALING_SHA256:'5029f1356cd4dadddebf7136452f7d2d66c9b29918fe3b98278300847dd638dc'});
+  assert.equal(mixed.profile.MIXED_P053_B_SHA256,'7d001d0c81076b863bda678c7c1f3a3b12255c2a9efe45e45b224e2db54d9755');
+  assert.equal(mixed.model,'base');
+  const checked={...nightSettings(mixed),MIXER_SET:'raw',MIXED_ISOLATION_AUDIT:'1'};
+  for (const key of ['MIXED_SCALING_VERSION','MIXED_SCALING_SHA256'])
+    assert.throws(()=>verifyStudent({...checked,[key]:archived.profile[key]},true),new RegExp(key));
+  for (const [c,settings,minutes] of [[control,nightSettings(control),30],[mixed,checked,60]]) {
+    assert.equal(c.runId,'pilot-qwen32b-adapter-sentence-20261212-attempt-'+c.attempt);
+    assert.equal(c.playMinutes,minutes);
+    assert.equal(settings.LLM_SIDE_MODEL,'base');
+    assert.equal(settings.THINK_MODEL,'route');
+    verifyStudent(settings,c.persona);
+    for (const value of [undefined,'0','true'])
+      assert.throws(()=>verifyStudent({...settings,TRACE_LOOP_COMPRESSION:value},c.persona),/TRACE_LOOP_COMPRESSION/);
+    const begin=12_345,game=begin+300_000, end=launchDeadline(begin,begin+(minutes+45)*60_000,c.playMinutes);
+    assert.equal(end,begin+(minutes+10)*60_000);
+    const deadline=playDeadline(end,game,c.playMinutes);
+    assert.equal(deadline,game+minutes*60_000);
+    assert.equal(stopReason({now:deadline-1,deadline}),null);
+    assert.equal(stopReason({now:deadline,deadline}),'time-limit');
+  }
+  for (const id of ['09','010','10x','100']) assert.throws(()=>nightColony('sentence-student',id));
+});
+
+test('hosts are pinned to baseline 9 and persona 10 on their dedicated machines', async () => {
   const {pilotHostMatches} = await import('../study/teacher-pilot.mjs');
   const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398'};
   const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd'};
-  const main = nightColony('sentence-student','7');
-  const mixed = nightColony('sentence-student','8','persona');
-  const prior = nightColony('sentence-student','6','persona');
-  const unadapted = nightColony('sentence-student','8');
-  assert.ok(pilotHostMatches(baseline,main));
-  assert.ok(pilotHostMatches(persona,mixed));
-  for (const wrong of [main, prior, unadapted, null, nightColony('sentence-teacher','8'),
-      nightColony('sentence-student','7','persona'),nightColony('sentence-student','9','persona')])
-    assert.equal(pilotHostMatches(persona,wrong),false);
-  for (const wrong of [mixed,prior,unadapted]) assert.equal(pilotHostMatches(baseline,wrong),false);
+  const main = nightColony('sentence-student','9');
+  const mixed = nightColony('sentence-student','10','persona');
+  for (const id of ['6','7','8','9','10','11','19','99']) {
+    for (const variant of ['baseline','persona']) {
+      const c=nightColony('sentence-student',id,variant);
+      assert.equal(pilotHostMatches(baseline,c),id==='9' && variant==='baseline');
+      assert.equal(pilotHostMatches(persona,c),id==='10' && variant==='persona');
+    }
+  }
+  for (const env of [baseline,persona]) {
+    for (const wrong of [null,nightColony('sentence-teacher','9'),{...mixed,playMinutes:30},
+        {...main,playMinutes:60},{...mixed,profile:{}},{...main,profile:{}}])
+      assert.equal(pilotHostMatches(env,wrong),false);
+  }
   for (const bad of [{FLY_APP_NAME:'unknown'}, {FLY_MACHINE_ID:baseline.FLY_MACHINE_ID},
       {FLY_MACHINE_ID:baseline.FLY_MACHINE_ID,EXPECTED_PERSONA_MACHINE_ID:baseline.FLY_MACHINE_ID},
       {EXPECTED_PERSONA_MACHINE_ID:undefined}, {FLY_MACHINE_ID:'',EXPECTED_PERSONA_MACHINE_ID:''}])
@@ -146,13 +188,13 @@ test('parallel pilot host is pinned to the dedicated machine and persona attempt
 });
 
 
-test('pilot 8 keeps the founder simplex and adjusts only mutation and noise in the inheritance model', async () => {
+test('pilot 10 keeps the founder simplex and adjusts only mutation and noise in the inheritance model', async () => {
   const {readFileSync}=await import('node:fs');
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
   const base=Object.fromEntries(readFileSync(new URL('../study/shared.env',import.meta.url),'utf8')
     .split(/\r?\n/).filter(line=>line.startsWith('TRAIT_')).map(line=>line.split('=')));
   const env = (n,arm) => ({...base,...nightSettings(nightColony('sentence-student',n,arm))});
-  const control=env('7','baseline'), persona=env('8','persona');
+  const control=env('9','baseline'), persona=env('10','persona');
   assert.equal(control.TRAIT_NOISE_SD,'0.25');
   assert.equal(persona.TRAIT_NOISE_SD,'0.02');
   assert.equal(control.TRAIT_MUTATION_SD,'0.13');

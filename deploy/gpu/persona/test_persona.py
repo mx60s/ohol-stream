@@ -29,7 +29,12 @@ class Tests(unittest.TestCase):
     def test_scaling_pins(self):
         profile = json.loads((stage.HERE.parents[1]/'study/teacher-student-profile.json').read_text())
         settings = profile['persona']['settings']
-        self.assertEqual(profile['persona']['playMinutes'],90)
+        self.assertEqual(profile['persona']['playMinutes'],60)
+        self.assertEqual(profile['playMinutes'],30)
+        self.assertEqual(profile['settings']['TRACE_LOOP_COMPRESSION'],'1')
+        self.assertNotIn('TRACE_LOOP_COMPRESSION',settings)
+        self.assertEqual(stage.TRAIT_FACTOR,0.60)
+        self.assertEqual(settings['MIXED_P053_B_SHA256'],stage.PIN['b_sha256'])
         manifest, spec = stage.metadata()
         self.assertEqual(settings['MIXED_SCALING_SHA256'],hashlib.sha256(spec).hexdigest())
         self.assertEqual(settings['MIXED_SCALING_VERSION'],json.loads(spec)['version'])
@@ -153,14 +158,14 @@ class Tests(unittest.TestCase):
             expected = scaling.scale(coeff,original)
             entry = m.create(dict(id=f'test-{index}',set='raw',coefficients=coeff))
             actual = entry['scaling']
-            self.assertEqual(actual['cap'],3.825)
+            self.assertEqual(actual['cap'],2.7)
             self.assertEqual(actual['version'],stage.SCALING_VERSION)
             self.assertEqual(actual['sha256'],stage.SCALING)
             self.assertEqual(entry['coefficients'],coeff)
             self.assertEqual(set(entry['weights']),set(expected['weights'])|{'p053'})
             self.assertEqual(entry['weights']['p053'],1.0)
             for pole,weight in expected['weights'].items():
-                self.assertAlmostEqual(entry['weights'][pole],weight * 0.85,places=12)
+                self.assertAlmostEqual(entry['weights'][pole],weight * 0.60,places=12)
             regimes.add((actual['cap_bound'],actual['floor_fallback']))
         self.assertEqual(regimes,{(False,False),(True,False),(True,True)})
 

@@ -15,9 +15,9 @@ TRAITS = Path(os.environ.get('OHOL_TRAITS',Path.home() / 'ohol-traits'))
 SERVING = '41c6e39f60398a88a8cada303c7b730a7b5a4109'
 MANIFEST = '75c12bfac46f8f7070de0c2ef2533a8da9fb0a6427ff0bdd10341cffb1bec009'
 SOURCE_SCALING = '1da74fab62715e8b151432256abdf08dd442bbf265f960d843194b209a6c46a7'
-TRAIT_FACTOR = 0.85
-SCALING_VERSION = 'v3-2026-12-05-x0.85'
-SCALING = '98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'
+TRAIT_FACTOR = 0.60
+SCALING_VERSION = 'v3-2026-12-05-x0.60'
+SCALING = '5029f1356cd4dadddebf7136452f7d2d66c9b29918fe3b98278300847dd638dc'
 PIN = dict(repo='mx60s/ohol-trait-adapters', revision='69f1fcca8266897d995b2fd886faa173adbaa6f8',
            folder='gamecomfort/trace-run5-live-short-20261212/checkpoints/p053',
            a0='5b99c80e3a4ef4c60f1dbb2eec900ff6a029c48cc91fc0d802452629d5d40eba',

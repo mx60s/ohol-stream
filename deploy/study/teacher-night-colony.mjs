@@ -5,8 +5,20 @@ import path from 'node:path';
 const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
 export const studentSettings = Object.freeze(profile.settings);
 const personaSettings = Object.freeze({...profile.settings,...profile.persona.settings});
+// Prior worlds are for display only. Their deployment receipts remain authoritative.
+const previousStudent = Object.freeze(Object.fromEntries(
+  Object.entries(studentSettings).filter(([key])=>key!=='TRACE_LOOP_COMPRESSION')));
+const previousPersona = Object.freeze({...previousStudent,...profile.persona.settings,
+  MIXED_SCALING_VERSION:'v3-2026-12-05-x0.85',
+  MIXED_SCALING_SHA256:'98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'});
+function studentProfile(persona, current) {
+  if (persona) return current ? personaSettings : previousPersona;
+  return current ? studentSettings : previousStudent;
+}
 export function verifyStudent(settings, persona = false) {
-  for (const [key, value] of Object.entries(persona ? personaSettings : studentSettings)) {
+  const current = settings.RUN_ID === collections['sentence-student'].id + '-attempt-' + (persona ? '10' : '9');
+  if (settings.TRACE_LOOP_COMPRESSION !== (current ? '1' : undefined)) throw Error('Student setting changed: TRACE_LOOP_COMPRESSION');
+  for (const [key, value] of Object.entries(studentProfile(persona, current))) {
     if (settings[key] !== value) throw Error('Student setting changed: '+key);
   }
   if (persona && (settings.MIXED_ISOLATION_AUDIT !== '1' || settings.MIXER_SET !== 'raw' ||
@@ -45,11 +57,11 @@ export function nightColony(key, attempt = '1', variant = 'baseline') {
   if (key === 'sentence-student' && Number(attempt) >= 4) {
     if (variant === 'persona') return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,persona:true,
       name:'32B student · personality',modelName:'Qwen3-32B with teacher-trace and personality adapters',
-      model:personaSettings.LLM_MODEL,side:personaSettings.LLM_SIDE_MODEL,profile:personaSettings,
-      playMinutes:profile.persona.playMinutes,craftingHelp:true};
-    return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentSettings,
+      model:personaSettings.LLM_MODEL,side:personaSettings.LLM_SIDE_MODEL,profile:studentProfile(true,attempt === '10'),
+      playMinutes:attempt === '10' ? profile.persona.playMinutes : 90,craftingHelp:true};
+    return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentProfile(false,attempt === '9'),
       model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
-      playMinutes:historicalBaselineMinutes[attempt] ?? profile.playMinutes,craftingHelp:true};
+      playMinutes:attempt === '9' ? profile.playMinutes : historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
   }
   // Preserve historical identities for the phone archive.
   const timedStudent = key === 'sentence-student' && Number(attempt) >= 2;

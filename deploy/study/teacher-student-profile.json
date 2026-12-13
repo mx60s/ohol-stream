@@ -1,5 +1,5 @@
 {
-  "playMinutes": 120,
+  "playMinutes": 30,
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",
     "LLM_SIDE_MODEL": "base",
@@ -22,6 +22,7 @@
     "TRACE_SINGLE_SENTENCE": "1",
     "TRACE_THOUGHT": "required",
     "TRACE_REPEAT_GUARD": "1",
+    "TRACE_LOOP_COMPRESSION": "1",
     "TRACE_HUNGER_ASSIST": "1",
     "TRACE_CRAFTING_HELP": "1",
     "ACTION_LIST": "0",
@@ -39,7 +40,7 @@
     "OHOL_SETTING_mtsBirthCooldownTaperSeconds": "80"
   },
   "persona": {
-    "playMinutes": 90,
+    "playMinutes": 60,
     "settings": {
       "STUDY_ARM": "mixed",
       "TRAIT_NOISE_SD": "0.02",
@@ -47,8 +48,8 @@
       "LLM_MODEL": "base",
       "MIXED_P053_B_SHA256": "7d001d0c81076b863bda678c7c1f3a3b12255c2a9efe45e45b224e2db54d9755",
       "MIXER_API_KEY_FILE": "/run/secrets/teacher_gpu_api_key",
-      "MIXED_SCALING_VERSION": "v3-2026-12-05-x0.85",
-      "MIXED_SCALING_SHA256": "98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280"
+      "MIXED_SCALING_VERSION": "v3-2026-12-05-x0.60",
+      "MIXED_SCALING_SHA256": "5029f1356cd4dadddebf7136452f7d2d66c9b29918fe3b98278300847dd638dc"
     }
   }
 }

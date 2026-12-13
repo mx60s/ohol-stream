@@ -153,6 +153,57 @@ test('overnight links stay pinned to their colony and archived pages cannot stop
   await assert.rejects(readFile(path.join(hungerStudent,'lifecycle/stop-request.json')),{code:'ENOENT'});
 });
 
+for (const [current,ids,variant] of [[9,[4,5,7,9],'baseline'],[10,[6,8,10],'persona']]) {
+  test('archives keep separate logs and owner-only Stop on current attempt '+current, async t=>{
+    const root=await mkdtemp(path.join(os.tmpdir(),'pilot-phone-'));
+    t.after(()=>rm(root,{recursive:true,force:true}));
+    const attempt=n=>path.join(root,'pilot-qwen32b-adapter-sentence-20261212-attempt-'+n);
+    const published=variant==='persona';
+    for (const n of ids) {
+      await mkdir(path.join(attempt(n),'lifecycle'),{recursive:true});
+      const studentSettings=published?{MIXED_P053_B_SHA256:'f'.repeat(64)}:{};
+      await writeFile(path.join(attempt(n),'lifecycle','started.json'),JSON.stringify({studentSettings}));
+      if (n!==current) await writeFile(path.join(attempt(n),'lifecycle','finished.json'),'{"reason":"owner-stop"}');
+      const log=path.join(attempt(n),'logs',path.basename(attempt(n))+'-r1-2026-12-12T01-02-03-004Z');
+      await mkdir(log,{recursive:true});
+      await writeFile(path.join(log,'llm.jsonl'),JSON.stringify({t:n,round:n,agentId:'a01',lifeIndex:1,playerId:1,
+        trace:{turns:1},observation:'World '+n,reply:'I can plan.'})+'\n');
+    }
+    const {request,key}=await startViewer(t,attempt(current),'','',{
+      PILOT_COLLECTION:'sentence-student',PILOT_ATTEMPT:String(current),PILOT_VARIANT:variant,
+      TEACHER_PUBLIC_COLONIES:published?'sentence-student-6,sentence-student-8,sentence-student-10':''
+    });
+    const session=await request('/session',{method:'POST',headers:{Authorization:'Bearer '+key}});
+    const headers={'X-Confirm-Colony-Stop':'yes',Cookie:session.headers.get('set-cookie').split(';')[0]};
+    const ownerPage=await (await request('/logs?colony=sentence-student-'+current,{headers})).text();
+    assert.ok(ownerPage.includes('data-current-key="sentence-student-'+current+'"'));
+    assert.match(ownerPage,/id="stop-pilot"/);
+    for (const id of ['1','09','010','100','11',current===9?'10':'9'])
+      assert.equal((await request('/logs?colony=sentence-student-'+id)).status,401);
+    for (const n of ids) {
+      const query='?colony=sentence-student-'+n;
+      const page=await request('/logs'+query);
+      assert.equal(page.status,published?200:401);
+      if (published) {
+        const html=await page.text();
+        assert.match(html,/data-read-only="true"/);
+        assert.doesNotMatch(html,/Stop run/);
+      } else {
+        assert.equal((await request('/api/turns/0'+query)).status,401);
+      }
+      const access=published?{}:{headers};
+      assert.equal((await (await request('/pilot/status'+query,access)).json()).phase,n===current?'running':'stopped');
+      const turn=await (await request('/api/turns/0'+query,access)).json();
+      assert.equal(turn.trace.told,'World '+n);
+      assert.equal((await request('/pilot/stop'+query,{method:'POST'})).status,401);
+      assert.equal((await request('/pilot/stop'+query,{method:'POST',headers})).status,n===current?200:409);
+      const marker=readFile(path.join(attempt(n),'lifecycle','stop-request.json'),'utf8');
+      if (n===current) assert.equal(JSON.parse(await marker).runIdPrefix,path.basename(attempt(n)));
+      else await assert.rejects(marker,{code:'ENOENT'});
+    }
+  });
+}
+
 test('only explicitly published attempts have a public read-only viewer, without private prompts or diagnostics', async t=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'public-phone-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
