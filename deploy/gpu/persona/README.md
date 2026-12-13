@@ -4,6 +4,19 @@ Use this opt-in deployment only for a fresh sentence-student world. The game rea
 `deploy/study/teacher-student-profile.json` and selects its personality overlay
 when `PILOT_VARIANT=persona`. The default is the ordinary student.
 
+## When to run the personality pilot
+
+Run the ordinary student first. Review its progress manually 30 minutes after the
+game ledger starts. The supervisor stops play at 60 minutes, or earlier if the
+lease or another stop condition requires it. The 30-minute review does not pause
+the game.
+
+Only select the separate 90-minute personality pilot after confirming that the
+ordinary student produced fire in the world. Verify the resulting fire in the
+game state or recorded event history. Plans, spoken claims and attempts to light
+tinder do not establish success. This is a manual launch decision. Use a fresh
+attempt number for the personality world.
+
 - One H200 serves the same FP8 checkpoint, EAGLE draft, chat template and two context budgets.
 - Ordinary decisions use one dense route per life. It adds the fixed rank-64 p053 matrix at weight 1
   to the scaled personality matrices on the same frozen A. Only personality weights use the v3 cost

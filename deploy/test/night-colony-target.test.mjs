@@ -31,6 +31,7 @@ test('subsequent attempts get a fresh world and active model routes',()=>{
   assert.equal(student.runId,'pilot-qwen32b-adapter-sentence-20261212-attempt-2');
   assert.equal(nightSettings(student).LLM_SIDE_MODEL,'base');
   assert.equal(nightSettings(teacher).LLM_MODEL,'qwen397b-matched');
+  assert.equal(teacher.playMinutes,undefined);
   assert.throws(()=>nightColony('sentence-teacher','../1'));
 });
 
@@ -66,15 +67,19 @@ test('all new student IDs inherit the same settings and leave room for launch an
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
   for (const attempt of ['4','5','9','10','99']) {
     const c=nightColony('sentence-student',attempt), s=nightSettings(c);
-    assert.equal(c.playMinutes,180);
+    assert.equal(c.playMinutes,60);
     assert.ok(c.root.endsWith('-attempt-'+attempt));
     verifyStudent(s);
     for (const k of ['LLM_VISIBLE_SIDE_REPLIES','LLM_VISIBLE_MEMORY_REPLIES','LLM_SIDE_MODEL','THINK_TURN','TRACE_HUNGER_ASSIST','TRACE_CRAFTING_HELP','OHOL_SETTING_mtsBirthCooldownTaperSeconds'])
       assert.throws(()=>verifyStudent({...s,[k]:'bad'}),new RegExp(k));
     assert.deepEqual([s.THINK_MAX_MODEL_LEN,s.THINK_TURNS,s.THINK_TOKENS,s.THINK_ANSWER_TOKENS],['24576','6','1400','500']);
     assert.deepEqual([s.EARLY_MAX_BABIES,s.EARLY_MAX_GENERATIONS,s.OHOL_SETTING_mtsBirthCooldownTaperSeconds],['3','3','80']);
-    const begin=12345, game=begin+300_000, end=launchDeadline(begin,begin+225*60000,c.playMinutes);
-    assert.equal(playDeadline(end,game,c.playMinutes),game+180*60000);
+    const begin=12345, game=begin+300_000, end=launchDeadline(begin,begin+105*60000,c.playMinutes);
+    const deadline=playDeadline(end,game,c.playMinutes);
+    assert.equal(deadline,game+60*60000);
+    assert.equal(stopReason({now:game+30*60000,deadline}),null);
+    assert.equal(stopReason({now:deadline-1,deadline}),null);
+    assert.equal(stopReason({now:deadline,deadline}),'time-limit');
     assert.equal(launchDeadline(begin,begin+120000,c.playMinutes),begin);
   }
 });
@@ -85,7 +90,10 @@ test('personality is an explicit variant of a fresh student world, with unchange
   const persona=nightColony('sentence-student','5','persona');
   const control=nightColony('sentence-student','5');
   assert.equal(persona.playMinutes,90);
-  assert.equal(control.playMinutes,180);
+  assert.equal(control.playMinutes,60);
+  assert.equal(control.persona,undefined);
+  assert.equal(control.model,'qwen32b-night-adapter');
+  assert.equal(nightSettings(control).MIXED_P053_B_SHA256,undefined);
   const mixed=nightSettings(persona);
   assert.equal(mixed.EARLY_POPULATION_CAPS,'25:12,45:16');
   assert.equal(nightSettings(nightColony('sentence-teacher')).EARLY_POPULATION_CAPS,undefined);

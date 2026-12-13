@@ -1,5 +1,5 @@
 {
-  "playMinutes": 180,
+  "playMinutes": 60,
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",
     "LLM_SIDE_MODEL": "base",
