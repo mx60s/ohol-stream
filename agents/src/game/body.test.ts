@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { GameData, withArticle } from "./gameData.ts";
 import { ANIMAL_JUMP_TILES, Body, sayLimit } from "./body.ts";
 import { FakeGame } from "./fakeGame.ts";
+import { resultText } from "../agent/traceview.ts";
+import { madeNames } from "../inventions.ts";
 
 const gd = new GameData();
 const SHARP_STONE = gd.idByName("Sharp Stone")!;
@@ -234,6 +236,48 @@ test("a refreshed map can still show the reversed recipe, but a replaced ingredi
   const stale = await body.use(1, 0);
   assert.match(stale, /nothing happened \(the tile .* now has Rope/);
   assert.doesNotMatch(stale, /Hold the Rope/);
+});
+
+test("concurrent USE reports only the observed tile and hands, without crediting another player's change", async () => {
+  const drill = gd.idByName("Fire Bow Drill")!, tip = gd.idByName("Flint Arrowhead")!;
+  const g = setup(gd.idByName("Juniper Tinder")!, [9, 9]);
+  g.setTile(1, 0, gd.idByName("Bow Drill with Removed Tip")!);
+  g.start();
+  const body = new Body({ send(cmd) {
+    g.conn.send(cmd);
+    g.world.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: drill, contained: [] }, responsibleId: -13 }] });
+  } }, g.world, gd);
+  body.resultHints = true;
+  const raw = await body.use(1, 0);
+  assert.equal(resultText("use", raw, { action: { type: "use" }, from: [-1, 0], to: [0, 0] }),
+    "You walked 1 tile. Someone else changed the tile at (1, 0) during your attempt. It now holds a Fire Bow Drill. You still hold Juniper Tinder.");
+  assert.deepEqual(madeNames(raw), []);
+  assert.equal(body.lastNoop, null);
+
+  // Native MX can collapse attaching the tip and someone else picking up the finished tool.
+  const h = setup(tip, [9, 9]);
+  h.setTile(1, 0, drill);
+  h.start();
+  const receive = h.world.handle.bind(h.world);
+  h.world.handle = m => {
+    if (m.type === "MX") m.changes[0] = { ...m.changes[0], obj: { id: 0, contained: [] }, responsibleId: 19 };
+    receive(m);
+  };
+  const empty = await new Body(h.conn, h.world, gd).use(1, 0);
+  assert.equal(resultText("use", empty, { action: { type: "use" } }),
+    "Someone else changed the tile at (1, 0) during your attempt. It is now empty. Your hands are empty.");
+  assert.deepEqual(madeNames(empty), []);
+});
+
+test("an earlier player's edit does not invalidate our own successful USE", async () => {
+  const drill = gd.idByName("Fire Bow Drill")!;
+  const g = setup(gd.idByName("Flint Arrowhead")!, [9, 9]);
+  g.setTile(1, 0, drill);
+  g.start();
+  g.world.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: drill, contained: [] }, responsibleId: -13 }] });
+  const raw = await new Body(g.conn, g.world, gd).use(1, 0);
+  assert.equal(raw, "use: tile (1,0) Fire Bow Drill -> Flint-tipped Bow Drill; holding Flint Arrowhead -> nothing");
+  assert.deepEqual(madeNames(raw), ["Flint-tipped Bow Drill"]);
 });
 
 test("a child too young to hold a tool is not told to reverse the ingredients", async () => {

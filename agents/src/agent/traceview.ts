@@ -963,7 +963,8 @@ function deed(raw: string, c: ResultCtx): string | null {
     if (ch.tile && ch.held) {
       const tileChanged = !sameKind(tb, ta);
       const first = tb === "nothing" ? `used ${the(hb)} on the ground` : `used ${the(hb)} on ${the(tb)}`;
-      if (ta === "nothing" && ha !== "nothing") return `${first}. You now hold ${a(ha)}`;
+      if (ta === "nothing" && ha === "nothing") return `tried to use ${the(hb)} on ${the(tb)}. The tile and your hands are now empty`;
+      if (ta === "nothing") return `${first}. You now hold ${a(ha)}`;
       if (!tileChanged) return `${first}. ${ha === "nothing" ? `${cap(the(hb))} was used up` : `It became ${a(ha)}`}`;
       return `${first}. ${cap(the(tb === "nothing" ? "ground" : tb))} became ${a(ta)}, and ${ha === "nothing" ? `${the(hb)} was used up` : `you now hold ${a(ha)}`}`;
     }

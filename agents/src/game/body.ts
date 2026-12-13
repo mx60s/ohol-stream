@@ -497,8 +497,16 @@ export class Body {
     if (t.held >= 0) this.lastNoop = t;
   }
 
-  private summarize(verb: string, x: number, y: number, r: { before: string; after: string; heldBefore: string; heldAfter: string }) {
+  private summarize(verb: string, x: number, y: number, r: { before: string; after: string; heldBefore: string; heldAfter: string; cellChanged: boolean }) {
     if (Body.unchanged(r)) return `${verb} at (${x},${y}): nothing happened`;
+    // MX coalesces edits on one tile and identifies only the last writer. A change in our hand
+    // can be real even when another player took the product. Don't record their edit as our recipe.
+    const by = verb === "use" && r.cellChanged ? this.world.cell(x, y)?.by : undefined;
+    if (by && by !== this.world.selfId) {
+      const tile = r.after === "nothing" ? "It is now empty" : `It now holds ${withArticle(r.after)}`;
+      const hands = r.heldAfter === "nothing" ? "Your hands are empty" : `You ${r.heldBefore === r.heldAfter ? "still" : "now"} hold ${r.heldAfter}`;
+      return `Someone else changed the tile at (${x},${y}) during your attempt. ${tile}. ${hands}.`;
+    }
     const parts: string[] = [];
     if (r.before !== r.after) parts.push(`tile (${x},${y}) ${r.before} -> ${r.after}`);
     if (r.heldBefore !== r.heldAfter) parts.push(`holding ${r.heldBefore} -> ${r.heldAfter}`);

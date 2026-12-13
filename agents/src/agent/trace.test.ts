@@ -201,6 +201,8 @@ test("results read as plain sentences: the walk, what changed, and refusals as '
     "You walked 5 tiles to (-297, 441) and used the Stone on the Big Hard Rock. It became a Sharp Stone.");
   assert.equal(resultText("use", "use: tile (0,-2) Maple Tree (with branch) -> Maple Tree; holding nothing -> Straight Branch", use), "You took a Straight Branch from the Maple Tree (with branch).");
   assert.equal(resultText("use", "use: tile (2,2) Straight Branch -> Long Straight Shaft", { ...use, heldBefore: "Sharp Stone" }), "You used the Sharp Stone on the Straight Branch. It became a Long Straight Shaft.");
+  assert.equal(resultText("use", "use: tile (-312,442) Fire Bow Drill -> nothing; holding Flint Arrowhead -> nothing", use),
+    "You tried to use the Flint Arrowhead on the Fire Bow Drill. The tile and your hands are now empty.");
   assert.equal(resultText("use", "use: tile (2,-1) Basket -> Basket containing Stone; holding Stone -> nothing", use), "You put the Stone into the Basket.");
   assert.equal(resultText("use", "take out: tile (2,-1) Basket containing Stone -> Basket; holding nothing -> Stone", use), "You took the Stone out of the Basket.");
   assert.equal(resultText("drop", "drop: tile (-297,440) nothing -> Sharp Stone; holding Sharp Stone -> nothing", { action: { type: "drop" } }), "You put the Sharp Stone down at (-297, 440).");
