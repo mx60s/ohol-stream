@@ -536,21 +536,41 @@ test("give puts the held item on an empty tile next to the person and says where
   assert.equal((await body.give(2)).text, "not holding anything to give");
 });
 
+test("give reports the ground placement without suggesting pickup below the item's minimum age", async () => {
+  for (const [name, age, eligible] of [["Leaf", 2, false], ["Gooseberry", 1, false], ["Gooseberry", 3, true], ["Hand Cart", 9, false]] as const) {
+    const id = gd.idByName(name)!;
+    const g = setup(id, [99, 99]);
+    g.addPlayer({ id: 2, x: 1, y: 0, age, held: 0, female: true });
+    g.start();
+    const body = new Body(g.conn, g.world, gd);
+    const r = await body.give(2);
+    assert.ok(r.at);
+    assert.equal(g.world.objAt(...r.at).id, id);
+    assert.equal(g.world.self!.held.id, 0);
+    assert.equal(r.item, name);
+    const [x, y] = r.at;
+    assert.equal(r.text, `put the ${name} down next to #2 at (${x},${y})${eligible ? "; they can pick it up" : ""}`);
+    assert.equal(resultText("give", r.text), `You put the ${name} down beside #2 at (${x}, ${y})${eligible ? " for them to pick up" : ""}.`);
+  }
+});
+
 test("give: an item that lands on someone else's just-dropped item is reported as a swap, not a failure; a refused drop as a failure", async () => {
   const FLINT = gd.idByName("Flint Chip")!;
   const g = setup(SHARP_STONE, [99, 99]);
   g.addPlayer({ id: 2, x: 4, y: 0, age: 12, held: 0, female: true });
   g.addPlayer({ id: 3, x: 6, y: 0, age: 30, held: 0, female: false });
+  g.addPlayer({ id: 4, x: 3, y: 1, age: 1, held: 0, female: true });
   g.dropSwaps = true;
   g.start();
   // #3 puts a Flint Chip on the chosen tile just before our drop lands
   let mode: "swap" | "refuse" = "swap";
+  let other = FLINT;
   const conn = {
     send: (cmd: string) => {
       if (cmd.startsWith("DROP ")) {
         const [, x, y] = cmd.split(" ").map(Number);
-        g.setTile(x, y, mode === "swap" ? FLINT : 0);
-        g.world.handle({ type: "MX", changes: [{ x, y, floor: 0, obj: { id: mode === "swap" ? FLINT : 0, contained: [] }, responsibleId: 3 }] });
+        g.setTile(x, y, mode === "swap" ? other : 0);
+        g.world.handle({ type: "MX", changes: [{ x, y, floor: 0, obj: { id: mode === "swap" ? other : 0, contained: [] }, responsibleId: 3 }] });
         // refuse: the fake server sees a fixed rock there and answers with an unchanged hand
         if (mode === "refuse") g.setTile(x, y, gd.idByName("Big Hard Rock")!);
       }
@@ -570,6 +590,14 @@ test("give: an item that lands on someone else's just-dropped item is reported a
   assert.equal(g.world.self!.held.id, FLINT);
   assert.match(r2.text, /^couldn't put the Flint Chip down next to #2: drop at .*nothing happened/);
   assert.equal(r2.at, null);
+  // The same swap beside a one-year-old reports only the two items' actual destinations.
+  mode = "swap";
+  other = SHARP_STONE;
+  const baby = await body.give(4);
+  assert.ok(baby.at);
+  assert.equal(g.world.objAt(...baby.at).id, FLINT);
+  assert.match(baby.text, /you put down the Flint Chip and picked up the Sharp Stone/);
+  assert.doesNotMatch(resultText("give", baby.text), /they can|for them to pick up|fed/);
 });
 
 test("forage aimed at something that isn't food names it and points to real food", async () => {

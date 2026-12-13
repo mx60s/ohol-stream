@@ -17,7 +17,7 @@ import { ThinkGate } from "./thinkturn.ts";
 import { LlmHttpError, type ChatMessage, type ChatOptions, type Llm } from "./llm.ts";
 import type { EventLog } from "../events.ts";
 import { callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, spacedJson, traceAction, traceMessages, traceRequest, traceResponseFormat, traceTools, TRACE_SYSTEM, yearsText } from "./trace.ts";
-import { chooseThing, compass, nameMatch, NOTICE, refusal, resultText, thingWhere, personWhere, type Thing } from "./traceview.ts";
+import { chooseThing, compass, nameMatch, rememberedPlace, NOTICE, refusal, resultText, thingWhere, personWhere, type Thing } from "./traceview.ts";
 import { call, sleep, traceCfg, traceRig, type TraceRig } from "./trace-rig.ts";
 
 const gd = new GameData();
@@ -162,12 +162,45 @@ test("a call becomes an action: arguments checked, coordinates read, an unknown 
 
 const thing = (name: string, x: number, y: number): Thing => ({ name, x, y, id: 1, d: Math.max(Math.abs(x), Math.abs(y)) });
 
+test("a tree name matches both branch states equally, and a branch qualifier is never discarded", () => {
+  for (const tree of ["Maple Tree", "Yew Tree", "Lombardy Poplar Tree"]) {
+    const plain = thing(tree, 8, 0);
+    for (const label of [tree + " with a branch", tree + " (with branch)"]) {
+      const branched = thing(label, 1, 0);
+      assert.equal(nameMatch(tree, label), 2);
+      assert.deepEqual(chooseThing(tree, [branched, plain]), { kind: "one", thing: branched });
+      const nearPlain = thing(tree, 0, 0);
+      assert.deepEqual(chooseThing(tree, [nearPlain, branched]), { kind: "one", thing: nearPlain });
+      for (const qualifier of [" with a branch", " with branch", " (with branch)"]) {
+        const query = tree + qualifier;
+        assert.equal(nameMatch(query, tree), 0);
+        assert.deepEqual(chooseThing(query, [nearPlain, branched]), { kind: "one", thing: branched });
+      }
+    }
+  }
+  const places = { "Maple Tree": { id: 48, at: [[-280, 482] as [number, number]] }, "Maple Tree with a branch": { id: 63, at: [[-272, 489] as [number, number]] } };
+  assert.deepEqual(rememberedPlace("Maple Tree", places, [-272, 490])?.at, [-272, 489]);
+  assert.deepEqual(rememberedPlace("Maple Tree", places, [-279, 482])?.at, [-280, 482]);
+});
+
+test("use by tree name stays beside a matching tree when a distant plain tree comes into view", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: -272, y: 490, age: 12, held: 0, female: true }],
+    setup: g => {
+      g.setTile(-272, 489, 63); // Maple Tree (with branch)
+      g.setTile(-280, 482, 48); // Maple Tree
+    },
+    decisions: [call("use", { target: "Maple Tree" }), call("look")],
+  });
+  await R.until(() => R.calls.length >= 2);
+  const action = R.events.find(e => e.data?.action?.type === "use")!.data.action;
+  assert.deepEqual([action.x, action.y], [-272, 489]);
+  assert.equal(gd.name(R.game.world.self!.held.id), "Straight Branch");
+});
+
 test("a name finds the nearest thing of that name; words that fit several names choose none; nothing fits nothing", () => {
   assert.equal(nameMatch("Stone", "Stone"), 2);
   assert.equal(nameMatch("the stones", "Stone"), 2);
-  assert.equal(nameMatch("Maple Tree", "Maple Tree with a branch"), 1);
-  assert.equal(nameMatch("Maple Tree with a branch", "Maple Tree (with branch)"), 2);
-  assert.equal(nameMatch("Maple Tree", "Maple Tree (with branch)"), 2);
   assert.equal(nameMatch("basket", "Basket containing 3 Gooseberry"), 2);
   assert.equal(nameMatch("stone", "Sharp Stone"), 1);
   assert.equal(nameMatch("rock", "Big Hard Rock"), 1);

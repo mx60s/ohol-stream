@@ -556,16 +556,69 @@ export function yearsText(years: readonly { from: number; to: number; text: stri
 }
 
 /**
+ * Compare the actual calls and the first line of their receipts. Count only
+ * sequences with a failed interaction or a repeated pick-up and put-down.
+ * A whole lap of walking, crafting, feeding or talking is never sufficient.
+ */
+function compactPairs(opening: string, turns: TraceTurn[], draft: string) {
+  const steps = turns.map((t) => {
+    if (!["use", "drop", "go", "recall"].includes(t.name) || t.recipe !== undefined) return null;
+    const line = (t.world ?? draft).split("\n", 1)[0]!;
+    const failed = (t.name === "use" || t.name === "drop") && line.startsWith("Nothing happened:");
+    const pickup = t.name === "use" && /^(?:You|You walked .+ and) picked up the .+\.$/.test(line);
+    const drop = t.name === "drop" && /^You put the .+ down at \(-?\d+, -?\d+\)\.$/.test(line);
+    if (!failed && !pickup && !drop && t.name !== "go" && t.name !== "recall") return null;
+    return { key: traceCallKey(t) + "\n" + line, failed, pickup, drop };
+  });
+  const out: TraceTurn[] = [];
+  // Pair left to right so a third repetition does not rewrite the first pair.
+  for (let i = 0; i < turns.length;) {
+    let size = 0;
+    for (let p = 1; p <= 8 && i + 2 * p <= turns.length; p++) {
+      if (!steps[i + p - 1]) break;
+      if (steps[i]!.key !== steps[i + p]?.key) continue;
+      if (turns[i + p - 1]!.world == null) continue;
+      const lap = steps.slice(i, i + p);
+      if (!lap.every((step, j) => step!.key === steps[i + p + j]?.key)) continue;
+      if (lap.some(s => s!.failed) || (lap.some(s => s!.pickup) && lap.some(s => s!.drop))) {
+        size = p;
+        break;
+      }
+    }
+    if (!size) {
+      out.push(turns[i++]!);
+      continue;
+    }
+    // Keep the second lap in full, including its current draft. Preserve every
+    // update following the first copy of a receipt, even speech and timers.
+    const recap = ["Same " + size + "-step sequence ×2."];
+    for (let j = 0; j < size; j++) {
+      const rest = (turns[i + j]!.world ?? draft).split("\n").slice(1).join("\n");
+      if (rest) recap.push("First pass, after step " + (j + 1) + ":\n" + rest);
+    }
+    recap.push("Second pass follows.");
+    const note = "\n\n" + recap.join("\n");
+    const previous = out.at(-1);
+    if (previous) out[out.length - 1] = { ...previous, world: previous.world + note };
+    else opening += note;
+    out.push(...turns.slice(i + size, i + 2 * size));
+    i += 2 * size;
+  }
+  return { opening, turns: out };
+}
+
+/**
  * The messages of one request: the system prompt, the opening, then each call and its result, then `draft`, the world
  * message being answered now. toolResponse: results go inside <tool_response> tags in a user turn, exactly what
  * Qwen3's template writes for a tool message (the opening is a plain user message either way).
  */
-export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean }): ChatMessage[] {
+export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean }): ChatMessage[] {
   const result = (s: string) => (o.toolResponse ? `<tool_response>\n${s}\n</tool_response>` : s);
   const out: ChatMessage[] = [{ role: "system", content: system }];
   if (t.opening == null) return [...out, { role: "user", content: draft }];
-  out.push({ role: "user", content: t.opening });
-  for (const turn of t.turns) {
+  const { opening, turns } = o.loopCompression ? compactPairs(t.opening, t.turns, draft) : t;
+  out.push({ role: "user", content: opening! });
+  for (const turn of turns) {
     out.push({ role: "assistant", content: callText(turn, o.thoughtArg) });
     out.push({ role: "user", content: result(turn.world ?? draft) });
   }

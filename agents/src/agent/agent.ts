@@ -2016,7 +2016,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
     const age = world.currentAge(world.self!);
     const tools = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
-    return { age, tools, system: traceSystem(this.cfg.traceThought), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg } };
+    return { age, tools, system: traceSystem(this.cfg.traceThought), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
   }
 
   private traceContractHeld(): boolean {
@@ -2157,7 +2157,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
-      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: this.traceField(), decisionAge: age,
+      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
       observation: draft.text, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),

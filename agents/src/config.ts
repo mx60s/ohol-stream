@@ -641,6 +641,7 @@ export const config = {
   /** End the visible thought at its first sentence terminator, then emit the ordinary action. */
   traceSingleSentence: env.TRACE_SINGLE_SENTENCE === "1",
   /** Intercept a fourth consecutive identical trace call after three outcomes that made no progress. */
+  traceLoopCompression: env.TRACE_LOOP_COMPRESSION === "1",
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",
   /** Include a current food suggestion at every critically hungry decision from age three. */
   traceHungerAssist: env.TRACE_HUNGER_ASSIST === "1",
@@ -881,6 +882,8 @@ export type Config = typeof config;
       config.traceToolChoice === "none" && config.traceToolResponse && config.llmReasoningStyle === "vllm")) {
     problems.push("TRACE_STRICT_REPLY=1 requires TRACE_FORMAT=1, TRACE_WIRE=qwen, TRACE_THOUGHT=required, TRACE_TOOL_CHOICE=none, TRACE_TOOL_RESPONSE=1 and LLM_REASONING_STYLE=vllm");
   }
+  if (env.TRACE_LOOP_COMPRESSION && !["0", "1"].includes(env.TRACE_LOOP_COMPRESSION)) problems.push("TRACE_LOOP_COMPRESSION must be 0 or 1");
+  if (config.traceLoopCompression && !(config.traceFormat && config.traceWire === "qwen")) problems.push("TRACE_LOOP_COMPRESSION=1 requires TRACE_FORMAT=1 and TRACE_WIRE=qwen");
   if (env.TRACE_REPEAT_GUARD && !["0", "1"].includes(env.TRACE_REPEAT_GUARD)) problems.push("TRACE_REPEAT_GUARD must be 0 or 1");
   if (config.traceRepeatGuard && !config.traceFormat) problems.push("TRACE_REPEAT_GUARD=1 requires TRACE_FORMAT=1");
   if (env.TRACE_HUNGER_ASSIST && !["0", "1"].includes(env.TRACE_HUNGER_ASSIST)) problems.push("TRACE_HUNGER_ASSIST must be 0 or 1");

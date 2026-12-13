@@ -740,6 +740,10 @@ export function namesCuedFood(target: string, name: string, where?: string): boo
 
 /** how well `query` names a thing called `name`: 2 = it is its name, 1 = its words are all in the name, 0 = no */
 export function nameMatch(query: string, name: string): 0 | 1 | 2 {
+  // The same tree is displayed as “with a branch” and stored as “(with branch)”.
+  // Preserve an explicit request, but let either state match an unqualified tree name.
+  query = shownName(query);
+  name = name.replace(/ Tree with a branch$/i, " Tree (with branch)");
   const q = norm(query), qf = normFull(query);
   if (!q) return 0;
   const forms = [norm(name), normFull(name), norm(bare(name)), normFull(bare(name)), normFull(name.replace(/ with a /g, " with "))];
@@ -1004,7 +1008,7 @@ function deed(raw: string, c: ResultCtx): string | null {
     const more = m[2] ? `. ${cap(m[2].replace(/\bit\b/g, they).replace(/\.$/, ""))}` : "";
     return `picked up ${m[1].replace(/^baby /, "")}${more}`;
   }
-  if ((m = /^put ([\s\S]*?) down next to ([\s\S]*?) at \((-?\d+),(-?\d+)\); they can pick it up$/.exec(raw))) return `put ${m[1]} down beside ${m[2]} at (${m[3]}, ${m[4]}) for them to pick up`;
+  if ((m = /^put ([\s\S]*?) down next to ([\s\S]*?) at \((-?\d+),(-?\d+)\)(; they can pick it up)?$/.exec(raw))) return `put ${m[1]} down beside ${m[2]} at (${m[3]}, ${m[4]})${m[5] ? " for them to pick up" : ""}`;
   if ((m = /^gave\/used ([\s\S]*?) on ([\s\S]*?); now holding ([\s\S]*)$/.exec(raw))) return `gave ${the(m[1])} to ${m[2]}${m[3] === "nothing" ? "" : `. You now hold ${a(m[3])}`}`;
   if ((m = /^said "([\s\S]*?)"([\s\S]*)$/.exec(raw))) {
     const again = c.saidAgain ? " again" : "";

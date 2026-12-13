@@ -972,11 +972,15 @@ export class Body {
     const at = d?.at ?? spot;
     const nowHeld = this.world.self?.held.id ?? 0;
     const onTile = this.world.objAt(at[0], at[1]).id;
-    if (nowHeld === 0) return { text: `put ${theItem} down next to ${this.person(id)} at (${at[0]},${at[1]}); they can pick it up`, at, item };
+    // A successful drop does not imply that a young recipient can pick up what landed.
+    const recipient = this.world.players.get(id);
+    const minAge = held < 0 ? MIN_PICKUP_BABY_AGE : this.gd.get(held)?.minPickupAge;
+    const oldEnough = recipient && minAge != null && this.world.currentAge(recipient) >= minAge;
+    if (nowHeld === 0) return { text: `put ${theItem} down next to ${this.person(id)} at (${at[0]},${at[1]})${oldEnough ? "; they can pick it up" : ""}`, at, item };
     // the tile had a loose item by the time we dropped: the game swapped them
     if (held > 0 && nowHeld !== held && onTile === held)
       return {
-        text: `swapped next to ${this.person(id)} at (${at[0]},${at[1]}): you put down ${theItem} and picked up the ${this.gd.name(nowHeld)} that was lying there (dropping onto an item swaps them); they can pick up ${theItem}`,
+        text: `swapped next to ${this.person(id)} at (${at[0]},${at[1]}): you put down ${theItem} and picked up the ${this.gd.name(nowHeld)} that was lying there${oldEnough ? ` (dropping onto an item swaps them); they can pick up ${theItem}` : ""}`,
         at,
         item,
       };
