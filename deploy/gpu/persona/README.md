@@ -7,7 +7,7 @@ when `PILOT_VARIANT=persona`. The default is the ordinary student.
 ## Parallel pilot
 
 The ordinary student runs on the original pilot host. The separate
-`artificial-selection-persona` host accepts only personality attempt 6.
+`artificial-selection-persona` host accepts only personality attempt 8. Attempt 6 is archived.
 Set `EXPECTED_PERSONA_MACHINE_ID` to the assigned ID before booting it.
 Each colony needs its own world volume, inference host and watchdog.
 
@@ -27,6 +27,19 @@ establish success.
   unadapted `base`. The fixed student and the original personality attempt 6 used `base` for both.
 - A valid coefficient vector does not establish that a combined model still performs well. Compare
   traces with the fixed student on the same states before interpreting a change as a personality effect.
+
+## Personality strength
+
+Attempt 8 keeps the founder genotypes and inheritance rules from attempt 6. Each life draws
+new environmental noise from its run-specific life ID, so even founders can express different traits.
+The controller derives `v3-2026-12-05-x0.85` from the pinned v3 spec, reducing each pole’s floor
+and multiplier and the total cost cap by the same factor. The cap moves from 4.5 to 3.825.
+For identical coefficients, each personality weight is 85% of its previous value, including
+when the cap binds or the floors alone exceed it. The mixer then adds p053 at 1.0.
+
+The persona profile overrides the version and SHA-256 in `shared.env`. Verify both on mixer
+health and each registration. Compare applied weights with the original spec evaluated on
+the same coefficients. The log reader continues to show the unscaled expressed traits.
 
 ## Launch checks
 

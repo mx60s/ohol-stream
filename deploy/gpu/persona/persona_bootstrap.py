@@ -14,7 +14,10 @@ HERE = Path(__file__).resolve().parent
 TRAITS = Path(os.environ.get('OHOL_TRAITS',Path.home() / 'ohol-traits'))
 SERVING = '41c6e39f60398a88a8cada303c7b730a7b5a4109'
 MANIFEST = '75c12bfac46f8f7070de0c2ef2533a8da9fb0a6427ff0bdd10341cffb1bec009'
-SCALING = '1da74fab62715e8b151432256abdf08dd442bbf265f960d843194b209a6c46a7'
+SOURCE_SCALING = '1da74fab62715e8b151432256abdf08dd442bbf265f960d843194b209a6c46a7'
+TRAIT_FACTOR = 0.85
+SCALING_VERSION = 'v3-2026-12-05-x0.85'
+SCALING = '98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'
 PIN = dict(repo='mx60s/ohol-trait-adapters', revision='69f1fcca8266897d995b2fd886faa173adbaa6f8',
            folder='gamecomfort/trace-run5-live-short-20261212/checkpoints/p053',
            a0='5b99c80e3a4ef4c60f1dbb2eec900ff6a029c48cc91fc0d802452629d5d40eba',
@@ -35,17 +38,35 @@ def serving_file(relative):
     return subprocess.check_output(['git', '-C', str(TRAITS), 'show', SERVING + ':' + relative])
 
 
+def persona_scaling(raw):
+    """Scale the output of the pinned v3 rule, leaving expression and the p053 adapter untouched."""
+    if hashlib.sha256(raw).hexdigest() != SOURCE_SCALING:
+        raise ValueError('Source scaling spec changed')
+    src = json.loads(raw)
+    # The cap and both weight endpoints must move together. The interpolation
+    # threshold and costs stay fixed, preserving relative weights even at the cap.
+    def reduced(x):
+        return round(x * TRAIT_FACTOR, 12)
+    poles = {k:dict(cost=v['cost'], floor=reduced(v['floor']), multiplier=reduced(v['multiplier']))
+             for k,v in src['poles'].items()}
+    result = dict(format=src['format'], version=SCALING_VERSION, set=src['set'],
+                  floor_at=src['floor_at'], total_cap=reduced(src['total_cap']), poles=poles)
+    return json.dumps(result, sort_keys=True, separators=(',', ':')).encode()
+
+
 def metadata():
     raw, spec = (serving_file('adapters/' + f) for f in ('manifest.json', 'scaling.json'))
+    spec = persona_scaling(spec)
     if hashlib.sha256(raw).hexdigest() != MANIFEST or hashlib.sha256(spec).hexdigest() != SCALING:
         raise ValueError('Persona metadata changed')
     src = json.loads(raw)
-    if src['A0_sha256_file'] != PIN['a0'] or src['scaling']['sha256'] != SCALING:
+    if src['A0_sha256_file'] != PIN['a0'] or src['scaling']['sha256'] != SOURCE_SCALING:
         raise ValueError('Persona and student pins disagree')
     keys = ('B_sha256', 'rank', 'calibration_multiplier')
     entries = {'raw/'+p: {k:src['adapters']['raw/'+p][k] for k in keys} for p in POLES}
     entries['raw/p053'] = dict(B_sha256=PIN['b_sha256'], rank=64, calibration_multiplier=1.0)
-    manifest = dict(A0_sha256_file=PIN['a0'], scaling=src['scaling'], adapters=entries)
+    scaling = dict(src['scaling'], version=SCALING_VERSION, sha256=SCALING)
+    manifest = dict(A0_sha256_file=PIN['a0'], scaling=scaling, adapters=entries)
     return manifest, spec
 
 

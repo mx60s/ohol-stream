@@ -26,6 +26,19 @@ import student_bootstrap
 
 
 class Tests(unittest.TestCase):
+    def test_scaling_pins(self):
+        profile = json.loads((stage.HERE.parents[1]/'study/teacher-student-profile.json').read_text())
+        settings = profile['persona']['settings']
+        self.assertEqual(profile['persona']['playMinutes'],90)
+        manifest, spec = stage.metadata()
+        self.assertEqual(settings['MIXED_SCALING_SHA256'],hashlib.sha256(spec).hexdigest())
+        self.assertEqual(settings['MIXED_SCALING_VERSION'],json.loads(spec)['version'])
+        self.assertEqual(manifest['scaling']['sha256'],settings['MIXED_SCALING_SHA256'])
+        self.assertEqual(manifest['scaling']['version'],settings['MIXED_SCALING_VERSION'])
+        self.assertNotIn('MIXED_SCALING_SHA256',profile['settings'])
+        with self.assertRaisesRegex(ValueError,'Source scaling spec changed'):
+            stage.persona_scaling(stage.serving_file('adapters/scaling.json') + b' ')
+
     def test_stage(self):
         env = {'MODEL_ALIAS':'base'}
         body = dict(gpu={'count':1},ports=['8000/http'],env=env)
@@ -98,6 +111,7 @@ class Tests(unittest.TestCase):
                 with patch.dict(ident.PIN,a0=manifest['A0_sha256_file']):
                     ident.check_registration(neutral,{},cfg['expected'])
                     ident.check_registration(probe,ident.GENOME,cfg['expected'])
+                self.verify_weights(m)
                 requests = []
                 async def app(scope,recv,send):
                     requests.append(json.loads((await recv())['body']))
@@ -128,6 +142,27 @@ class Tests(unittest.TestCase):
                     self.assertEqual(len(salts),2)
                 self.verify_receipt(mixer,m,cfg,neutral,probe)
             sys.path.remove(tmp)
+
+    def verify_weights(self,m):
+        from lora_mix import scaling
+        original = scaling.parse_spec(stage.serving_file('adapters/scaling.json'))
+        regimes = set()
+        cases = [{}, ident.GENOME, {'O_high':0.2}, {'O_high':1,'C_high':1,'E_high':1},
+                 {k+'_high':1 for k in 'OCEAN'}, {k+'_low':1 for k in 'OCEAN'}]
+        for index,coeff in enumerate(cases):
+            expected = scaling.scale(coeff,original)
+            entry = m.create(dict(id=f'test-{index}',set='raw',coefficients=coeff))
+            actual = entry['scaling']
+            self.assertEqual(actual['cap'],3.825)
+            self.assertEqual(actual['version'],stage.SCALING_VERSION)
+            self.assertEqual(actual['sha256'],stage.SCALING)
+            self.assertEqual(entry['coefficients'],coeff)
+            self.assertEqual(set(entry['weights']),set(expected['weights'])|{'p053'})
+            self.assertEqual(entry['weights']['p053'],1.0)
+            for pole,weight in expected['weights'].items():
+                self.assertAlmostEqual(entry['weights'][pole],weight * 0.85,places=12)
+            regimes.add((actual['cap_bound'],actual['floor_fallback']))
+        self.assertEqual(regimes,{(False,False),(True,False),(True,True)})
 
     def verify_receipt(self,mixer,m,cfg,neutral,probe):
         from lora_mix import dense

@@ -44,7 +44,9 @@
       "STUDY_ARM": "mixed",
       "LLM_MODEL": "base",
       "MIXED_P053_B_SHA256": "7d001d0c81076b863bda678c7c1f3a3b12255c2a9efe45e45b224e2db54d9755",
-      "MIXER_API_KEY_FILE": "/run/secrets/teacher_gpu_api_key"
+      "MIXER_API_KEY_FILE": "/run/secrets/teacher_gpu_api_key",
+      "MIXED_SCALING_VERSION": "v3-2026-12-05-x0.85",
+      "MIXED_SCALING_SHA256": "98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280"
     }
   }
 }

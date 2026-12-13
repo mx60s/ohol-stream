@@ -123,18 +123,24 @@ test('personality is an explicit variant of a fresh student world, with unchange
   assert.equal(JSON.parse(teacherRoute(host+'/v1').LLM_PODS)[0].mixer,undefined);
 });
 
-test('parallel pilot host is pinned to the dedicated machine and persona collection', async () => {
+test('parallel pilot host is pinned to the dedicated machine and persona attempt 8', async () => {
   const {pilotHostMatches} = await import('../study/teacher-pilot.mjs');
   const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398'};
   const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd'};
-  const main = nightColony('sentence-student','5');
-  const mixed = nightColony('sentence-student','6','persona');
+  const main = nightColony('sentence-student','7');
+  const mixed = nightColony('sentence-student','8','persona');
+  const prior = nightColony('sentence-student','6','persona');
+  const unadapted = nightColony('sentence-student','8');
   assert.ok(pilotHostMatches(baseline,main));
   assert.ok(pilotHostMatches(persona,mixed));
-  for (const wrong of [main, null, nightColony('sentence-teacher'),nightColony('sentence-student','6'),nightColony('sentence-student','7','persona')])
+  for (const wrong of [main, prior, unadapted, null, nightColony('sentence-teacher','8'),
+      nightColony('sentence-student','7','persona'),nightColony('sentence-student','9','persona')])
     assert.equal(pilotHostMatches(persona,wrong),false);
+  for (const wrong of [mixed,prior,unadapted]) assert.equal(pilotHostMatches(baseline,wrong),false);
   for (const bad of [{FLY_APP_NAME:'unknown'}, {FLY_MACHINE_ID:baseline.FLY_MACHINE_ID},
+      {FLY_MACHINE_ID:baseline.FLY_MACHINE_ID,EXPECTED_PERSONA_MACHINE_ID:baseline.FLY_MACHINE_ID},
       {EXPECTED_PERSONA_MACHINE_ID:undefined}, {FLY_MACHINE_ID:'',EXPECTED_PERSONA_MACHINE_ID:''}])
     assert.equal(pilotHostMatches({...persona,...bad},mixed),false);
   assert.equal(pilotHostMatches({...baseline,FLY_MACHINE_ID:persona.FLY_MACHINE_ID},main),false);
+  assert.equal(pilotHostMatches({...baseline,EXPECTED_PERSONA_MACHINE_ID:persona.FLY_MACHINE_ID},main),false);
 });
