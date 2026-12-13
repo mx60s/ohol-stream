@@ -16,7 +16,8 @@ const {effective} = await import('../../agents/src/tools/study-config.ts');
 const {runTeacherProbe,example} = await import('../study/teacher-turn-probe.mts');
 const {teacherRoute,stopReason} = await import('../study/teacher-pilot.mjs');
 const {collectionTarget} = await import('../study/teacher-collection-target.mjs');
-const {readThinkingResult,visibleGoalThinkFormat} = await import('../../agents/src/agent/thinkturn.ts');
+const {readThinkingResult} = await import('../../agents/src/agent/thinkturn.ts');
+const {thinkingProblems} = await import('../../agents/src/tools/mode-probe.ts');
 const {parseStrictTraceReply} = await import('../../agents/src/agent/trace.ts');
 const {thinkRequestOptions,summaryCallOptions} = await import('../../agents/src/agent/agent.ts');
 const {visibleSideReplyProblem} = await import('../../agents/src/agent/memory.ts');
@@ -53,14 +54,15 @@ test('matched decision decoder and live parser end the thought at its first term
   }
 });
 const okChat=async (ms:any[],opts:any)=>{
-  assert.equal(opts.extra.chat_template_kwargs.enable_thinking,false);
   assert.equal(opts.noFallback,true);
-  if (!opts.extra.response_format) { assert.equal(opts.json,false); return normal('I picked up a stone.'); }
-  if (opts.extra.response_format.format.type==='grammar') {
-    assert.deepEqual(opts.extra.response_format,visibleGoalThinkFormat);
+  if (opts.extra.chat_template_kwargs.enable_thinking) {
+    assert.equal(opts.stream,true);
+    assert.equal(opts.extra.thinking_token_budget,config.thinkTokens);
     assert.equal(opts.extra.tool_choice,'none');
-    return normal('{"thought":"I can eat.","goal":"Find a gooseberry bush."}');
+    return {...normal('{"thought":"I can eat.","goal":"Find a gooseberry bush."}'),reasoningText:'Consider the nearby food.',reasoningTokens:6};
   }
+  assert.equal(opts.extra.chat_template_kwargs.enable_thinking,false);
+  if (!opts.extra.response_format) { assert.equal(opts.json,false); return normal('I picked up a stone.'); }
   const [thought,call]=opts.extra.response_format.format.elements;
   const bounded=call.tags.find((t:any)=>t.begin.includes('"say"')).content.json_schema.properties.text;
   const hidden=bounded.enum?.[0];
@@ -91,14 +93,22 @@ test('unsupported renderer is rejected without generation; a backend ignoring co
   await assert.rejects(()=>runTeacherProbe(okPost,async()=>normal('I see a stone.\n<tool_call>\n{"name": "look", "arguments": {}}\n</tool_call>'),()=>fixed),/hidden thought constraint/);
   await assert.rejects(()=>runTeacherProbe(okPost,async()=>({...normal('a'),toolCalls:[{}]}),()=>fixed),/violated student rules/);
 });
-test('all matched side calls disable reasoning, preserve six rounds and reject partial or hidden conclusions',()=>{
+test('matched deliberate thinking streams reasoning for six rounds while memory writes stay visible-only',()=>{
   assert.equal(config.thinkTurns,6);assert.equal(config.thinkRememberMax,0);
-  const t=thinkRequestOptions(config);assert.equal(t.maxTokens,500);assert.equal(t.strictTraceEnvelope,true);assert.equal(t.stream,false);
-  assert.deepEqual(t.extra,{chat_template_kwargs:{enable_thinking:false},response_format:visibleGoalThinkFormat});
-  for(const years of [false,true])assert.deepEqual(summaryCallOptions(config,years).extra,{chat_template_kwargs:{enable_thinking:false}});
-  assert.match(thinkSuffix(thinkPromptOptions(config)!),/one visible "thought"/);
-  const r=normal('{"thought":"I can eat.","goal":"Find food."}');assert.ok(readThinkingResult(r,config).ok);
-  for(const bad of [{...r,reasoningTokens:5},{...r,reasoningText:'hidden'},{...r,traceEnvelopeError:'second choice'},{...r,text:'{"goal":"Eat."}'},{...r,text:'{"thought":"'+('x'.repeat(301))+'","goal":"eat"}'},{...r,finishReason:'length'}])assert.equal(readThinkingResult(bad,config).ok,false);
+  const t=thinkRequestOptions(config);
+  assert.equal(t.maxTokens,1900);assert.equal(t.stream,true);
+  assert.deepEqual(t.extra,{chat_template_kwargs:{enable_thinking:true},thinking_token_budget:1400});
+  assert.equal(config.llmCaptureReasoning,true);
+  for(const years of [false,true]){
+    const opts=summaryCallOptions(config,years);
+    assert.deepEqual(opts.extra,{chat_template_kwargs:{enable_thinking:false}});
+    assert.equal(opts.strictTraceEnvelope,true);
+  }
+  assert.match(thinkSuffix(thinkPromptOptions(config)!),/Include "goal"/);
+  const r=normal('{"thought":"I can eat.","goal":"Find food."}');
+  assert.deepEqual(thinkingProblems({...r,reasoningTokens:6,reasoningText:'Consider the nearby food.'},config),[]);
+  assert.match(thinkingProblems(r,config).join(' '),/no reasoning text/);
+  assert.equal(readThinkingResult({...r,text:'{"thought":"I can eat."}'},config).ok,false);
   assert.ok(visibleSideReplyProblem({...r,reasoningTokens:100}));assert.ok(visibleSideReplyProblem({...r,finishReason:'length'}));
 });
 test('dedicated endpoint binding and generation four target use real links and accepted rounds',()=>{

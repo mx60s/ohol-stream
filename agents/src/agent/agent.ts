@@ -386,8 +386,8 @@ export async function cappedDecision(
 }
 
 /** Both writers use plain text. A year line with thinking off uses only its visible reply budget. */
-export function summaryCallOptions(cfg: Parameters<typeof capOptions>[0] & Partial<Pick<Config, "memoryYearThinking" | "llmVisibleSideReplies" | "thinkAnswerTokens">>, years: boolean): ChatOptions {
-  if (cfg.llmVisibleSideReplies) return { maxTokens: years ? YEAR_LINE_REPLY_TOKENS : cfg.thinkAnswerTokens ?? 500, json:false,
+export function summaryCallOptions(cfg: Parameters<typeof capOptions>[0] & Partial<Pick<Config, "memoryYearThinking" | "llmVisibleSideReplies" | "llmVisibleMemoryReplies" | "thinkAnswerTokens">>, years: boolean): ChatOptions {
+  if (cfg.llmVisibleMemoryReplies ?? cfg.llmVisibleSideReplies) return { maxTokens: years ? YEAR_LINE_REPLY_TOKENS : cfg.thinkAnswerTokens ?? 500, json:false,
     extra:{chat_template_kwargs:{enable_thinking:false}}, reasoning:null, noFallback:true, strictTraceEnvelope:true };
   if (years && cfg.memoryYearThinking === false) {
     const off = cfg.llmReasoningStyle === "vllm"
@@ -731,7 +731,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       everyTurns: Math.max(1, Math.floor(cfg.memorySummaryTurns ?? 25)),
       lockstep: !!clock.lockstep,
       cycleMs: clock.cycleMs,
-      visibleReply: cfg.llmVisibleSideReplies,
+      visibleReply: cfg.llmVisibleMemoryReplies ?? cfg.llmVisibleSideReplies,
       call: (messages) => {
         // the life's own model (its adapter in the mixed arm); never another model while it isn't ready
         const route = this.route ? this.route.route() : null;

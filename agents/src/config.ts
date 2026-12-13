@@ -664,8 +664,10 @@ export const config = {
   thinkTurn: env.THINK_TURN === "1",
   thinkTurns: Math.max(1, Math.floor(num("THINK_TURNS", 3))),
   thinkTokens: Math.max(1, Math.floor(num("THINK_TOKENS", 1800))),
-  /** Keep the six-round think action and the memory writers, using visible text with model reasoning disabled. */
+  /** Historical matched runs used visible-only replies for both deliberate thinking and memory. */
   llmVisibleSideReplies: env.LLM_VISIBLE_SIDE_REPLIES === "1",
+  /** Memory writers can remain visible-only when the explicit think action uses extended reasoning. */
+  llmVisibleMemoryReplies: (env.LLM_VISIBLE_MEMORY_REPLIES ?? env.LLM_VISIBLE_SIDE_REPLIES) === "1",
   thinkAnswerTokens: Math.max(1, Math.floor(num("THINK_ANSWER_TOKENS", 500))),
   thinkCooldownTurns: Math.max(0, Math.floor(num("THINK_COOLDOWN_TURNS", 25))),
   thinkMaxConcurrent: Math.max(0, Math.floor(num("THINK_MAX_CONCURRENT", 0))),
