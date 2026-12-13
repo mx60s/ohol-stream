@@ -58,3 +58,19 @@ and run `python3 -B deploy/gpu/persona/test_persona.py`.
 4. Compare each live decision and completed deliberation with its recorded life registration. Recompute the draws from the logged
    seeds, mother and adult population at birth. Report latencies at comparable numbers of active players.
    Treat lives still too young at shutdown as censored when estimating survival.
+
+## Future inheritance settings
+
+Personality profiles starting at attempt 15 keep the same six founder directions
+and use a per-trait founder SD of 0.25. Each child inherits 97% of the mother's
+genotype plus 1% of the living adult mean. The remaining 2% pulls toward zero.
+Mutation SD stays 0.06 and each life adds independent noise with SD 0.02.
+The scaling recipe, per-trait bounds, combined cap and trace weights stay fixed.
+This is a profile change for a future deployment. Attempt 10's launch identity
+and the read-only archive still refer to the original configuration.
+
+For a neutral lineage near a centered adult mean, mutation alone balances a
+mother coefficient of 0.97 at an approximate long-run per-trait SD of
+`0.06 / sqrt(1 - 0.97²) = 0.247`. The equal-family regression test runs the real
+genome sampler. Unequal birth counts and family loss still reduce diversity
+inside a small living population. No traits influence reproduction in the test.

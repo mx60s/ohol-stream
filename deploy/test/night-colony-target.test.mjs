@@ -77,7 +77,7 @@ test('archived baseline 7 keeps its original duration and settings',async()=>{
     assert.equal(c.persona,undefined);
     assert.equal(s.TRACE_LOOP_COMPRESSION,undefined);
     assert.throws(()=>verifyStudent({...s,TRACE_LOOP_COMPRESSION:'1'}),/TRACE_LOOP_COMPRESSION/);
-    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,90);
+    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,attempt==='99' ? 30 : 90);
     assert.equal(nightColony('sentence-teacher',attempt).playMinutes,undefined);
     assert.ok(c.root.endsWith('-attempt-'+attempt));
     verifyStudent(s);
@@ -247,4 +247,22 @@ test('pilot 10 keeps the founder simplex and adjusts only mutation and noise in 
     persona.TRAIT_W_MOTHER,persona.TRAIT_W_CIV],['simplex','20261204','0.3','0.06','0.9','0.05']);
   assert.throws(()=>verifyStudent({...persona,TRAIT_MUTATION_SD:'0.13'},true),/TRAIT_MUTATION_SD/);
   assert.throws(()=>verifyStudent({...persona,TRAIT_NOISE_SD:'0.25'},true),/TRAIT_NOISE_SD/);
+});
+
+test('persona 15 onward changes only founder spread and the two inheritance weights', async () => {
+  const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  const persona=id=>nightColony('sentence-student',id,'persona');
+  const prior=persona('10');
+  const changes={TRAIT_FOUNDER_SD:'0.25',TRAIT_W_MOTHER:'0.97',TRAIT_W_CIV:'0.01'};
+  for (const c of [persona('6'),persona('8'),prior,persona('14'),nightColony('sentence-student','15')])
+    for (const key of Object.keys(changes)) assert.equal(Object.hasOwn(c.profile,key),false);
+  for (const id of ['15','16','99']) {
+    const c=persona(id);
+    assert.equal(c.playMinutes,30);
+    assert.deepEqual(c.profile,{...prior.profile,...changes});
+    const settings={...nightSettings(c),MIXER_SET:'raw',MIXED_ISOLATION_AUDIT:'1'};
+    verifyStudent(settings,true);
+    for (const key of Object.keys(changes))
+      assert.throws(()=>verifyStudent({...settings,[key]:undefined},true),new RegExp(key));
+  }
 });

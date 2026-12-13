@@ -50,6 +50,9 @@
     "playMinutes": 30,
     "settings": {
       "STUDY_ARM": "mixed",
+      "TRAIT_FOUNDER_SD": "0.25",
+      "TRAIT_W_MOTHER": "0.97",
+      "TRAIT_W_CIV": "0.01",
       "TRAIT_NOISE_SD": "0.02",
       "TRAIT_MUTATION_SD": "0.06",
       "LLM_MODEL": "base",
