@@ -6,7 +6,7 @@
 import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
 import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
 import { handFood, sayLimit } from "../game/body.ts";
-import { walkBack, search, type SearchResult } from "../game/search.ts";
+import { repeatsIngredient, walkBack, search, type SearchResult } from "../game/search.ts";
 import { BIOMES, conditionLine, thingName, THINKING_MARK } from "./observe.ts";
 import { heatWord, personAge } from "./compact.ts";
 import { sexWord, type PeopleView } from "./people.ts";
@@ -1384,6 +1384,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   if (r.kind === "several") return [`"${t}" could be: ${r.names.join(", ")}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
   const names = r.kind === "unmakeable" ? r.names : [...new Set(r.goals.map((id) => c.gd.name(id)))];
   const title = names.join(", ");
+  const recipe = r.kind === "steps" ? walkBack(c.gd, r.goals, "agent") : [];
   const madeIt = names.some((n) => c.held.some((h) => nameMatch(n, h) === 2));
   const first = c.lookups[normFull(r.query)] ??= Math.floor(age);
   L.push(`${title}. ${madeIt ? "You have held one." : "You have not made one."}`);
@@ -1391,8 +1392,12 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   else {
     // Only looking up a specific, craftable thing changes the recipe she keeps open.
     const selected = keepRecipe && r.steps.length > 0 && names.length === 1 && !garments.length;
-    const alreadyKept = selected && keepRecipe(title, r.steps);
-    const steps = !selected && r.steps.length > RECALL_STEPS + 2 ? [`- First, ${r.steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...r.steps.slice(-RECALL_STEPS)] : r.steps;
+    let steps = r.steps;
+    if (selected && repeatsIngredient(c.gd, recipe))
+      steps = ["- Each step is shown once. You may need to repeat steps to replace used-up parts.", ...steps];
+    const alreadyKept = selected && keepRecipe(title, steps);
+    if (!selected && steps.length > RECALL_STEPS + 2)
+      steps = [`- First, ${steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...steps.slice(-RECALL_STEPS)];
     if (alreadyKept) L.push(`You are keeping the ${title} recipe open. Its steps are above.`);
     else if (steps.length) {
       L.push(`How it is made${first < Math.floor(age) ? ` (you looked this up at ${first})` : ""}:\n${steps.map((l) => (l.startsWith("-") ? l : `- ${l}`)).join("\n")}`);
@@ -1404,9 +1409,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   // where she has seen the thing itself and the wild parts of its recipe
   const parts = new Set<string>();
   for (const n of names) parts.add(n);
-  if (r.kind === "steps") {
-    for (const s of walkBack(c.gd, r.goals, "agent")) for (const id of [s.t.actor, s.t.target]) if (id > 0) parts.add(c.gd.name(id));
-  }
+  for (const s of recipe) for (const id of [s.t.actor, s.t.target]) if (id > 0) parts.add(c.gd.name(id));
   const locations: string[] = [];
   for (const n of parts) {
     const p = c.places[n];

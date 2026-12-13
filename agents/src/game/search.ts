@@ -154,6 +154,22 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
   return chosen;
 }
 
+/** The client lists a part's production once even when distinct steps consume it. */
+export function repeatsIngredient(gd: GameData, chosen: RecipeStep[]): boolean {
+  const made = new Set(chosen.map(s => s.makes));
+  const spent = new Set<number>();
+  for (const { t, fill } of chosen) {
+    if (fill) continue; // fillLine already gives explicit quantities
+    // "X on another X" already names both copies within a single step.
+    for (const id of new Set([t.actor, t.target])) {
+      if (!made.has(id) || gd.base(t.newActor) === id || gd.base(t.newTarget) === id) continue;
+      if (spent.has(id)) return true;
+      spent.add(id);
+    }
+  }
+  return false;
+}
+
 /**
  * The walk's steps from raw materials up to the goal: a step comes after
  * every step that makes one of its ingredients; otherwise shallower

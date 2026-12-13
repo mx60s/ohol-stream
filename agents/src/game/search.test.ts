@@ -2,10 +2,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GameData } from "./gameData.ts";
-import { firstStepFirst, matchObjects, search, searchSection, searchSummary, stepLine, walkBack, SEARCH_SHOWN } from "./search.ts";
+import { firstStepFirst, matchObjects, repeatsIngredient, search, searchSection, searchSummary, stepLine, walkBack, SEARCH_SHOWN } from "./search.ts";
 
 const gd = new GameData();
 const id = (n: string) => gd.idByName(n)!;
+
+test("a lookup can hide repeated production when separate steps consume the same part", () => {
+  const needsCopies = (name: string) => repeatsIngredient(gd, walkBack(gd, [id(name)], "agent"));
+  assert.equal(needsCopies("Ember Shaft"), true); // one shaft is shortened, another is used directly
+  assert.equal(needsCopies("Adobe Oven"), true); // Adobe is used as both target and actor
+  assert.equal(needsCopies("Fire"), true);
+  assert.equal(needsCopies("Fire Bow Drill"), false); // multiple uses of the same intact Sharp Stone
+  assert.equal(needsCopies("Stone Hatchet"), false); // intact until its final use
+  assert.equal(needsCopies("Rope"), false); // explicit "another" within one step
+  assert.equal(needsCopies("Pile of Clay"), false); // already counted in a fill
+});
 
 test("fire: steps first step first, each step's ingredients found in the wild or made by an earlier step", () => {
   const r = search(gd, "fire");

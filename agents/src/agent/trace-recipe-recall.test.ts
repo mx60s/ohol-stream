@@ -95,8 +95,12 @@ test("the full chosen recipe appears once, survives unrelated recall, and can be
   assert.ok(r.world(1).includes(fire));
   assert.match(r.world(1), /keep this recipe open/);
   assert.match(r.world(3), /keeping the Fire recipe open/);
-  for (const prompt of messages.slice(1, 8)) assert.equal(prompt.split(fire).length - 1, 1);
+  for (const prompt of messages.slice(1, 8)) {
+    assert.equal(prompt.split(fire).length - 1, 1);
+    assert.equal(prompt.split("Each step is shown once.").length - 1, 1);
+  }
   assert.ok(r.world(8).includes(hatchet));
+  assert.doesNotMatch(r.world(8), /Each step is shown once/);
   assert.match(r.world(10), /You closed the Stone Hatchet recipe/);
   assert.ok(!messages[14].includes(fire) && !messages[14].includes(hatchet));
   assert.equal(r.agent.trace?.recipe, undefined);
