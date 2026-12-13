@@ -1,6 +1,8 @@
 {
-  "baselineAttempt": "11",
-  "priorInterventions": {},
+  "baselineAttempt": "12",
+  "priorInterventions": {
+    "11": "actions"
+  },
   "playMinutes": 30,
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",
