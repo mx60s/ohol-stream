@@ -286,6 +286,8 @@ interface ThinkJob {
   /** the reasoning received so far (streamed) and its token count (0 when the server sends no running count) */
   partial: string;
   partialTokens: number;
+  /** Visible JSON received before a streamed answer finishes. It is never applied as a notebook entry. */
+  partialReply: string;
   /** the call settled */
   done: boolean;
   /** recorded and released (kept, interrupted, dropped, ...) */
@@ -3166,7 +3168,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       life: this.lifeSeq, playerId: me.id, startRound: turns.n?.() ?? 0, startActs: turns.acts?.() ?? 0, startHeld: turns.heldTurns?.() ?? 0,
       observation, obsWorldT: w.now(), route,
       abort: new AbortController(), release: slot.release, callStartedAt: now, deadline: now + this.cfg.thinkDeadlineMs,
-      promise: Promise.resolve(), done: false, ended: false, partial: "", partialTokens: 0,
+      promise: Promise.resolve(), done: false, ended: false, partial: "", partialTokens: 0, partialReply: "",
       ...(this.goalNudgeShown ? { trigger: "goal" as const } : this.cfg.thinkNudge || (this.cfg.thinkNudgeOnRepeat ?? 0) > 0 ? { trigger: repeat ? "repeat" as const : this.nudgeShown ? "nudge" as const : "voluntary" as const } : {}),
     };
     if (job.trigger === "nudge") this.hooks.thinkGate?.nudge("followed");
@@ -3183,10 +3185,10 @@ export class Agent implements TurnAgent<TurnPlan> {
     // isolated: never touches the shared provider health
     const thinkOpts: ChatOptions = {
         ...thinkRequestOptions(this.cfg), ...(this.cfg.traceFormat ? { extra: { ...thinkRequestOptions(this.cfg).extra, ...traceExtra } } : {}), deadline: job.deadline, signal: job.abort.signal, ...routeOpt,
-        // kept in case an urgent event interrupts it (interruptThinking)
-        onProgress: (r, toks) => {
+        onProgress: (r, toks, content) => {
           job.partial = r;
           job.partialTokens = toks;
+          job.partialReply = content;
         },
       };
     job.promise = this.llm
@@ -3381,6 +3383,12 @@ export class Agent implements TurnAgent<TurnPlan> {
       ...(job.trigger ? { trigger: job.trigger, nudgeGroup: this.nudgeLife?.assignment.group ?? null } : {}),
       ...(job.repeatCycle ? { repeatCycle: true } : {}),
       ...(res ? { reply: res.text, ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason } : this.callTags(job.route)),
+      ...(!res && job.partial && !this.cfg.llmVisibleSideReplies && this.cfg.llmCaptureReasoning !== false ? {
+        partialThought: job.partial,
+        partialTokens: job.partialTokens || Math.round(job.partial.trim().length / 4),
+        ...(!job.partialTokens ? { partialTokensEstimated: true } : {}),
+      } : {}),
+      ...(!res && job.partialReply ? { partialReply: job.partialReply } : {}),
       ...extra,
     });
     if (text) this.ev("action", `think -> ${text}`, { action: { type: "think" }, think: { outcome, startRound: job.startRound, endRound, roundsOut, heldRounds, returnWaitMs, ...(job.trigger ? { trigger: job.trigger } : {}) } });

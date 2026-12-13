@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { Llm, LlmAbortedError, LlmDeadlineError, LlmHealth } from "./agent/llm.ts";
+import { Llm, LlmAbortedError, LlmDeadlineError, LlmHealth, readStream } from "./agent/llm.ts";
 import type { Config } from "./config.ts";
 
 async function server(handler: (n: number, res: http.ServerResponse) => "hang" | void) {
@@ -29,6 +29,20 @@ const ok = (res: http.ServerResponse): void => void res.end(JSON.stringify({ cho
 const cfg = (base: string) => ({ llmBaseUrl: base, llmApiKey: "k", llmModel: "m", llmMaxTokens: 10, maxCostUsd: 0, llmAttemptTimeoutMs: 10_000, llmTimeoutRetries: 0 }) as unknown as Config;
 const msgs = [{ role: "user" as const, content: "hi" }];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("a broken notebook stream reports every received reasoning and answer fragment, with separate usage", async () => {
+  const chunks = [
+    { choices: [{ delta: { reasoning: "first" } }], usage: { completion_tokens: 2 } },
+    { choices: [{ delta: { reasoning_content: "\nsecond" } }], usage: { completion_tokens: 4 } },
+    { choices: [{ delta: { content: '{"goal":' } }], usage: { completion_tokens: 8 } },
+  ];
+  const response = new Response(chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join(""));
+  const progress: unknown[][] = [];
+  await assert.rejects(readStream(response, Date.now(), undefined, undefined, 5000, (...data) => progress.push(data)), /no finish reason/);
+  assert.deepEqual(progress, [
+    ["first", 2, ""], ["first\nsecond", 4, ""], ["first\nsecond", 4, '{"goal":'],
+  ]);
+});
 
 test("20 thinking calls aborted by the caller: requests cancelled, provider health ok, nothing counted, no hold or outage", async () => {
   const p = await server(() => "hang");

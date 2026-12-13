@@ -671,7 +671,7 @@ export async function readStream(
   onReasoning?: (reasoning: string, completionTokens: number) => boolean,
   abort?: () => void,
   idleMs?: number,
-  onProgress?: (reasoning: string, completionTokens: number) => void,
+  onProgress?: ChatOptions["onProgress"],
 ): Promise<{ j: any; ttftMs: number | null; stopped: boolean }> {
   let stopped = false;
   // idleMs: after the first chunk, a gap longer than this aborts the read (a stalled proxy); the wait for the
@@ -691,6 +691,7 @@ export async function readStream(
   let contentSeen = false;
   let content = "";
   let reasoning = "";
+  let progressTokens = 0;
   const toolCalls: { id?: string; type: "function"; function: { name: string; arguments: string } }[] = [];
   const details: any[] = [];
   let ttftMs: number | null = null;
@@ -733,7 +734,11 @@ export async function readStream(
     if (Array.isArray(d.reasoning_details)) details.push(...d.reasoning_details);
     if (ch.finish_reason) j.choices[0].finish_reason = ch.finish_reason;
     if (typeof d.content === "string" && d.content) contentSeen = true;
-    if (onProgress && typeof d.reasoning === "string" && d.reasoning) onProgress(reasoning, Number(c.usage?.completion_tokens) || 0);
+    const reasoningDelta = typeof d.reasoning === "string" && !!d.reasoning;
+    if (reasoningDelta) progressTokens = Number(c.usage?.completion_tokens) || 0;
+    if (onProgress && (reasoningDelta || (typeof d.content === "string" && d.content))) {
+      onProgress(reasoning, progressTokens, content);
+    }
     if (onReasoning && !contentSeen && !ch.finish_reason && typeof d.reasoning === "string" && d.reasoning) {
       const toks = Number(c.usage?.completion_tokens) || 0;
       if (onReasoning(reasoning, toks)) stopped = true;
@@ -794,9 +799,9 @@ export interface ChatOptions {
    * return what came (stoppedByClient). The thinking cut (thinkcut.ts).
    */
   onReasoning?: (reasoning: string, completionTokens: number) => boolean;
-  /** streamed calls: told the reasoning text received so far after every reasoning chunk (the request is unchanged;
-   * completionTokens is 0 when the server sends no running usage). A thinking turn keeps it in case it is interrupted */
-  onProgress?: (reasoning: string, completionTokens: number) => void;
+  /** Streamed reasoning and visible answer received so far. The count is from the latest reasoning delta,
+   * or zero when the server sends no running usage. The callback does not change the request. */
+  onProgress?: (reasoning: string, completionTokens: number, content: string) => void;
   /** the caller's abort: the request is cancelled (vLLM frees the sequence) and LlmAbortedError thrown; never a health failure */
   signal?: AbortSignal;
   /** this call's attempt timeout (ms) instead of the client's LLM_ATTEMPT_TIMEOUT_S */

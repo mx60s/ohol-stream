@@ -191,7 +191,7 @@ test("a held baby's cry is urgent but doesn't end a thinking turn; an unheld one
 
 // --- the turn itself, under the turn clock
 
-type Step = string | { delayMs?: number; text: string; hang?: boolean; partial?: string; partialTokens?: number };
+type Step = string | { delayMs?: number; text: string; hang?: boolean; partial?: string; partialTokens?: number; partialReply?: string; error?: Error; reasoning?: string };
 
 interface Rig {
   coord: TurnCoordinator;
@@ -223,7 +223,7 @@ function rig(n: number, decisions: Step[][], thinks: Step[][], over: Record<stri
     const run = (s: Step, signal?: AbortSignal) => {
       const r = typeof s === "string" ? { text: s } : s;
       return new Promise<any>((resolve, reject) => {
-        const done = () => resolve({ text: r.text, promptTokens: 0, completionTokens: 0, costUsd: 0, latencyMs: 1, model: "fake", finishReason: "stop" });
+        const done = () => r.error ? reject(r.error) : resolve({ text: r.text, promptTokens: 0, completionTokens: 0, costUsd: 0, latencyMs: 1, model: "fake", finishReason: "stop", reasoningText: r.reasoning });
         const t = r.hang ? null : setTimeout(done, r.delayMs ?? 0);
         signal?.addEventListener("abort", () => {
           if (t) clearTimeout(t);
@@ -241,7 +241,7 @@ function rig(n: number, decisions: Step[][], thinks: Step[][], over: Record<stri
           R.thinkCalls.push({ agent: id, turn: coord.n, user: String(m[m.length - 1].content), opts: o, aborted: () => ac.aborted });
           const step = thinks[i].shift() ?? '{"thought":"..."}';
           // a streamed thought: the reasoning received so far, as the client's onProgress sees it
-          if (typeof step !== "string" && step.partial) o.onProgress?.(step.partial, step.partialTokens ?? 0);
+          if (typeof step !== "string" && (step.partial || step.partialReply)) o.onProgress?.(step.partial ?? "", step.partialTokens ?? 0, step.partialReply ?? "");
           return run(step, o.signal);
         }
         R.calls.push({ agent: id, turn: coord.n, obs: String(m[m.length - 1].content), at: Date.now(), messages: m, opts: o });
@@ -315,12 +315,18 @@ test("an unfinished call: the decide phase of the return round waits for it (rec
 });
 
 test("past THINK_DEADLINE_S the call is dropped at the return round: nothing kept, the agent plays on", async () => {
-  const R = rig(1, [[THINK, '{"action":{"type":"jump"}}']], [[{ hang: true, text: "" }]], { thinkDeadlineMs: 1500 });
+  const R = rig(1, [[THINK, '{"action":{"type":"jump"}}']], [[{ hang: true, text: "", partial: "deadline fragment", partialTokens: 4, partialReply: '{"go' }]], { thinkDeadlineMs: 1500 });
   await until(R, () => R.calls.length >= 2);
   assert.equal(R.calls[1].turn, 4);
   assert.match(R.calls[1].obs, /think -> your thoughts did not come together; nothing was kept/);
   const line = R.lines.find((l) => l.kind === "think")!;
   assert.equal(line.outcome, "deadline");
+  assert.equal(line.partialThought, "deadline fragment");
+  assert.equal(line.partialTokens, 4);
+  assert.equal(line.partialReply, '{"go');
+  assert.equal(line.partialTokensEstimated, undefined);
+  assert.equal(line.set, undefined);
+  assert.doesNotMatch(R.calls[1].obs, /deadline fragment/);
   assert.ok(R.thinkCalls[0].aborted(), "the request was cancelled");
   assert.equal(R.agents[0].goal, null);
 });
@@ -348,7 +354,7 @@ test("an urgent event ends the thinking at once: call aborted, back at the next 
 });
 
 test("death while thinking: the call is aborted and its reply dropped", async () => {
-  const R = rig(1, [[THINK]], [[{ delayMs: 400, text: '{"goal":"never"}' }]]);
+  const R = rig(1, [[THINK]], [[{ delayMs: 400, text: '{"goal":"never"}', partial: "recorded\nfragment" }]]);
   R.coord.start();
   const end = Date.now() + 5000;
   while (!R.thinkCalls.length && Date.now() < end) await sleep(5);
@@ -358,9 +364,40 @@ test("death while thinking: the call is aborted and its reply dropped", async ()
   await sleep(600);
   await R.coord.stop();
   assert.ok(R.thinkCalls[0].aborted());
-  assert.equal(R.lines.find((l) => l.kind === "think")!.outcome, "dropped");
+  const line = R.lines.find((l) => l.kind === "think")!;
+  assert.equal(line.outcome, "dropped");
+  assert.equal(line.partialThought, "recorded\nfragment");
+  assert.equal(line.partialTokensEstimated, true);
+  assert.equal(line.partialTokens, 4);
+  assert.equal(line.set, undefined);
   assert.equal(R.agents[0].goal, null);
   assert.ok(!R.events.some((e) => /^think ->/.test(e.text)), "no history or event line for a dropped one");
+});
+
+test("a stream error records only what arrived; a completed result uses its authoritative reply and reasoning", async () => {
+  const partial = "fragment still in flight";
+  const partialReply = '{"thought":"part';
+  const complete = '{"thought":"fetch water","goal":"visit the pond"}';
+  const R = rig(2, [[THINK], [THINK]], [
+    [{ text: "", partial, partialTokens: 6, partialReply, error: new Error("stream unavailable") }],
+    [{ text: complete, partial, partialTokens: 6, partialReply, reasoning: "complete test reasoning" }],
+  ]);
+  await until(R, () => R.lines.filter((l) => l.kind === "think").length === 2);
+  const failed = R.lines.find((l) => l.kind === "think" && l.agentId === "a1")!;
+  assert.equal(failed.outcome, "error");
+  assert.equal(failed.partialThought, partial);
+  assert.equal(failed.partialTokens, 6);
+  assert.equal(failed.partialReply, partialReply);
+  assert.equal(failed.set, undefined);
+  assert.equal(failed.reply, undefined);
+  assert.equal(R.agents[0].goal, null);
+  assert.ok(R.calls.every((c) => !c.obs.includes(partial)));
+  const kept = R.lines.find((l) => l.kind === "think" && l.agentId === "a2")!;
+  assert.equal(kept.outcome, "kept");
+  assert.equal(kept.reply, complete);
+  assert.equal(kept.reasoning, "complete test reasoning");
+  assert.equal(kept.partialThought, undefined);
+  assert.equal(kept.partialReply, undefined);
 });
 
 test("gates: food at a quarter or less, a wound, a full cap (no cooldown charged); the observation says when it isn't possible", async () => {
