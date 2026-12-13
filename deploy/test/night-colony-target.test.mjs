@@ -57,6 +57,10 @@ test('the crafting pilot inherits the two-hour hunger experiment with a fresh wo
   assert.equal(craft.playMinutes,120);
   const expected=Object.fromEntries(Object.entries(nightSettings(hunger)).map(([k,v])=>[k,v.replaceAll(hunger.runId,craft.runId).replace(hunger.name,craft.name)]));
   assert.deepEqual(nightSettings(craft),{...expected,TRACE_CRAFTING_HELP:'1'});
+  const next=nightColony('sentence-student','4');
+  assert.notEqual(next.root,craft.root);
+  assert.equal(next.playMinutes,craft.playMinutes);
+  assert.deepEqual(nightSettings(next),Object.fromEntries(Object.entries(nightSettings(craft)).map(([k,v])=>[k,v.replaceAll(craft.runId,next.runId)])));
   for(const [key,attempt] of [['sentence-student','1'],['sentence-student','2'],['sentence-teacher','3']])
     assert.equal(nightSettings(nightColony(key,attempt)).TRACE_CRAFTING_HELP,undefined);
 });

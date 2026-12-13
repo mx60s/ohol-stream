@@ -10,8 +10,8 @@ export function nightColony(key, attempt = '1') {
   if (!spec) return null;
   if (!/^[1-9]\d?$/.test(attempt)) throw Error('Pilot attempt must be an integer from 1 through 99');
   const runId = spec.id + (attempt === '1' ? '' : '-attempt-' + attempt);
-  const timedStudent = key === 'sentence-student' && ['2','3'].includes(attempt);
-  const craftingHelp = key === 'sentence-student' && attempt === '3';
+  const timedStudent = key === 'sentence-student' && Number(attempt) >= 2;
+  const craftingHelp = key === 'sentence-student' && Number(attempt) >= 3;
   return {...spec,key,attempt,runId,root:path.join('/data',runId),
     ...(timedStudent ? {name:craftingHelp ? '32B student · hunger and crafting help' : '32B student · hunger assistance',playMinutes:120} : {}),
     ...(craftingHelp ? {craftingHelp:true} : {})};
