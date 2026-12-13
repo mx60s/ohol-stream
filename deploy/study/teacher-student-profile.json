@@ -1,4 +1,6 @@
 {
+  "baselineAttempt": "11",
+  "priorInterventions": {},
   "playMinutes": 30,
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",
@@ -22,7 +24,7 @@
     "TRACE_SINGLE_SENTENCE": "1",
     "TRACE_THOUGHT": "required",
     "TRACE_REPEAT_GUARD": "1",
-    "TRACE_LOOP_COMPRESSION": "1",
+    "TRACE_LOOP_COMPRESSION": "0",
     "TRACE_HUNGER_ASSIST": "1",
     "TRACE_CRAFTING_HELP": "1",
     "ACTION_LIST": "0",
@@ -37,7 +39,8 @@
     "OHOL_SETTING_mtsEveBirthCooldownSeconds": "240",
     "OHOL_SETTING_mtsBirthCooldownMinSeconds": "300",
     "OHOL_SETTING_mtsBirthCooldownMaxSeconds": "360",
-    "OHOL_SETTING_mtsBirthCooldownTaperSeconds": "80"
+    "OHOL_SETTING_mtsBirthCooldownTaperSeconds": "80",
+    "TRACE_LOOP_INTERVENTION": "actions"
   },
   "persona": {
     "playMinutes": 60,

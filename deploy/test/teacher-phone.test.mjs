@@ -153,7 +153,8 @@ test('overnight links stay pinned to their colony and archived pages cannot stop
   await assert.rejects(readFile(path.join(hungerStudent,'lifecycle/stop-request.json')),{code:'ENOENT'});
 });
 
-for (const [current,ids,variant] of [[9,[4,5,7,9],'baseline'],[10,[6,8,10],'persona']]) {
+for (const [current,ids,variant] of [[9,[4,5,7,9],'baseline'],[10,[6,8,10],'persona'],
+    [11,[4,5,7,9,11],'baseline'],[12,[4,5,7,9,11,12],'baseline'],[13,[4,5,7,9,11,12,13],'baseline']]) {
   test('archives keep separate logs and owner-only Stop on current attempt '+current, async t=>{
     const root=await mkdtemp(path.join(os.tmpdir(),'pilot-phone-'));
     t.after(()=>rm(root,{recursive:true,force:true}));
@@ -178,7 +179,7 @@ for (const [current,ids,variant] of [[9,[4,5,7,9],'baseline'],[10,[6,8,10],'pers
     const ownerPage=await (await request('/logs?colony=sentence-student-'+current,{headers})).text();
     assert.ok(ownerPage.includes('data-current-key="sentence-student-'+current+'"'));
     assert.match(ownerPage,/id="stop-pilot"/);
-    for (const id of ['1','09','010','100','11',current===9?'10':'9'])
+    for (const id of ['1','09','010','100','14',published?'9':'10'])
       assert.equal((await request('/logs?colony=sentence-student-'+id)).status,401);
     for (const n of ids) {
       const query='?colony=sentence-student-'+n;

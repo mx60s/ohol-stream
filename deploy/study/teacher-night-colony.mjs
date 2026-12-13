@@ -3,22 +3,43 @@ import path from 'node:path';
 
 // The final layer for new student runs. The same file is read by the GPU and archive tools.
 const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
+// A deployment names exactly one baseline. Environment overrides cannot select
+// another treatment or cause an archived world to be resumed.
+export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior}) {
+  const allowed = new Set(['off','reflect','pivot','actions','actions_reflect','outcomes','temp','think128']);
+  if (typeof id !== 'string' || !/^1[1-3]$/.test(id) || playMinutes !== 30 ||
+      settings?.TRACE_LOOP_COMPRESSION !== '0' || !allowed.has(settings.TRACE_LOOP_INTERVENTION) ||
+      !prior || typeof prior !== 'object' || Array.isArray(prior) || Object.keys(prior).length !== Number(id)-11)
+    throw Error('Invalid baseline intervention pin');
+  for (let n=11; n<Number(id); n++)
+    if (!Object.hasOwn(prior,n) || !allowed.has(prior[n])) throw Error('Invalid prior baseline intervention');
+  return id;
+}
+export const baselineAttempt = checkBaselinePin(profile);
 export const studentSettings = Object.freeze(profile.settings);
-const personaSettings = Object.freeze({...profile.settings,...profile.persona.settings});
+const baselines = new Map([[baselineAttempt,studentSettings]]);
+for (const [attempt,arm] of Object.entries(profile.priorInterventions))
+  baselines.set(attempt,Object.freeze({...studentSettings,TRACE_LOOP_INTERVENTION:arm}));
+
 // Prior worlds are for display only. Their deployment receipts remain authoritative.
 const previousStudent = Object.freeze(Object.fromEntries(
-  Object.entries(studentSettings).filter(([key])=>key!=='TRACE_LOOP_COMPRESSION')));
+  Object.entries(studentSettings).filter(([key])=>key!=='TRACE_LOOP_COMPRESSION' && key!=='TRACE_LOOP_INTERVENTION')));
+const compressedStudent = Object.freeze({...previousStudent,TRACE_LOOP_COMPRESSION:'1'});
+const personaSettings = Object.freeze({...compressedStudent,...profile.persona.settings});
 const previousPersona = Object.freeze({...previousStudent,...profile.persona.settings,
   MIXED_SCALING_VERSION:'v3-2026-12-05-x0.85',
   MIXED_SCALING_SHA256:'98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'});
-function studentProfile(persona, current) {
-  if (persona) return current ? personaSettings : previousPersona;
-  return current ? studentSettings : previousStudent;
+function studentProfile(persona, attempt) {
+  if (persona) return attempt === '10' ? personaSettings : previousPersona;
+  return attempt === '9' ? compressedStudent : baselines.get(attempt) ?? previousStudent;
 }
 export function verifyStudent(settings, persona = false) {
-  const current = settings.RUN_ID === collections['sentence-student'].id + '-attempt-' + (persona ? '10' : '9');
-  if (settings.TRACE_LOOP_COMPRESSION !== (current ? '1' : undefined)) throw Error('Student setting changed: TRACE_LOOP_COMPRESSION');
-  for (const [key, value] of Object.entries(studentProfile(persona, current))) {
+  const prefix = collections['sentence-student'].id + '-attempt-';
+  const attempt = settings.RUN_ID?.startsWith(prefix) ? settings.RUN_ID.slice(prefix.length) : '';
+  const expected = studentProfile(persona, attempt);
+  for (const key of ['TRACE_LOOP_COMPRESSION','TRACE_LOOP_INTERVENTION'])
+    if (settings[key] !== expected[key]) throw Error('Student setting changed: '+key);
+  for (const [key, value] of Object.entries(expected)) {
     if (settings[key] !== value) throw Error('Student setting changed: '+key);
   }
   if (persona && (settings.MIXED_ISOLATION_AUDIT !== '1' || settings.MIXER_SET !== 'raw' ||
@@ -40,7 +61,7 @@ export function verifyStudent(settings, persona = false) {
 }
 
 // Keep old baseline limits when opening archived worlds. New attempts use the current profile.
-const historicalBaselineMinutes = {4:180,5:60,6:60};
+const historicalBaselineMinutes = {4:180,5:60,6:60,9:30};
 
 const collections = {
   'sentence-teacher': { id:'pilot-qwen397b-teacher-sentence-20261212', name:'397B teacher', model:'qwen397b-matched', modelName:'Qwen3.5-397B-A17B', side:'qwen397b-matched' },
@@ -57,11 +78,11 @@ export function nightColony(key, attempt = '1', variant = 'baseline') {
   if (key === 'sentence-student' && Number(attempt) >= 4) {
     if (variant === 'persona') return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,persona:true,
       name:'32B student · personality',modelName:'Qwen3-32B with teacher-trace and personality adapters',
-      model:personaSettings.LLM_MODEL,side:personaSettings.LLM_SIDE_MODEL,profile:studentProfile(true,attempt === '10'),
+      model:personaSettings.LLM_MODEL,side:personaSettings.LLM_SIDE_MODEL,profile:studentProfile(true,attempt),
       playMinutes:attempt === '10' ? profile.persona.playMinutes : 90,craftingHelp:true};
-    return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentProfile(false,attempt === '9'),
+    return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentProfile(false,attempt),
       model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
-      playMinutes:attempt === '9' ? profile.playMinutes : historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
+      playMinutes:baselines.has(attempt) ? profile.playMinutes : historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
   }
   // Preserve historical identities for the phone archive.
   const timedStudent = key === 'sentence-student' && Number(attempt) >= 2;

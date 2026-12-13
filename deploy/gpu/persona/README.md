@@ -1,23 +1,17 @@
 # Student personality pilot
 
-Use this opt-in deployment only for a fresh sentence-student world. The game reads
-`deploy/study/teacher-student-profile.json` and selects its personality overlay
-when `PILOT_VARIANT=persona`. The default is the ordinary student.
+## Deployment status
 
-## Sequential pilots
+The current image permits only the 30-minute baseline named by `baselineAttempt`
+in `deploy/study/teacher-student-profile.json`. That profile pins one
+`TRACE_LOOP_INTERVENTION` value and disables `TRACE_LOOP_COMPRESSION`. The runtime
+must support the selected intervention. Preserve previous baseline choices in
+`priorInterventions` when changing the pin.
 
-Baseline 9 runs on the original pilot host. The separate
-`artificial-selection-persona` host accepts only personality attempt 10.
-Keep 6, 7 and 8 archived. The controller must keep the personality site unchanged
-until 9 has closed, cleanup is verified and its results support proceeding.
-Set `EXPECTED_PERSONA_MACHINE_ID` to the assigned ID before booting it.
-Each colony needs its own world volume, inference host and watchdog.
-
-Both pilots use `TRACE_LOOP_COMPRESSION=1`. Baseline 9 runs up to 30 minutes and
-personality 10 up to 60 minutes from each game’s own ledger start. Historical
-durations and serving settings come from each prior run’s receipts and commit.
-Verify fire from actual world changes. Plans, speech and tools do not
-establish success.
+Leave the separate personality host unchanged. Its archived runs use their
+original receipts and commits. The descriptions below refer to the proposed
+personality 10 configuration. That profile and baseline 9 retain compression
+for historical checks. Neither can start from this image.
 
 ## Model routes
 

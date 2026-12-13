@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { collectionTarget } from './teacher-collection-target.mjs';
-import { nightColony, nightSettings, verifyStudent } from './teacher-night-colony.mjs';
+import { baselineAttempt, nightColony, nightSettings, studentSettings, verifyStudent } from './teacher-night-colony.mjs';
 
 const study = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(study, '../..');
@@ -155,16 +155,13 @@ export function extinction(eventsDir, logDir, runId) {
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 export function pilotHostMatches(env, colony) {
-  // Only these two worlds can be started. The phone reader discovers archives independently.
-  if (colony?.key !== 'sentence-student' || colony.profile?.TRACE_LOOP_COMPRESSION !== '1') return false;
-  if (env.FLY_APP_NAME === 'artificial-selection-pilot')
-    return colony.attempt === '9' && !colony.persona && colony.playMinutes === 30
-      && env.FLY_MACHINE_ID === '83d492c7de0398' && env.EXPECTED_PERSONA_MACHINE_ID === undefined;
-  return env.FLY_APP_NAME === 'artificial-selection-persona'
-    && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
-    && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID
-    && env.FLY_MACHINE_ID !== '83d492c7de0398'
-    && colony.attempt === '10' && colony.persona === true && colony.playMinutes === 60;
+  // Archive display is independent of authority to launch.
+  const pin = nightColony('sentence-student',baselineAttempt);
+  return env.FLY_APP_NAME === 'artificial-selection-pilot'
+    && env.FLY_MACHINE_ID === '83d492c7de0398' && env.EXPECTED_PERSONA_MACHINE_ID === undefined
+    && colony?.key === pin.key && !colony.persona && colony.attempt === baselineAttempt
+    && colony.runId === pin.runId && colony.root === pin.root && colony.playMinutes === 30
+    && colony.profile === studentSettings;
 }
 function identity() {
   const expectedRoot = night ? night.root : matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;

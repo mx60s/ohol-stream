@@ -31,7 +31,8 @@ class Tests(unittest.TestCase):
         settings = profile['persona']['settings']
         self.assertEqual(profile['persona']['playMinutes'],60)
         self.assertEqual(profile['playMinutes'],30)
-        self.assertEqual(profile['settings']['TRACE_LOOP_COMPRESSION'],'1')
+        self.assertEqual(profile['settings']['TRACE_LOOP_COMPRESSION'],'0')
+        self.assertNotIn('TRACE_LOOP_INTERVENTION',settings)
         self.assertNotIn('TRACE_LOOP_COMPRESSION',settings)
         self.assertEqual(stage.TRAIT_FACTOR,0.60)
         self.assertEqual(settings['MIXED_P053_B_SHA256'],stage.PIN['b_sha256'])
