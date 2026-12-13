@@ -815,6 +815,48 @@ test("a birthday replaces the old age in recall, including when a milestone fall
   assert.deepEqual(mem.learned.filter(n => n.key === "age").map(n => n.text), ["You are now 5."]);
 });
 
+test("the 55th birthday tells the player about death at 60 and remains in recall after later birthdays", async () => {
+  const R = traceRig({ gd, decisions: [call("recall", {}), call("wait", { turns: 1 })],
+    players: [{ id: 1, x: 0, y: 0, age: 55, held: 0, female: false }],
+  });
+  R.A.trace.mem.age = 54;
+  R.A.traceNew = false;
+  R.game.world.self!.ageRate = 0;
+  await R.until(() => R.calls.length >= 2);
+  assert.match(R.world(0), /You are now 55\. You will die of old age at 60\. You will remember this\./);
+  assert.match(R.world(1), /What you have learned:[\s\S]*- You are now 55\. You will die of old age at 60\./);
+
+  const resumed = readTrace(JSON.parse(JSON.stringify(R.A.trace)))!;
+  R.game.world.self!.age = 59;
+  const due = noticesDue(ctx(R), resumed.mem, { newLife: false, alerts: [], heard: [], foreign: () => false, assignedSurnames: true });
+  assert.deepEqual(due.notices.map(n => n.text), [56, 57, 58, 59].map(y => `You are now ${y}.`));
+  tellNotices(resumed.mem, due.notices);
+  assert.deepEqual(resumed.mem.learned.map(n => n.text), ["You are now 55. You will die of old age at 60.", "You are now 59."]);
+});
+
+test("a pre-update life aged 55–59 gets one truthful warning even after another restart", () => {
+  const R = lena([]);
+  const me = R.game.world.self!;
+  me.ageRate = 0;
+  for (const [previous, age] of [[54, 54], [54, 56], [55, 55], [56, 57], [59, 59], [59, 60]] as const) {
+    const old = emptyTrace();
+    old.mem.age = previous;
+    old.mem.learned.push({ key: "age", text: `You are now ${previous}.` });
+    let saved = readTrace(JSON.parse(JSON.stringify(old)))!;
+    me.age = age;
+    const due = () => noticesDue(ctx(R), saved.mem, { newLife: false, alerts: [], heard: [], foreign: () => false, assignedSurnames: true });
+    const first = due();
+    const expected = age >= 55 && age < 60 ? [`You are now ${age}. You will die of old age at 60.`] : [];
+    assert.deepEqual(first.notices.filter(n => n.text.includes("old age")).map(n => n.text), expected);
+    assert.ok(first.notices.filter(n => n.text.startsWith(`You are now ${age}.`)).length <= 1);
+    tellNotices(saved.mem, first.notices);
+    saved.mem.age = first.age;
+    saved = readTrace(JSON.parse(JSON.stringify(saved)))!;
+    assert.deepEqual(saved.mem.learned.filter(n => n.key === "age:55").map(n => n.text), expected);
+    assert.ok(!due().notices.some(n => n.text.includes("old age")));
+  }
+});
+
 test("a birth is told only for a live baby she does not know of: not again after a restart, and a baby that died at once is told as both", () => {
   const R = lena([]);
   const w = R.game.world;

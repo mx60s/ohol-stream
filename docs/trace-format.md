@@ -211,6 +211,7 @@ eaten since it fell (her own eat, or the reflex's meal), the line of the band sh
 | Turning 10 | You are now 10. You walk at full speed, and you can carry a baby. |
 | Turning 14 (women) | You are now 14, and can give birth to children. |
 | Turning 40 (women) | You are now 40. You can no longer give birth or nurse a baby. (added after the mock-up, at the owner's request; the server's rule is 14 to 40) |
+| Turning 55 | You are now 55. You will die of old age at 60. |
 | First birth | You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. Her food stops draining while you hold her. Once fed she can lie beside you while you work; on the ground her food drains again, and she cries F when hungry. |
 | A later birth (not saved) | You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. |
 | A baby that was born and died before she could be told (not saved) | You gave birth to a baby girl. She died straight away. |
@@ -757,7 +758,8 @@ launch's mode probe does not cover this route.
 - Things are shown under the names the game data gives. A few differ from the mock-up: the plant is "Wild Onion
   (plant)" where a food of the same name exists.
 - A birthday is told each year, and kept for recall as one line that the next birthday replaces. The lines for 1, 3,
-  10, 14 and 40 are kept.
+  10, 14, 40 and 55 are kept. A living player already aged 55–59 when the old-age notice is introduced receives it
+  once with their current age. It remains in recall after later birthdays and restarts.
 - "You are cold" and "You are no longer cold" are each told once in a life; after that the closing line's heat word
   carries it.
 - The page's lines at ages 5 and 45 (nobody can carry you; the stomach shrinks) are not told, because section 4 has no
