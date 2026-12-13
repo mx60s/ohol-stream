@@ -146,7 +146,7 @@ test('parallel pilot host is pinned to the dedicated machine and persona attempt
 });
 
 
-test('pilot 8 reduces only nonheritable noise, keeping the founder simplex and inherited drift', async () => {
+test('pilot 8 keeps the founder simplex and adjusts only mutation and noise in the inheritance model', async () => {
   const {readFileSync}=await import('node:fs');
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
   const base=Object.fromEntries(readFileSync(new URL('../study/shared.env',import.meta.url),'utf8')
@@ -154,9 +154,11 @@ test('pilot 8 reduces only nonheritable noise, keeping the founder simplex and i
   const env = (n,arm) => ({...base,...nightSettings(nightColony('sentence-student',n,arm))});
   const control=env('7','baseline'), persona=env('8','persona');
   assert.equal(control.TRAIT_NOISE_SD,'0.25');
-  assert.equal(persona.TRAIT_NOISE_SD,'0.10');
-  assert.deepEqual(Object.keys(base).filter(k=>control[k]!==persona[k]),['TRAIT_NOISE_SD']);
+  assert.equal(persona.TRAIT_NOISE_SD,'0.02');
+  assert.equal(control.TRAIT_MUTATION_SD,'0.13');
+  assert.deepEqual(Object.keys(base).filter(k=>control[k]!==persona[k]),['TRAIT_MUTATION_SD','TRAIT_NOISE_SD']);
   assert.deepEqual([persona.TRAIT_FOUNDERS,persona.TRAIT_SEED,persona.TRAIT_FOUNDER_SD,persona.TRAIT_MUTATION_SD,
-    persona.TRAIT_W_MOTHER,persona.TRAIT_W_CIV],['simplex','20261204','0.3','0.13','0.9','0.05']);
+    persona.TRAIT_W_MOTHER,persona.TRAIT_W_CIV],['simplex','20261204','0.3','0.06','0.9','0.05']);
+  assert.throws(()=>verifyStudent({...persona,TRAIT_MUTATION_SD:'0.13'},true),/TRAIT_MUTATION_SD/);
   assert.throws(()=>verifyStudent({...persona,TRAIT_NOISE_SD:'0.25'},true),/TRAIT_NOISE_SD/);
 });

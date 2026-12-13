@@ -32,7 +32,10 @@ establish success.
 
 Attempt 8 keeps the founder genotypes and inheritance rules from attempt 6. Each life draws
 new environmental noise from its run-specific life ID, so even founders can express different traits.
-In this pilot only, per-life noise SD is 0.10 instead of 0.25. Inherited mutation SD stays 0.13.
+In this pilot, per-life noise SD is 0.02 and inherited mutation SD is 0.06. The shared
+defaults remain 0.25 and 0.13 respectively. These pilot values target a median Euclidean
+distance near 0.15 between mother and child in expressed five-trait space. They place
+no fixed limit on individual differences. The maternal and adult-mean weights are unchanged.
 The controller derives `v3-2026-12-05-x0.85` from the pinned v3 spec, reducing each pole’s floor
 and multiplier and the total cost cap by the same factor. The cap moves from 4.5 to 3.825.
 For identical coefficients, each personality weight is 85% of its previous value, including
