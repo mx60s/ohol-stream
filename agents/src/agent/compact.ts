@@ -345,7 +345,7 @@ export function compactObservation(text: string, ctx: CompactContext): string {
     }
     if (section === "THINGS NEAR YOU" || section.startsWith("THINGS (")) {
       // a growing plant's timer goes; a fire's, an oven's... stay
-      const timer = / \((?:nearest )?becomes ([^()]+?) (?:in|within) [^()]+\)$/.exec(raw);
+      const timer = / \((?:nearest )?(?:becomes|may become) ([^()]+?) (?:(?:in|within) [^()]+|soon)\)$/.exec(raw);
       out.push(compactPeople(timer && ctx.plantStages?.has(timer[1]) ? raw.slice(0, timer.index) : raw));
       continue;
     }

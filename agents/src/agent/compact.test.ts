@@ -74,6 +74,8 @@ test("OBS_COMPACT: words for heat, age, food and the goal's age; newborns, whole
   // the plant timer as the page without the switch shows it
   const timers = ["== THINGS NEAR YOU ==", "- Milkweed x2: (1, 2) (3, 4) (nearest becomes Flowering Milkweed in less than 1 turn)", "- Fruiting Milkweed: (5, 5) (becomes Milkweed within 8 turns)", "- Unripe Wheat: (7, 7) (becomes Ripe Wheat in about 45 turns)", "- Fire: (6, 6) (becomes Hot Coals in about 20 turns)", "- Hot Coals: (6, 7) (becomes Ashes in about 45 turns)", "- Fresh Grave: (8, 8) (becomes Grave in about 45 turns)", "- Burning Tinder: (9, 9) (gone in 3 turns)"];
   assert.equal(compactObservation(timers.join("\n"), compactContext(PILOT_CLOCK, gd)), "== THINGS NEAR YOU ==\n- Milkweed x2: (1, 2) (3, 4)\n- Fruiting Milkweed: (5, 5)\n- Unripe Wheat: (7, 7)\n" + timers.slice(4).join("\n"));
+  const soon = "== THINGS NEAR YOU ==\n- Milkweed: (1, 2) (may become Flowering Milkweed soon)\n- Fire: (2, 2) (may become Hot Coals soon)";
+  assert.equal(compactObservation(soon, compactContext(PILOT_CLOCK, gd)), soon.replace(" (may become Flowering Milkweed soon)", ""));
   const stages = plantStageNames(gd);
   for (const n of ["Milkweed", "Flowering Milkweed", "Fruiting Milkweed", "Wheat Sprouts", "Unripe Wheat"]) assert.ok(stages.has(n), n);
   for (const n of ["Fire", "Hot Coals", "Large Fast Fire", "Fresh Grave", "Bear Cave", "Rabbit Hole", "Firing Adobe Oven", "Burning Tinder"]) assert.ok(!stages.has(n), n);

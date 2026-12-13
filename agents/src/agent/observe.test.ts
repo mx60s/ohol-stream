@@ -6,7 +6,7 @@ import { FakeGame } from "../game/fakeGame.ts";
 import { trimObservation } from "./trims.ts";
 import { Body } from "../game/body.ts";
 import { EMOTE_NAMES } from "../game/world.ts";
-import { ageText, buildObservation, direction, foodLine, shortTermNote, HISTORY_SHOWN, THOUGHTS_SHOWN } from "./observe.ts";
+import { ageText, buildObservation, decayTimer, direction, foodLine, shortTermNote, HISTORY_SHOWN, THOUGHTS_SHOWN } from "./observe.ts";
 import { turnsFor, turnsForWall, turnsText, turnsTextWall, turnClock, turnsAgo } from "./turns.ts";
 import { buildSystemPrompt, drainSecondsPerPip, newbornWindowSeconds, systemPromptFor } from "./prompt.ts";
 
@@ -450,6 +450,21 @@ test("timers: something already there when first seen gets an upper bound; lasti
   const obs = obsAt(g, Date.now());
   assert.match(obs, /^- Fire: \(3, 0\) \(becomes Hot Coals within 8 turns\)$/m, "60 s at 8 s per turn");
   assert.match(obs, /^- Big Hard Rock: \(0, 3\)$/m);
+});
+
+test("timers: the final turn is uncertain and an expired estimate stays silent", () => {
+  const pilot = turnClock({ turnClock: true, turnGameS: 2.4, timeScale: 0.33 });
+  for (const exact of [true, false]) {
+    const since = { t: 10_000, exact };
+    const end = since.t + 50 * pilot.cycleMs; // Juniper Tinder lasts 120 game seconds
+    for (const now of [end - pilot.cycleMs, end - 1]) {
+      assert.equal(decayTimer(gd, id("Juniper Tinder"), since, now, pilot), "may disappear soon");
+    }
+    for (const now of [end, end + 20 * pilot.cycleMs]) {
+      assert.equal(decayTimer(gd, id("Juniper Tinder"), since, now, pilot), null);
+    }
+    assert.equal(decayTimer(gd, id("Fire"), since, since.t + 24 * pilot.cycleMs, pilot), "may become Hot Coals soon");
+  }
 });
 
 test("timers: a held Leaf keeps the age it had on the ground, and keeps it when dropped", async () => {

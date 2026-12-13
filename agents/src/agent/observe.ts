@@ -12,7 +12,7 @@ import { noFoodNextStep, sayLimit } from "../game/body.ts";
 import { takenList } from "./naming.ts";
 import { NOTE_HEADINGS, yearLabel, type YearLine } from "./memory.ts";
 import { keptLines, type KeptEntry } from "./kept.ts";
-import { turnsAgo, turnsFor, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
+import { realMs, turnsAgo, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
 import { ACTION_CHUNK, layoutV2, RECENT_TURNS } from "./layout.ts";
 import { ageText, playerLabel, PeopleView, type Acquaintances } from "./people.ts";
 import { testTaskLine } from "./tester.ts";
@@ -726,9 +726,12 @@ export function decayTimer(gd: GameData, id: number, since: Since, now: number, 
   const t = id > 0 ? gd.transition(-1, id) : undefined;
   if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S) || t.move !== 0) return null;
   if (t.newTarget > 0 && gd.name(t.newTarget) === gd.name(id)) return null;
-  const left = Math.max(0, t.autoDecaySeconds - Math.max(0, now - since.t) / 1000 / clock.timeScale);
-  const upper = Math.max(1, Math.ceil(turnsFor(left, clock)));
-  const when = since.exact ? `in ${turnsText(left, clock)}` : `within ${upper} turn${upper === 1 ? "" : "s"}`;
+  // A client can lose track of the age of a moved item. Once the estimate
+  // expires, a still-visible item is no longer evidence of an imminent change.
+  const leftMs = realMs(t.autoDecaySeconds, clock) - Math.max(0, now - since.t);
+  if (leftMs <= 0) return null;
+  if (leftMs <= clock.cycleMs) return t.newTarget > 0 ? `may become ${gd.name(t.newTarget)} soon` : "may disappear soon";
+  const when = since.exact ? `in ${turnsTextWall(leftMs / 1000, clock)}` : `within ${Math.ceil(leftMs / clock.cycleMs)} turns`;
   return t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)} ${when}` : `gone ${when}`;
 }
 

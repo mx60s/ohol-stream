@@ -70,6 +70,21 @@ test("a first sighting gives an upper bound; an observed stage change counts dow
   assert.match(traceCraftingScene(held), /Ember Leaf in your hands becomes Leaf within/);
 });
 
+test("expired hand and recipe timers leave both slots available for visible live timers", () => {
+  const { c, advance } = scene("Juniper Tinder", [[1, 0, "Burning Tinder"]]);
+  advance(120);
+  // No server update for either old item. The new stages still need their timers.
+  for (const [x, name] of [[2, "Milkweed"], [3, "Fire"]] as const) {
+    c.w.handle({ type: "MX", changes: [{ x, y: 0, floor: 0, obj: { id: id(name), contained: [] }, responsibleId: -1 }] });
+  }
+  for (const recipe of [undefined, search(gd, "Fire")]) {
+    const help = traceCraftingScene(c, recipe);
+    assert.match(help, /^Milkweed at \(2, 0\) becomes Flowering Milkweed/m);
+    assert.match(help, /^Fire at \(3, 0\) becomes Hot Coals/m);
+    assert.doesNotMatch(help, /^(?:Juniper Tinder in your hands|Burning Tinder at)/m);
+  }
+});
+
 test("the two shortest-lived recipe materials remain visible among unrelated closer timers", () => {
   const { c } = scene("Leaf", [[0, 1, "Unripe Wheat"], [0, 2, "Fresh Grave"], [5, 0, "Burning Tinder"], [6, 0, "Ember Shaft"]]);
   const withRecipe = traceCraftingScene(c, search(gd, "Fire"));
