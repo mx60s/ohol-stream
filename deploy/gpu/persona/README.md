@@ -11,8 +11,9 @@ The ordinary student runs on the original pilot host. The separate
 Set `EXPECTED_PERSONA_MACHINE_ID` to the assigned ID before booting it.
 Each colony needs its own world volume, inference host and watchdog.
 
-Review each colony 30 minutes after its own game ledger starts. The baseline
-has a 60-minute limit and the personality pilot has a 90-minute limit.
+Review each colony 30 minutes after its own game ledger starts. Baseline
+attempts from 7 onward have a 120-minute limit, measured from that start.
+The personality pilot retains its 90-minute limit.
 Verify fire from actual world changes. Plans, speech and tools do not
 establish success.
 

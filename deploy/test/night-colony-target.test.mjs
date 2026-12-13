@@ -62,22 +62,33 @@ test('the crafting pilot inherits the two-hour hunger experiment with a fresh wo
     assert.equal(nightSettings(nightColony(key,attempt)).TRACE_CRAFTING_HELP,undefined);
 });
 
-test('all new student IDs inherit the same settings and leave room for launch and shutdown',async()=>{
+test('archived student worlds keep their original time limits',()=>{
+  const baseline = attempt => nightColony('sentence-student',attempt).playMinutes;
+  assert.deepEqual(['4','5','6'].map(baseline),[180,60,60]);
+  assert.equal(nightColony('sentence-student','6','persona').playMinutes,90);
+});
+
+test('baseline 7 and later have two hours from game start with room for launch and shutdown',async()=>{
   const {launchDeadline}=await import('../study/teacher-pilot.mjs');
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
-  for (const attempt of ['4','5','9','10','99']) {
+  for (const attempt of ['7','8','10','99']) {
     const c=nightColony('sentence-student',attempt), s=nightSettings(c);
-    assert.equal(c.playMinutes,60);
+    assert.equal(c.playMinutes,120);
+    assert.equal(c.persona,undefined);
+    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,90);
+    assert.equal(nightColony('sentence-teacher',attempt).playMinutes,undefined);
     assert.ok(c.root.endsWith('-attempt-'+attempt));
     verifyStudent(s);
     for (const k of ['LLM_VISIBLE_SIDE_REPLIES','LLM_VISIBLE_MEMORY_REPLIES','LLM_SIDE_MODEL','THINK_TURN','TRACE_HUNGER_ASSIST','TRACE_CRAFTING_HELP','OHOL_SETTING_mtsBirthCooldownTaperSeconds'])
       assert.throws(()=>verifyStudent({...s,[k]:'bad'}),new RegExp(k));
     assert.deepEqual([s.THINK_MAX_MODEL_LEN,s.THINK_TURNS,s.THINK_TOKENS,s.THINK_ANSWER_TOKENS],['24576','6','1400','500']);
     assert.deepEqual([s.EARLY_MAX_BABIES,s.EARLY_MAX_GENERATIONS,s.OHOL_SETTING_mtsBirthCooldownTaperSeconds],['3','3','80']);
-    const begin=12345, game=begin+300_000, end=launchDeadline(begin,begin+105*60000,c.playMinutes);
+    const begin=12345, game=begin+300_000, end=launchDeadline(begin,begin+132*60000,c.playMinutes);
+    assert.equal(end,begin+130*60000);
     const deadline=playDeadline(end,game,c.playMinutes);
-    assert.equal(deadline,game+60*60000);
+    assert.equal(deadline,game+120*60000);
     assert.equal(stopReason({now:game+30*60000,deadline}),null);
+    assert.equal(stopReason({now:game+60*60000,deadline}),null);
     assert.equal(stopReason({now:deadline-1,deadline}),null);
     assert.equal(stopReason({now:deadline,deadline}),'time-limit');
     assert.equal(launchDeadline(begin,begin+120000,c.playMinutes),begin);

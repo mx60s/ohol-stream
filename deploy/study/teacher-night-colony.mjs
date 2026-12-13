@@ -27,6 +27,9 @@ export function verifyStudent(settings, persona = false) {
     throw Error('Student birth settings disagree with the native server');
 }
 
+// Keep old baseline limits when opening archived worlds. New attempts use the current profile.
+const historicalBaselineMinutes = {4:180,5:60,6:60};
+
 const collections = {
   'sentence-teacher': { id:'pilot-qwen397b-teacher-sentence-20261212', name:'397B teacher', model:'qwen397b-matched', modelName:'Qwen3.5-397B-A17B', side:'qwen397b-matched' },
   'sentence-student': { id:'pilot-qwen32b-adapter-sentence-20261212', name:'32B student', model:'qwen32b-night-adapter', modelName:'Qwen3-32B with the teacher-trace adapter', side:'base' },
@@ -46,7 +49,7 @@ export function nightColony(key, attempt = '1', variant = 'baseline') {
       playMinutes:profile.persona.playMinutes,craftingHelp:true};
     return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentSettings,
       model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
-      playMinutes:profile.playMinutes,craftingHelp:true};
+      playMinutes:historicalBaselineMinutes[attempt] ?? profile.playMinutes,craftingHelp:true};
   }
   // Preserve historical identities for the phone archive.
   const timedStudent = key === 'sentence-student' && Number(attempt) >= 2;
