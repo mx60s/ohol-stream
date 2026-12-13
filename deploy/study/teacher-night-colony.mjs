@@ -7,7 +7,7 @@ const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json'
 // another treatment or cause an archived world to be resumed.
 export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior}) {
   const allowed = new Set(['off','reflect','pivot','actions','actions_reflect','outcomes','temp','think128']);
-  if (typeof id !== 'string' || !/^1[1-3]$/.test(id) || playMinutes !== 30 ||
+  if (typeof id !== 'string' || !/^1[1-4]$/.test(id) || playMinutes !== 30 ||
       settings?.TRACE_LOOP_COMPRESSION !== '0' || !allowed.has(settings.TRACE_LOOP_INTERVENTION) ||
       !prior || typeof prior !== 'object' || Array.isArray(prior) || Object.keys(prior).length !== Number(id)-11)
     throw Error('Invalid baseline intervention pin');

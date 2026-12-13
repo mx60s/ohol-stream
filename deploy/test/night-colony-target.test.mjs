@@ -171,7 +171,11 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   }
   const future={...profile,baselineAttempt:'13',priorInterventions:{11:'off',12:'actions'}};
   assert.equal(checkBaselinePin(future),'13');
-  for (const override of [{baselineAttempt:'9'},{baselineAttempt:13},{baselineAttempt:'14'},
+  assert.equal(baselineAttempt,'14');
+  assert.deepEqual(profile.priorInterventions,{'11':'actions','12':'actions','13':'actions'});
+  assert.equal(profile.settings.TRACE_LOOP_INTERVENTION,'actions');
+  assert.equal(profile.playMinutes,30);
+  for (const override of [{baselineAttempt:'9'},{baselineAttempt:14},{baselineAttempt:'15'},
     {priorInterventions:{11:'off'}},{priorInterventions:{11:'off',13:'actions'}},
     {priorInterventions:{11:'off',12:'other'}},{playMinutes:60},
     {settings:{...profile.settings,TRACE_LOOP_COMPRESSION:'1'}},
@@ -202,7 +206,7 @@ test('only the selected baseline can launch on its dedicated machine', async () 
   const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398'};
   const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd'};
   const main = nightColony('sentence-student',baselineAttempt);
-  for (const id of ['6','7','8','9','10','11','12','13','14','19','99']) {
+  for (const id of ['6','7','8','9','10','11','12','13','14','15','19','99']) {
     for (const variant of ['baseline','persona']) {
       const c=nightColony('sentence-student',id,variant);
       assert.equal(pilotHostMatches(baseline,c),id===baselineAttempt && variant==='baseline');
