@@ -114,20 +114,25 @@ function heldChange(w: World, gd: GameData, seen: Seen): string {
   return `(your ${gd.name(seen.held)} had become ${gd.name(now)}) `;
 }
 
+/** Check the tile originally resolved, even if another copy is now closer. */
+export function tileStaleness(w: World, gd: GameData, x: number, y: number, was: number): { skip: boolean; text: string } | null {
+  const cell = w.cell(x, y);
+  const now = cell?.obj.id ?? 0;
+  if (gd.base(was) === gd.base(now) || (cell?.by != null && cell.by === w.selfId)) return null;
+  if (!was) return null; // was empty: nothing the model could have meant there changed
+  if (now && decaysInto(gd, was, now)) return { skip: false, text: `(the ${gd.name(was)} at (${x},${y}) had become ${gd.name(now)}) ` };
+  const text = now
+    ? `the ${gd.name(was)} at (${x},${y}) changed since you looked: it is now ${gd.name(now)}; you did nothing`
+    : `the ${gd.name(was)} at (${x},${y}) is gone since you looked; you did nothing`;
+  return { skip: true, text };
+}
+
 function targetStaleness(w: World, gd: GameData, seen: Seen, a: Action): { skip: boolean; text: string } | null {
   if (TILE_ACTIONS.has(a.type) && Number.isFinite(a.x) && Number.isFinite(a.y)) {
     const x = Math.round(a.x!), y = Math.round(a.y!);
     const was = seen.tiles.get(`${x},${y}`);
     if (was === undefined) return null;
-    const cell = w.cell(x, y);
-    const now = cell?.obj.id ?? 0;
-    if (gd.base(was) === gd.base(now) || (cell?.by != null && cell.by === w.selfId)) return null;
-    if (!was) return null; // was empty: nothing the model could have meant there changed
-    if (now && decaysInto(gd, was, now)) return { skip: false, text: `(the ${gd.name(was)} at (${x},${y}) had become ${gd.name(now)}) ` };
-    const text = now
-      ? `the ${gd.name(was)} at (${x},${y}) changed since you looked: it is now ${gd.name(now)}; you did nothing`
-      : `the ${gd.name(was)} at (${x},${y}) is gone since you looked; you did nothing`;
-    return { skip: true, text };
+    return tileStaleness(w, gd, x, y, was);
   }
   if ((a.type === "pick_up_baby" || a.type === "feed") && a.person) {
     const was = seen.people.get(a.person);

@@ -33,7 +33,7 @@ import { firstNameKey, mergeSurnames, namingMissNote, namingSayAfterStep, review
 import { parseReply, parseExclusiveReply, parseRemember, parseForget, checkActions, checkExclusiveAction, sanitizeAction, ONE_ACTION_TEXT, type Action } from "./reply.ts";
 import { parseIssue } from "./tester.ts";
 import { cutDecision, type CutHealth } from "./thinkcut.ts";
-import { stepFailed, stepLabel, seenSnapshot, staleness, type Seen } from "./steps.ts";
+import { stepFailed, stepLabel, seenSnapshot, staleness, tileStaleness, type Seen } from "./steps.ts";
 import { dangerKeysNear, snapshot, bodyEvents, speechEvent, deathEvent, birthEvent, dangerEvents, posseEvent, fightNoticeEvent, othersWoundEvents, type DangerAlerts, type Salient, type BodySnapshot } from "./salience.ts";
 import { turnClock, realMs, turnsAgo } from "./turns.ts";
 import { CraftPlanner, craftBudgetMs, runCraft } from "../game/craft.ts";
@@ -2479,9 +2479,14 @@ export class Agent implements TurnAgent<TurnPlan> {
         const x = Math.round(a.x!), y = Math.round(a.y!);
         const st = w.objAt(x, y);
         const o = this.gd.get(st.id);
+        // A name resolves once, before walking. Recheck that tile at the gameplay write.
+        const checkTarget = a.target ? () => {
+          const change = tileStaleness(w, this.gd, x, y, st.id);
+          return change?.skip ? change.text : null;
+        } : undefined;
         // empty hands on a container with something in it: the top item comes out
-        if (me.held.id === 0 && o && o.numSlots > 0 && st.contained.length > 0) return await b.takeOut(x, y);
-        return null;
+        if (me.held.id === 0 && o && o.numSlots > 0 && st.contained.length > 0) return await b.takeOut(x, y, undefined, checkTarget);
+        return checkTarget ? await b.use(x, y, a.item, checkTarget) : null;
       }
       case "drop": {
         // the target names what she holds (the model often puts it there): a plain drop next to her

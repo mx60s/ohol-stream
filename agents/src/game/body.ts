@@ -450,8 +450,13 @@ export class Body {
   }
 
   /** Send an action and wait for the server to update us or the tile. */
-  private async act(cmd: string, x: number, y: number): Promise<{ before: string; after: string; heldBefore: string; heldAfter: string; cellChanged: boolean }> {
+  private async act(cmd: string, x: number, y: number) {
     await this.actionWindow();
+    return this.actNow(cmd, x, y);
+  }
+
+  /** Caller already entered the action window. No yield between checking the tile and sending. */
+  private async actNow(cmd: string, x: number, y: number) {
     this.syncForce();
     const before = this.tile(x, y);
     const heldBefore = this.heldName();
@@ -539,7 +544,7 @@ export class Body {
   }
 
   /** Use held item (or bare hand) on target tile; also picks things up. `item`: a thing inside a container there (USE x y id i). */
-  async use(x: number, y: number, item?: string): Promise<string> {
+  async use(x: number, y: number, item?: string, checkTarget?: () => string | null): Promise<string> {
     const far = this.tooFar("use", x, y);
     if (far) return far;
     if (item) {
@@ -557,21 +562,27 @@ export class Body {
       if (blocked) return `use at (${x},${y}): ${blocked}`;
       const heldId = this.world.self?.held.id ?? 0;
       if (heldId < 0) return `use at (${x},${y}): nothing happened (your arms are full: you're carrying ${this.babyName(-heldId)}; put the baby down first)`;
-      const r = await this.act(`USE ${x} ${y} ${stack.id} ${i}`, x, y);
+      await this.actionWindow();
+      const changed = checkTarget?.();
+      if (changed) return changed;
+      const r = await this.actNow(`USE ${x} ${y} ${stack.id} ${i}`, x, y);
       if (Body.unchanged(r)) this.noteNoop({ kind: "use", x, y, held: heldId, target: stack.id });
       // "use: tile ... -> ..." like any use (inventions.ts and director.ts read products from it)
       return this.summarize("use", x, y, r);
     }
     const a = await this.approach(x, y);
     if (a !== "arrived") return `couldn't reach (${x},${y}): ${a}`;
-    const cell = this.world.cell(x, y);
-    const target = cell?.obj.id ?? 0;
     const heldId = this.world.self?.held.id ?? 0;
     const blocked = this.conditionBlock();
     if (blocked) return `use at (${x},${y}): ${blocked}`;
     // arms full with a baby: the server ignores the click; a human sees the baby in their arms
     if (heldId < 0) return `use at (${x},${y}): nothing happened (your arms are full: you're carrying ${this.babyName(-heldId)}; put the baby down first)`;
-    const r = await this.act(`USE ${x} ${y}${target > 0 ? " " + target : ""}`, x, y);
+    await this.actionWindow();
+    const changed = checkTarget?.();
+    if (changed) return changed;
+    const cell = this.world.cell(x, y);
+    const target = cell?.obj.id ?? 0;
+    const r = await this.actNow(`USE ${x} ${y}${target > 0 ? " " + target : ""}`, x, y);
     if (Body.unchanged(r)) this.noteNoop({ kind: "use", x, y, held: heldId, target });
     const out = this.summarize("use", x, y, r);
     // the age rule for picking things up (objects' minPickupAge) is visible in the client as a failed grab
@@ -791,7 +802,7 @@ export class Body {
     return this.resultHints && o && !o.permanent ? `; to pick it up, "use" it with empty hands` : "";
   }
 
-  async takeOut(x: number, y: number, item?: string): Promise<string> {
+  async takeOut(x: number, y: number, item?: string, checkTarget?: () => string | null): Promise<string> {
     const far = this.tooFar("take out", x, y);
     if (far) return far;
     const person = this.personInsteadOfItem(x, y);
@@ -806,10 +817,13 @@ export class Body {
     }
     const a = await this.approach(x, y);
     if (a !== "arrived") return `couldn't reach (${x},${y}): ${a}`;
+    await this.actionWindow();
+    const changed = checkTarget?.();
+    if (changed) return changed;
     const heldId = this.world.self?.held.id ?? 0;
     const stack = this.world.objAt(x, y);
     const there = stack.id;
-    const r = await this.act(`REMV ${x} ${y} ${slot}`, x, y);
+    const r = await this.actNow(`REMV ${x} ${y} ${slot}`, x, y);
     if (Body.unchanged(r)) this.noteNoop({ kind: "take_out", x, y, held: heldId, target: there });
     const out = this.summarize("take out", x, y, r);
     if (!/nothing happened$/.test(out)) return out;

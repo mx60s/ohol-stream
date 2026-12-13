@@ -9,6 +9,8 @@ import { GameData } from "../game/gameData.ts";
 import { FakeGame } from "../game/fakeGame.ts";
 import { Body } from "../game/body.ts";
 import { Agent, type AgentHooks } from "./agent.ts";
+import { emptyTrace } from "./trace.ts";
+import { resultText } from "./traceview.ts";
 import type { Config } from "../config.ts";
 import type { Llm, LlmResult, ChatMessage } from "./llm.ts";
 import type { EventLog } from "../events.ts";
@@ -250,6 +252,60 @@ function changeTile(g: FakeGame, x: number, y: number, objId: number, by = -1) {
   g.setTile(x, y, objId);
   g.world.handle({ type: "MX", changes: [{ x, y, floor: 0, obj: { id: objId, contained: [] }, responsibleId: by }] });
 }
+
+function namedUse(held: string, target: string, distance = 4) {
+  const g = new FakeGame(gd);
+  g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: held ? id(held) : 0, female: true });
+  g.setTile(distance, 0, id(target));
+  g.start();
+  const { A, seen } = agentFor(g, [], { traceFormat: true });
+  A.trace = emptyTrace();
+  const body: Body = A.body;
+  return { g, body, seen, use: () => A.execute({ type: "use", target }) as Promise<string> };
+}
+
+test("named use cannot act on the replacement after walking, or redirect to another copy", async () => {
+  // Baseline r859: a second sharp stone aimed at a long shaft turned the replacement short shaft into stakes.
+  for (const held of ["Sharp Stone", "Fire Bow Drill"]) {
+    const { g, body, seen, use } = namedUse(held, "Long Straight Shaft");
+    changeTile(g, 6, 0, id("Long Straight Shaft"));
+    body.onWalk = () => changeTile(g, 4, 0, id("Short Shaft"), 7);
+    const result = await use();
+    assert.match(resultText("use", result, {}), /Long Straight Shaft .*changed by the time you acted: it is now Short Shaft/);
+    assert.equal(g.tile(4, 0), id("Short Shaft"));
+    assert.equal(g.tile(6, 0), id("Long Straight Shaft"));
+    assert.equal(g.sent.some(c => c.startsWith("USE ")), false);
+    assert.equal(body.lastNoop, null);
+    assert.equal(seen.length, 0);
+  }
+});
+
+test("named use checks at the write window, including a container that disappeared", async () => {
+  for (const target of ["Stone", "Basket"]) {
+    const { g, body, use } = namedUse("", target, 1);
+    if (target === "Basket") g.world.handle({ type: "MX", changes: [
+      { x: 1, y: 0, floor: 0, obj: { id: id(target), contained: [{id: id("Stone"), sub: []}] }, responsibleId: 7 },
+    ] });
+    body.actionWindow = async () => changeTile(g, 1, 0, 0, 7);
+    assert.match(await use(), /is gone since you looked/);
+    assert.equal(g.sent.some(c => /^(USE|REMV) /.test(c)), false);
+  }
+});
+
+test("named use permits the same target, another use count and a natural next stage", async () => {
+  const bush = id("Wild Gooseberry Bush");
+  for (const [held, target, next] of [
+    ["Sharp Stone", "Straight Branch", id("Straight Branch")],
+    ["", "Wild Gooseberry Bush", gd.transition(0, bush)!.newTarget],
+    ["Kindling", "Smoldering Tinder", id("Burning Tinder")],
+  ] as const) {
+    const { g, body, use } = namedUse(held, target, 1);
+    body.actionWindow = async () => changeTile(g, 1, 0, next, 7);
+    const result = await use();
+    assert.equal(g.sent.filter(c => c === `USE 1 0 ${next}`).length, 1, result);
+    assert.match(result, /^use: /);
+  }
+});
 
 test("staleness: a target that changed while the model was thinking is not acted on, and the model is told", async () => {
   const g = camp();
