@@ -133,6 +133,66 @@ test("a baby is told it is hungry each time its food drops to 2 or lower, and a 
   assert.deepEqual(due(0, 1), ["You are starving: 0 of 5. Cry F so someone feeds you."]);
 });
 
+test("a man who picks up a child gets a factual nursing result once in the next model message", async () => {
+  const R = lena([call("pick_up_baby", { person: "the baby girl with the blue milkweed" }), call("look"), call("look")], {
+    players: [{ id: 1, x: 0, y: 0, age: 24, held: 0, female: false }, { id: 3, x: 0, y: 0, age: 1, held: 0, female: true }],
+    names: [[1, "ETHAN SIRGO"], [3, "LENA III KRETZSCHMER"]],
+  });
+  await R.until(() => R.calls.length >= 3);
+  assert.match(body(R, 1), /You picked up the baby girl with the blue milkweed\.[\s\S]*You cannot nurse this baby\. Their food still drains in your arms/);
+  assert.match(body(R, 1), /Set them down beside a woman who can nurse/);
+  assert.doesNotMatch(body(R, 2), /You cannot nurse this baby/);
+  assert.ok(R.A.trace.mem.nursing, "the accepted observation records the pair");
+});
+
+test("both sides learn when nursing changes while held, including weaning, a birthday, release and reload", () => {
+  const R = lena([]), w = R.game.world, adult = w.self!, child = w.players.get(3)!;
+  adult.held.id = -child.id;
+  adult.ageRate = child.ageRate = 0;
+  const input = { newLife: false, alerts: [], heard: [], foreign: () => false, assignedSurnames: true };
+  let mem = emptyMemory();
+  const message = () => {
+    const due = noticesDue(ctx(R), mem, input);
+    mem.nursing = due.nursing;
+    return due.notices.map(n => n.text).filter(t => /food (?:does not|still) drain/.test(t)).join(" ");
+  };
+  adult.age = 40;
+  child.age = 2.99;
+  assert.match(message(), /baby's food does not drain/);
+  assert.equal(message(), "");
+  adult.age = 40.01;
+  assert.match(message(), /cannot nurse this baby/);
+  child.age = 3;
+  assert.match(message(), /Set them down near food so they can eat/);
+  const saved = emptyTrace();
+  saved.mem = mem;
+  mem = readTrace(JSON.parse(JSON.stringify(saved)))!.mem;
+  assert.equal(message(), "");
+  adult.held.id = 0;
+  assert.equal(message(), "");
+  adult.held.id = -child.id;
+  assert.match(message(), /cannot nurse this child/);
+
+  w.selfId = child.id;
+  mem = emptyMemory();
+  assert.match(message(), /Your food still drains in their arms\. You can jump down and eat/);
+  adult.age = 14;
+  assert.match(message(), /Your food does not drain while she holds you/);
+  adult.age = 13.99;
+  child.age = 2;
+  assert.match(message(), /Your food still drains in their arms\. Cry F when hungry/);
+  adult.female = false;
+  adult.age = 24;
+  assert.equal(message(), "", "a change with the same feeding capability adds no chatter");
+});
+
+test("a nursing woman picking up a four-year-old sees both the refill and the child's ability to self-feed", async () => {
+  const R = lena([call("pick_up_baby", { person: "LENA II" }), call("look")]);
+  await R.until(() => R.calls.length >= 2);
+  assert.match(body(R, 1), /picked up LENA II\. She fed and is full now\./);
+  assert.match(body(R, 1), /This child's food does not drain in your arms\. At 3 a child can also eat independently once set down/);
+});
+
 test("hunger assist reaches the first, incremental and compacted requests until the player eats", async () => {
   const R = lena([call("look"), call("look"), call("look"), call("look"), call("eat"), call("look")], {
     food: 5, over: { traceHungerAssist: true, traceTurnsMax: 2, traceTurnsKeep: 1 },

@@ -1979,7 +1979,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // the year-line writer's transcript has what she was told
     for (const n of d.notices) this.mem.notice(n.text);
     this.traceNotices = [];
-    Object.assign(tr.mem, { view: d.keys, age: d.due.age, cap: d.due.cap, heat: d.due.heat, births: d.due.births, kids: d.due.kids, food: d.due.food, cry: d.babies.cry, ground: d.babies.ground });
+    Object.assign(tr.mem, { view: d.keys, age: d.due.age, cap: d.due.cap, heat: d.due.heat, births: d.due.births, kids: d.due.kids, food: d.due.food, nursing: d.due.nursing, cry: d.babies.cry, ground: d.babies.ground });
     // the kinds of thing she has now been told of; after a cut (for the turn cap or for the token budget) the window
     // starts again from its opening's look
     tr.mem.kinds = cut || this.traceBudgetCut ? d.kinds : [...new Set([...tr.mem.kinds, ...d.kinds])].slice(-400);

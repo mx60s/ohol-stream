@@ -245,7 +245,7 @@ test("results read as plain sentences: the walk, what changed, and refusals as '
   assert.equal(NOTICE.birthday(7, true), "You are now 7.");
   assert.equal(NOTICE.birthday(14, true), "You are now 14, and can give birth to children.");
   assert.equal(NOTICE.birthday(14, false), "You are now 14.");
-  assert.equal(NOTICE.birthday(40, true), "You are now 40. You can no longer give birth or nurse a baby.");
+  assert.equal(NOTICE.birthday(40, true), "You are now 40. After this birthday you can no longer give birth or nurse a baby.");
   assert.equal(NOTICE.birthday(40, false), "You are now 40.");
 });
 
@@ -442,7 +442,7 @@ test("a scripted life: the opening, each result, the closing line on every messa
   assert.match(body(R, 4), /^You put the Sharp Stone down at \(\d+, -\d+\)\.\n\nHands: empty\./);
   assert.doesNotMatch(body(R, 4), /Now in view/, "a thing she put down herself is not new in view");
   // the baby: picked up by her own name (LENA II's name begins the same way), the carrying notice once, then set down
-  assert.match(body(R, 5), /^You walked \d+ tiles to \(\d+, -?\d+\) and picked up LENA III\. She was hungry and fed, and is full now\..* The pick-up cost you 1 food\.\nYour arms are full while you carry her\. Put her down to pick up or use anything else\. You will remember this\.\n(Now in view: .*\n)?\nHands: LENA III \(your baby\)\. Food: 16 of 20\./);
+  assert.match(body(R, 5), /^You walked \d+ tiles to \(\d+, -?\d+\) and picked up LENA III\. She was hungry and fed, and is full now\..* The pick-up cost you 1 food\.\nYour arms are full while you carry her\. Put her down to pick up or use anything else\. You will remember this\.\nThis baby's food does not drain while you hold them\.\n(Now in view: .*\n)?\nHands: LENA III \(your baby\)\. Food: 16 of 20\./);
   assert.match(body(R, 6), /^You set LENA III down at \(\d+, -?\d+\)\.\n\nHands: empty\./);
   assert.equal(body(R, 7), "Nothing happened: your hands are already empty.\n\nHands: empty. Food: 16 of 20. Heat: very cold.");
   // look: the whole picture again, and nothing "new in view" after it

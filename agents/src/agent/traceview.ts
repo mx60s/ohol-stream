@@ -217,6 +217,34 @@ export function babyHungry(c: ViewCtx, p: Player): boolean | null {
   return f ? f.food <= BABY_FEEDING_LEVEL : null;
 }
 
+/** A BABY pickup and continued holding have different feeding rules. Report the actual pair when it changes. */
+function nursingWhileHeld(c: ViewCtx, previous: string | null): { state: string | null; text?: string } {
+  const w = c.w, me = w.self!;
+  if (!c.resultHints) return { state: null };
+  const carrying = me.held.id < 0;
+  const carrier = carrying ? me : w.carrierOf(me);
+  const child = carrying ? w.players.get(-me.held.id) : me;
+  if (!child || !carrier || carrier.female == null) return { state: null };
+
+  const nursing = nurses(w, carrier), canEat = w.currentAge(child) >= 3;
+  const state = [carrier.id, child.id, nursing, canEat].join(":");
+  if (state === previous) return { state };
+  if (carrying) {
+    if (nursing) return { state, text: canEat
+      ? "This child's food does not drain in your arms. At 3 a child can also eat independently once set down."
+      : "This baby's food does not drain while you hold them." };
+    return { state, text: canEat
+      ? "You cannot nurse this child. Their food still drains in your arms. Set them down near food so they can eat."
+      : "You cannot nurse this baby. Their food still drains in your arms. Set them down beside a woman who can nurse so she can pick them up, or give the hungry baby food after setting them down." };
+  }
+  if (nursing) return { state, text: canEat
+    ? "Your food does not drain while she holds you. You can jump down and eat independently."
+    : "Your food does not drain while this woman holds you." };
+  return { state, text: canEat
+    ? "This person cannot nurse you. Your food still drains in their arms. You can jump down and eat."
+    : "This person cannot nurse you. Your food still drains in their arms. Cry F when hungry so someone can feed you." };
+}
+
 /** a sound a baby makes for food: "F", "FF", "FE", "FEE", "FEED", "FOOD" */
 export function isFoodCry(text: string): boolean {
   return /^(F+E*D?|FOOD)[.!?]*$/i.test(text.trim());
@@ -1120,7 +1148,7 @@ export const NOTICE = {
         : age === 10 ? "You are now 10. You walk at full speed, and you can carry a baby."
           : age === 14 && female ? "You are now 14, and can give birth to children."
             // server.cpp isFertileAge: a woman while her age is 14 to 40, for giving birth and for nursing a held baby
-            : age === 40 && female ? "You are now 40. You can no longer give birth or nurse a baby."
+            : age === 40 && female ? "You are now 40. After this birthday you can no longer give birth or nurse a baby."
               : age === 55 ? `You are now 55. ${OLD_AGE_NOTICE}`
               : `You are now ${age}.`,
   firstBirth: (girl: boolean | null) => {
@@ -1421,12 +1449,14 @@ export interface TraceMemory {
   speech: number | null;
   /** her food at her last message (a baby is told it is hungry each time its food drops); null = not seen yet */
   food: number | null;
+  /** Last observed carrier, child and their feeding capabilities; null when on the ground. */
+  nursing: string | null;
   /** what she has been told about hungry babies (babyLines) */
   cry: Record<string, number>;
   ground: Record<string, number>;
 }
 
-export const emptyMemory = (): TraceMemory => ({ told: [], learned: [], places: {}, people: {}, held: [], lookups: {}, view: null, kinds: [], age: null, cap: null, heat: null, births: 0, kids: null, speech: null, food: null, cry: {}, ground: {} });
+export const emptyMemory = (): TraceMemory => ({ told: [], learned: [], places: {}, people: {}, held: [], lookups: {}, view: null, kinds: [], age: null, cap: null, heat: null, births: 0, kids: null, speech: null, food: null, nursing: null, cry: {}, ground: {} });
 
 /** a saved memory read back (anything missing or of the wrong shape starts empty) */
 export function readMemory(v: unknown): TraceMemory {
@@ -1444,6 +1474,7 @@ export function readMemory(v: unknown): TraceMemory {
   for (const k of ["age", "cap", "heat", "food"] as const) if (typeof o[k] === "number") m[k] = o[k] as number;
   for (const k of ["cry", "ground"] as const) if (o[k] && typeof o[k] === "object") m[k] = Object.fromEntries(Object.entries(o[k] as object).filter(([, v]) => typeof v === "number")) as Record<string, number>;
   if (typeof o.births === "number") m.births = o.births;
+  if (typeof o.nursing === "string") m.nursing = o.nursing;
   if (typeof o.speech === "number") m.speech = o.speech;
   if (Array.isArray(o.kids)) m.kids = o.kids.filter((x): x is number => typeof x === "number");
   return m;
@@ -1480,7 +1511,7 @@ const FOOD_ALERT = /^(your food fell to half|your food fell to a quarter|you are
  * The notices due with this message (docs/trace-format.md section 4), from what changed since her last one. Nothing is
  * marked as told here: the caller does that (tellNotices) once the model has answered the message.
  */
-export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { notices: Notice[]; skip: RegExp | null; age: number; cap: number; heat: number; births: number; kids: number[]; food: number } {
+export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { notices: Notice[]; skip: RegExp | null; age: number; cap: number; heat: number; births: number; kids: number[]; food: number; nursing: string | null } {
   const w = c.w, me = w.self!;
   const out: Notice[] = [];
   const told = (k: string) => mem.told.includes(k);
@@ -1572,6 +1603,8 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
     else if (food <= Math.floor(fcap * 0.5)) out.push({ key: "", text: NOTICE.hungry(food, fcap, false) });
   }
   if (me.held.id < 0 && !told("carrying")) out.push({ key: "carrying", text: NOTICE.carrying(w.players.get(-me.held.id)?.female ?? null), learn: "carrying" });
+  const care = nursingWhileHeld(c, mem.nursing);
+  if (care.text) out.push({ key: "", text: care.text });
   if (me.held.id > 0) {
     const o = c.gd.get(me.held.id);
     // a real weapon: deadly, and not a thing that only stings at once (a Snowball is "+noWait")
@@ -1584,7 +1617,7 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
   }
   // the birth alert is never told in its own words: the notice above is the telling, and where there is none there was no birth
   const skip = hungry ? new RegExp(`${BIRTH_ALERT.source}|${FOOD_ALERT.source}`) : BIRTH_ALERT;
-  return { notices: out, skip, age, cap: capNow, heat, births, kids, food };
+  return { notices: out, skip, age, cap: capNow, heat, births, kids, food, nursing: care.state };
 }
 
 /** said after a notice that is kept for recall, so she knows it was saved for her; after the last of several */
