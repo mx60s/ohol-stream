@@ -1292,7 +1292,7 @@ export class Body {
     this.send("JUMP 0 0");
     // server.cpp: a baby under 1 can't wriggle out of its own mother's arms (it only wiggles)
     if (me && carrier && this.world.currentAge(me) < 1 && me.ancestors[0] === carrier.id) return "wiggled, but a baby under 1 can't get out of its mother's arms";
-    // JUMP is sent without waiting for an acknowledgement. The carrier update reports any release.
+    // JUMP is sent without waiting for an acknowledgement. A later player update confirms release.
     return "tried to wriggle out of their arms";
   }
 

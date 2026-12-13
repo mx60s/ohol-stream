@@ -29,7 +29,10 @@ class Tests(unittest.TestCase):
     def test_scaling_pins(self):
         profile = json.loads((stage.HERE.parents[1]/'study/teacher-student-profile.json').read_text())
         settings = profile['persona']['settings']
-        self.assertEqual(profile['persona']['playMinutes'],60)
+        self.assertEqual(profile['persona']['playMinutes'],30)
+        self.assertEqual(profile['baselineAttempt'],'14')
+        self.assertEqual(profile['priorInterventions'],{'11':'actions','12':'actions','13':'actions'})
+        self.assertEqual(profile['settings']['TRACE_LOOP_INTERVENTION'],'actions')
         self.assertEqual(profile['playMinutes'],30)
         self.assertEqual(profile['settings']['TRACE_LOOP_COMPRESSION'],'0')
         self.assertNotIn('TRACE_LOOP_INTERVENTION',settings)

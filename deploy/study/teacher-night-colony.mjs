@@ -3,8 +3,7 @@ import path from 'node:path';
 
 // The final layer for new student runs. The same file is read by the GPU and archive tools.
 const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
-// A deployment names exactly one baseline. Environment overrides cannot select
-// another treatment or cause an archived world to be resumed.
+// The paired baseline is an immutable reference. Launch authority is checked in teacher-pilot.
 export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior}) {
   const allowed = new Set(['off','reflect','pivot','actions','actions_reflect','outcomes','temp','think128']);
   if (typeof id !== 'string' || !/^1[1-4]$/.test(id) || playMinutes !== 30 ||
@@ -25,7 +24,7 @@ for (const [attempt,arm] of Object.entries(profile.priorInterventions))
 const previousStudent = Object.freeze(Object.fromEntries(
   Object.entries(studentSettings).filter(([key])=>key!=='TRACE_LOOP_COMPRESSION' && key!=='TRACE_LOOP_INTERVENTION')));
 const compressedStudent = Object.freeze({...previousStudent,TRACE_LOOP_COMPRESSION:'1'});
-const personaSettings = Object.freeze({...compressedStudent,...profile.persona.settings});
+const personaSettings = Object.freeze({...studentSettings,...profile.persona.settings});
 const previousPersona = Object.freeze({...previousStudent,...profile.persona.settings,
   MIXED_SCALING_VERSION:'v3-2026-12-05-x0.85',
   MIXED_SCALING_SHA256:'98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'});

@@ -47,7 +47,7 @@
     "TRACE_LOOP_INTERVENTION": "actions"
   },
   "persona": {
-    "playMinutes": 60,
+    "playMinutes": 30,
     "settings": {
       "STUDY_ARM": "mixed",
       "TRAIT_NOISE_SD": "0.02",

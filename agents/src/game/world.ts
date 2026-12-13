@@ -745,6 +745,16 @@ export class World {
           this.selfId = m.updates[m.updates.length - 1].id;
         }
         this.firstPU = false;
+        // handleForcedBabyDrop can send just the child. getUpdateRecord never
+        // sets done_moving > 0 while carried (forced alone can mean pickup).
+        // Respect any explicit hand update in the same batch, in either order.
+        for (const carrier of this.players.values()) {
+          const child = -carrier.held.id;
+          if (child <= 0 || !m.updates.some(u => u.id === child && u.x != null && u.y != null && u.doneMovingSeq > 0)) continue;
+          if (m.updates.some(u => u.id === carrier.id)) continue;
+          if (carrier.id !== this.selfId) this.seePlayerUpdate(carrier, { held: EMPTY, justAte: false, lastAteId: 0 }, false, now);
+          carrier.held = EMPTY;
+        }
         for (const u of m.updates) this.applyPU(u, now);
         break;
       }
@@ -1433,7 +1443,7 @@ export class World {
   }
 
   /** another person's update: a baby picked up or put down, a wound, something eaten */
-  private seePlayerUpdate(p: Player, u: PlayerUpdate, isNew: boolean, now: number) {
+  private seePlayerUpdate(p: Player, u: Pick<PlayerUpdate, "held" | "justAte" | "lastAteId">, isNew: boolean, now: number) {
     if (isNew) return;
     const before = p.held.id, after = u.held.id;
     if (before !== after) this.heldBefore.set(p.id, { id: before, t: now });

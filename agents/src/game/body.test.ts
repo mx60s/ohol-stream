@@ -1041,6 +1041,53 @@ const selfPu = (g: FakeGame, over: Record<string, unknown>) => {
   g.world.handle({ type: "PU", updates: [{ id: 2, displayId: 19, facing: 0, action: false, actionTarget: [0, 0], held: { id: 0, contained: [] }, heldOriginValid: false, heldOrigin: [0, 0], heldTransitionSourceId: 0, heat: 0.5, doneMovingSeq: 0, forced: false, x: me.x, y: me.y, age: 4, ageRate: 60, moveSpeed: 3.75, clothing: Array.from({ length: 6 }, () => ({ id: 0, contained: [] })), justAte: false, lastAteId: 0, responsibleId: -1, heldYum: false, heldLearned: false, ...over }] } as never);
 };
 
+test("JUMP: the child's forced update alone releases her, and she can walk without another carrier update", async () => {
+  const { g, body } = childAndMother(true);
+  assert.match(body.jump(), /tried to wriggle/);
+  assert.equal(g.world.carrierOf(g.world.self!)?.id, 1, "sending is not confirmation");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(g.world.carrierOf(g.world.self!), undefined);
+  assert.equal(g.world.players.get(1)!.held.id, 0);
+  assert.match(body.jump(), /aren't being held/);
+  assert.deepEqual(g.sent, ["JUMP 0 0"]);
+  assert.equal(await body.walkTo([[3, 0]]), "arrived");
+  assert.equal(g.sent[1], "FORCE 0 0");
+  assert.deepEqual(g.ignored, []);
+});
+
+test("forced alone can be pickup; a later done_moving confirms release just once", () => {
+  const { g } = childAndMother(true);
+  selfPu(g, { forced: true, doneMovingSeq: 0 });
+  assert.equal(g.world.carrierOf(g.world.self!)?.id, 1);
+  selfPu(g, { doneMovingSeq: 4 });
+  selfPu(g, { doneMovingSeq: 4 });
+  assert.equal(g.world.carrierOf(g.world.self!), undefined);
+  assert.equal(g.world.seen.filter(e => e.kind === "baby" && e.text.includes("stopped carrying")).length, 1);
+});
+
+test("a child-only release frees our hands without inventing a self update", () => {
+  const g = setup(-2, [5, 0]);
+  g.addPlayer({ id: 2, x: 0, y: 0, age: 4, held: 0, female: true, motherId: 1 });
+  g.start();
+  const before = g.world.selfUpdates;
+  selfPu(g, { forced: true, doneMovingSeq: 1 });
+  assert.equal(g.world.self!.held.id, 0);
+  assert.equal(g.world.selfUpdates, before);
+  assert.equal(g.world.forcedPos, null);
+});
+
+test("a carrier's explicit hand in the same batch wins in either order", () => {
+  for (const childFirst of [false, true]) {
+    const { g } = childAndMother(true);
+    const fake = g as unknown as { pu(p: unknown, o?: unknown): object };
+    const child = fake.pu(g.players.get(2), { doneMovingSeq: 1, forced: true });
+    const adult = fake.pu(g.players.get(1), { held: { id: SHARP_STONE, contained: [] } });
+    g.world.handle({ type: "PU", updates: childFirst ? [child, adult] : [adult, child] } as never);
+    assert.equal(g.world.players.get(1)!.held.id, SHARP_STONE);
+    assert.equal(g.world.seen.filter(e => e.kind === "baby").length, 1);
+  }
+});
+
 test("a carried child sends no MOVE and no USE: the result says who carries her and how to get down", async () => {
   const { g, body } = childAndMother(true);
   const want = `#1 is carrying you: you can't walk or use things until you are put down. "jump" wriggles out of her arms`;
@@ -1083,7 +1130,7 @@ test("a walk cut off by being picked up, or by a forced position, says so", asyn
   await new Promise((r) => setTimeout(r, 150));
   // her mother picks her up: the mother's update shows it, and ours is forced to her tile
   g.world.handle({ type: "PU", updates: [{ ...(g as unknown as { pu(p: unknown, o?: unknown): object }).pu(g.players.get(1)!, { held: { id: -2, contained: [] } }) }] } as never);
-  selfPu(g, { forced: true, doneMovingSeq: 3, x: 0, y: 0 });
+  selfPu(g, { forced: true, doneMovingSeq: 0, x: 0, y: 0 });
   assert.equal(await walk, "stopped walking: #1 picked you up");
   const { g: g2, body: b2 } = childAndMother(false);
   g2.walkMsPerTile = 400;

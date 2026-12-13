@@ -903,8 +903,12 @@ export function refusal(reason: string): string {
   return r ? `Nothing happened: ${r[0].toLowerCase() === r[0] || /^[A-Z]{2}/.test(r) ? r : r[0].toLowerCase() + r.slice(1)}.` : "Nothing happened.";
 }
 
+const MEAL = /^ate ([^;]+); food \d+ -> \d+\/\d+([\s\S]*)$/;
+
 /** the reason inside a result that did nothing, or null when the result did something */
 function failureReason(raw: string): string | null {
+  // Forage can succeed and then fail to pick someone back up.
+  if (MEAL.test(raw)) return null;
   let m: RegExpExecArray | null;
   if ((m = /nothing happened(?:\.\s+|\s*\()([\s\S]*?)\)?$/.exec(raw))) return m[1];
   if (/nothing happened$/.test(raw)) return "";
@@ -1005,16 +1009,24 @@ function deed(raw: string, c: ResultCtx): string | null {
       return `put ${the(before)} down at ${at} and picked up ${the(after)} that was lying there`;
     }
   }
-  if ((m = /^ate ([\s\S]*?); food \d+ -> \d+\/\d+([\s\S]*)$/.exec(raw))) {
+  if ((m = MEAL.exec(raw))) {
     let out = `ate ${a(m[1])}`;
     const rest = m[2];
     let r: RegExpExecArray | null;
     if ((r = /; dropped the ([^;]*)/.exec(rest))) out += `. You dropped the ${r[1]}`;
-    if ((r = /; picked ([^;]*?) back up/.exec(rest))) out += `. You set the ${r[1]} down to eat and picked it back up`;
+    if (rest.includes("; COULDN'T PICK THE BABY BACK UP (")) {
+      // A child can get down independently. The meal proves neither who put
+      // the child down nor where they are by the time this receipt is read.
+      const child = /COULDN'T PICK THE BABY BACK UP \(tried to pick up ([^:;]+): /.exec(rest)?.[1] ?? "the child";
+      const age = /nothing happened \([^;]+ is (\d+): only someone under (\d+) can be carried\)\)/.exec(rest);
+      const at = /\); [^;]+ is at \((-?\d+),(-?\d+)\)/.exec(rest);
+      out += `. You could not pick ${child} back up`;
+      if (age) out += `. ${cap(child)} is ${age[1]}. Only someone under ${age[2]} can be carried`;
+      if (at) out += `. Last seen at (${at[1]}, ${at[2]})`;
+    } else if ((r = /; picked ([^;]*?) back up/.exec(rest))) out += `. You set the ${r[1]} down to eat and picked it back up`;
     else if ((r = /; couldn't pick ([^;]*?) back up; it's at \((-?\d+),(-?\d+)\)/.exec(rest))) out += `. You set the ${r[1]} down to eat and could not pick it back up. It is at (${r[2]}, ${r[3]})`;
     else if ((r = /; ([^;]*?) left at (\(-?\d+,-?\d+\)|the spot)/.exec(rest))) out += `. You set the ${r[1]} down to eat. It is ${r[2] === "the spot" ? "where you ate" : `at ${fixCoords(r[2])}`}`;
     else if ((r = /; picked up ([^;:]*?)(?:: [^;]*)? again/.exec(rest))) out += `. You set ${r[1]} down to eat and picked ${them} back up`;
-    else if (/COULDN'T PICK THE BABY BACK UP/.test(rest)) out += `. You set your baby down to eat and could not pick ${them} back up${(r = /is at \((-?\d+),(-?\d+)\)/.exec(rest)) ? `. ${cap(they)} is at (${r[1]}, ${r[2]})` : ""}`;
     return out;
   }
   if ((m = /^you're full, so you didn't eat: you picked (an? [\s\S]*?) and are holding it$/.exec(raw))) return `picked ${m[1]}. You are full, so you did not eat it`;

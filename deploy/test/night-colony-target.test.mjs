@@ -125,7 +125,7 @@ test('personality is an explicit variant of a fresh student world, with unchange
   assert.equal(JSON.parse(teacherRoute(host+'/v1').LLM_PODS)[0].mixer,undefined);
 });
 
-test('compression only on baseline 9 and persona 10, with independent time limits from ledger start',async()=>{
+test('baseline 9 keeps compression while persona 10 follows the baseline 14 treatment for 30 minutes',async()=>{
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
   const {launchDeadline}=await import('../study/teacher-pilot.mjs');
   const prior=nightColony('sentence-student','7'), archived=nightColony('sentence-student','8','persona');
@@ -135,7 +135,7 @@ test('compression only on baseline 9 and persona 10, with independent time limit
   assert.equal(archived.playMinutes,90);
   assert.equal(archived.profile.TRACE_LOOP_COMPRESSION,undefined);
   assert.equal(archived.profile.MIXED_SCALING_VERSION,'v3-2026-12-05-x0.85');
-  assert.deepEqual(mixed.profile,{...archived.profile,TRACE_LOOP_COMPRESSION:'1',
+  assert.deepEqual(mixed.profile,{...archived.profile,TRACE_LOOP_COMPRESSION:'0',TRACE_LOOP_INTERVENTION:'actions',
     MIXED_SCALING_VERSION:'v3-2026-12-05-x0.60',
     MIXED_SCALING_SHA256:'5029f1356cd4dadddebf7136452f7d2d66c9b29918fe3b98278300847dd638dc'});
   assert.equal(mixed.profile.MIXED_P053_B_SHA256,'7d001d0c81076b863bda678c7c1f3a3b12255c2a9efe45e45b224e2db54d9755');
@@ -143,13 +143,18 @@ test('compression only on baseline 9 and persona 10, with independent time limit
   const checked={...nightSettings(mixed),MIXER_SET:'raw',MIXED_ISOLATION_AUDIT:'1'};
   for (const key of ['MIXED_SCALING_VERSION','MIXED_SCALING_SHA256'])
     assert.throws(()=>verifyStudent({...checked,[key]:archived.profile[key]},true),new RegExp(key));
-  for (const [c,settings,minutes] of [[control,nightSettings(control),30],[mixed,checked,60]]) {
+  const reference=nightColony('sentence-student','14');
+  assert.equal(reference.profile.TRACE_LOOP_INTERVENTION,mixed.profile.TRACE_LOOP_INTERVENTION);
+  assert.equal(reference.profile.TRACE_LOOP_COMPRESSION,mixed.profile.TRACE_LOOP_COMPRESSION);
+  for (const value of [undefined,'off','reflect'])
+    assert.throws(()=>verifyStudent({...checked,TRACE_LOOP_INTERVENTION:value},true),/TRACE_LOOP_INTERVENTION/);
+  for (const [c,settings,minutes] of [[control,nightSettings(control),30],[mixed,checked,30]]) {
     assert.equal(c.runId,'pilot-qwen32b-adapter-sentence-20261212-attempt-'+c.attempt);
     assert.equal(c.playMinutes,minutes);
     assert.equal(settings.LLM_SIDE_MODEL,'base');
     assert.equal(settings.THINK_MODEL,'route');
     verifyStudent(settings,c.persona);
-    for (const value of [undefined,'0','true'])
+    for (const value of [undefined,c.persona?'1':'0','true'])
       assert.throws(()=>verifyStudent({...settings,TRACE_LOOP_COMPRESSION:value},c.persona),/TRACE_LOOP_COMPRESSION/);
     const begin=12_345,game=begin+300_000, end=launchDeadline(begin,begin+(minutes+45)*60_000,c.playMinutes);
     assert.equal(end,begin+(minutes+10)*60_000);
@@ -193,34 +198,38 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
     for (const value of [undefined,'bad',...arms.filter(a=>a!==arm)])
       assert.throws(()=>verifyStudent({...settings,TRACE_LOOP_INTERVENTION:value}),/TRACE_LOOP_INTERVENTION/);
   }
-  for (const [id,variant] of [['6','persona'],['7','baseline'],['8','persona'],['9','baseline'],['10','persona']]) {
+  for (const [id,variant] of [['6','persona'],['7','baseline'],['8','persona'],['9','baseline']]) {
     const c=nightColony('sentence-student',id,variant), settings=nightSettings(c);
     assert.equal(settings.TRACE_LOOP_INTERVENTION,undefined);
     assert.throws(()=>verifyStudent({...settings,TRACE_LOOP_INTERVENTION:'off'},c.persona),/TRACE_LOOP_INTERVENTION/);
   }
 });
 
-test('only the selected baseline can launch on its dedicated machine', async () => {
+test('only persona 10 can launch on its dedicated machine with the exact public reader list', async () => {
   const {pilotHostMatches} = await import('../study/teacher-pilot.mjs');
   const {baselineAttempt} = await import('../study/teacher-night-colony.mjs');
   const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398'};
-  const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd'};
-  const main = nightColony('sentence-student',baselineAttempt);
+  const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd',
+    TEACHER_PUBLIC_COLONIES:'sentence-student-6,sentence-student-8,sentence-student-10'};
+  assert.equal(baselineAttempt,'14');
+  const main = nightColony('sentence-student','10','persona');
   for (const id of ['6','7','8','9','10','11','12','13','14','15','19','99']) {
     for (const variant of ['baseline','persona']) {
       const c=nightColony('sentence-student',id,variant);
-      assert.equal(pilotHostMatches(baseline,c),id===baselineAttempt && variant==='baseline');
-      assert.equal(pilotHostMatches(persona,c),false);
+      assert.equal(pilotHostMatches(baseline,c),false);
+      assert.equal(pilotHostMatches(persona,c),id==='10' && variant==='persona');
     }
   }
   for (const wrong of [null,nightColony('sentence-teacher',baselineAttempt),
       {...main,playMinutes:60},{...main,runId:'other'},{...main,root:'/data/other'},
       {...main,profile:{...main.profile,TRACE_LOOP_COMPRESSION:'1'}},
       {...main,profile:{...main.profile,TRACE_LOOP_INTERVENTION:'wrong'}}])
-    assert.equal(pilotHostMatches(baseline,wrong),false);
-  assert.equal(pilotHostMatches({...baseline,FLY_APP_NAME:'wrong'},main),false);
-  assert.equal(pilotHostMatches({...baseline,FLY_MACHINE_ID:persona.FLY_MACHINE_ID},main),false);
-  assert.equal(pilotHostMatches({...baseline,EXPECTED_PERSONA_MACHINE_ID:persona.FLY_MACHINE_ID},main),false);
+    assert.equal(pilotHostMatches(persona,wrong),false);
+  for (const bad of [{FLY_APP_NAME:'wrong'}, {FLY_MACHINE_ID:'00000000000000'}, {EXPECTED_PERSONA_MACHINE_ID:undefined},
+      {FLY_MACHINE_ID:'',EXPECTED_PERSONA_MACHINE_ID:''},
+      {FLY_MACHINE_ID:baseline.FLY_MACHINE_ID,EXPECTED_PERSONA_MACHINE_ID:baseline.FLY_MACHINE_ID},
+      {TEACHER_PUBLIC_COLONIES:undefined},{TEACHER_PUBLIC_COLONIES:persona.TEACHER_PUBLIC_COLONIES+',sentence-student-11'}])
+    assert.equal(pilotHostMatches({...persona,...bad},main),false);
 });
 
 test('pilot 10 keeps the founder simplex and adjusts only mutation and noise in the inheritance model', async () => {
@@ -229,7 +238,7 @@ test('pilot 10 keeps the founder simplex and adjusts only mutation and noise in 
   const base=Object.fromEntries(readFileSync(new URL('../study/shared.env',import.meta.url),'utf8')
     .split(/\r?\n/).filter(line=>line.startsWith('TRAIT_')).map(line=>line.split('=')));
   const env = (n,arm) => ({...base,...nightSettings(nightColony('sentence-student',n,arm))});
-  const control=env('9','baseline'), persona=env('10','persona');
+  const control=env('14','baseline'), persona=env('10','persona');
   assert.equal(control.TRAIT_NOISE_SD,'0.25');
   assert.equal(persona.TRAIT_NOISE_SD,'0.02');
   assert.equal(control.TRAIT_MUTATION_SD,'0.13');

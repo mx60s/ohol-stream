@@ -2,16 +2,13 @@
 
 ## Deployment status
 
-The current image permits only the 30-minute baseline named by `baselineAttempt`
-in `deploy/study/teacher-student-profile.json`. That profile pins one
-`TRACE_LOOP_INTERVENTION` value and disables `TRACE_LOOP_COMPRESSION`. The runtime
-must support the selected intervention. Preserve previous baseline choices in
-`priorInterventions` when changing the pin.
-
-Leave the separate personality host unchanged. Its archived runs use their
-original receipts and commits. The descriptions below refer to the proposed
-personality 10 configuration. That profile and baseline 9 retain compression
-for historical checks. Neither can start from this image.
+This image can start only personality 10 on its dedicated machine. Preserve
+the existing baseline deployment and use the original receipts for historical
+comparisons. The controller must verify that 14 has closed and been reviewed
+before proceeding. Baseline 14 and personality 10 each run up to 30 minutes
+from ledger start with `TRACE_LOOP_INTERVENTION=actions` and compression off.
+Only qualifying stalled ordinary requests hide earlier action rationales.
+The public read-only list covers 6, 8 and 10. Owner Stop targets 10 alone.
 
 ## Model routes
 

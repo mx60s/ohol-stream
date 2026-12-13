@@ -144,7 +144,9 @@ export class FakeGame {
         if (!carrier || (me.age < 1 && carrier.id === me.motherId)) break;
         carrier.held = 0;
         [me.x, me.y] = [carrier.x, carrier.y];
-        this.later({ type: "PU", updates: [this.pu(carrier), this.pu(me)] });
+        // handleForcedBabyDrop omits the carrier update. The child must acknowledge the forced position.
+        this.forceWait = [me.x, me.y];
+        this.later({ type: "PU", updates: [this.pu(me, { forced: true, doneMovingSeq: this.moveSeqDone || 1 })] });
         break;
       }
       case "MOVE": {

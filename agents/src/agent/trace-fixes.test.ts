@@ -1059,3 +1059,29 @@ test("concurrent drops onto an empty tile disclose only each player's resulting 
   assert.equal(resultText("drop", "drop: tile (1,0) nothing -> Leaf; holding Leaf -> nothing"), "You put the Leaf down at (1, 0).");
   assert.equal(resultText("drop", "drop: tile (1,0) Basket -> Basket containing Leaf; holding Leaf -> nothing"), "You put the Leaf into the Basket at (1, 0).");
 });
+
+test("a failed pickup after a meal does not turn the meal into a refusal", () => {
+  const meal = "ate Wild Onion; food 5 -> 11/20";
+  const pickup = "tried to pick up LENA: nothing happened (LENA is 6: only someone under 5 can be carried)";
+  const raw = `${meal}; COULDN'T PICK THE BABY BACK UP (${pickup}); baby LENA is at (-301,461)`;
+  const text = resultText("eat", raw, { from: [-300, 461], to: [-302, 461], heldBefore: "baby #9", pronoun: "she" });
+  assert.equal(text, "You walked 2 tiles to (-302, 461) and ate a Wild Onion. You could not pick LENA back up. LENA is 6. Only someone under 5 can be carried. Last seen at (-301, 461).");
+  assert.equal(resultText("pick_up_baby", pickup), "Nothing happened: LENA is 6: only someone under 5 can be carried.");
+  assert.equal(resultText("eat", meal + "; COULDN'T PICK THE BABY BACK UP (someone is not in view)"),
+    "You ate a Wild Onion. You could not pick the child back up.");
+  assert.equal(resultText("eat", meal + "; COULDN'T PICK THE BABY BACK UP (tried to pick up TOM: nothing happened (TOM is at (8,9), 3 tiles from you)); baby TOM is at (10,11)"),
+    "You ate a Wild Onion. You could not pick TOM back up. Last seen at (10, 11).");
+  assert.match(resultText("eat", "tried to get food at (1,2): nothing happened (it is gone)"), /^Nothing happened: it is gone\./);
+});
+
+test("a parent eats while carrying a child who is now too old to pick up", async () => {
+  const r = lena([call("eat", { target: "Wild Onion" }), call("look")], {
+    players: [{ id: 1, x: 0, y: 0, age: 23, held: -2, female: true },
+      { id: 2, x: 0, y: 0, age: 6, held: 0, female: true, motherId: 1 }],
+    names: [[1, "ANNA KRETZSCHMER"], [2, "LENA KRETZSCHMER"]], food: 5, tiles: [[1, 0, "Wild Onion"]],
+  });
+  await r.until(() => r.calls.length >= 2);
+  assert.match(body(r, 1), /ate a Wild Onion\. You could not pick LENA back up\. LENA is 6\. Only someone under 5 can be carried\. Last seen at \(-?\d+, -?\d+\)\./);
+  assert.match(body(r, 1), /Hands: empty\./);
+  assert.ok(r.game.food > 5);
+});
