@@ -49,6 +49,8 @@ export const GO_MAX_TILES = 20;
 export interface ToolOptions {
   /** the character's age in years */
   age: number;
+  /** A child can still be carried after learning to eat. Only jump gets them out. */
+  carried?: boolean;
   /** rounds a thinking turn lasts (THINK_TURNS); null = thinking turns are off: no think tool */
   thinkTurns: number | null;
   /** TRACE_THOUGHT=arg: every tool takes a leading "thought" */
@@ -56,7 +58,7 @@ export interface ToolOptions {
 }
 
 /**
- * The tool list (docs/trace-format.md section 2): 14 tools for an adult. jump is listed only for babies under 3,
+ * The tool list (docs/trace-format.md section 2): 14 tools for an adult. jump is listed under 3 and whenever carried,
  * pick_up_baby only from age 10, think only from age 3 and with thinking turns on (a younger child is refused it).
  * The order is fixed: the list sits in the system block, and a change invalidates the server's prefix cache.
  */
@@ -95,11 +97,11 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     tool("emote", `Show a face or gesture to people near you: ${Object.keys(EMOTES).join(", ")}.`, { name: str }, ["name"]),
     tool("wait", "Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer.", { turns: int }, ["turns"]),
   );
-  if (o.age < 3) out.push(tool("jump", "Wriggle out of the arms of the person carrying you."));
+  if (o.age < 3 || o.carried) out.push(tool("jump", "Wriggle out of the arms of the person carrying you."));
   return out;
 }
 
-/** the ages at which the tool list changes (the conversation's prefix changes with it) */
+/** age-based menu changes, independent of whether the player is currently carried */
 export function toolStage(age: number): number {
   return age < 3 ? 0 : age < 10 ? 3 : 10;
 }

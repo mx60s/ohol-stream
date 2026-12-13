@@ -62,7 +62,7 @@ no coordinates.
 | `wait` | `turns` | Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer. |
 
 Two tools appear and disappear with age: `jump` ("Wriggle out of the arms of the person carrying you.") is listed
-only for babies under 3, and `pick_up_baby` only from age 10. `think` is listed from age 3, because a younger child's
+for babies under 3 and for anyone still being carried. The harness offers `pick_up_baby` only from age 10. `think` is listed from age 3, because a younger child's
 think is always refused (as on the page, where a child under 3 is not offered it), and only when thinking turns are
 on. The number of turns in the `think` description is `THINK_TURNS`, and the distance in `say` the server's speech
 radius.
@@ -212,7 +212,7 @@ eaten since it fell (her own eat, or the reflex's meal), the line of the band sh
 | Turning 14 (women) | You are now 14, and can give birth to children. |
 | Turning 40 (women) | You are now 40. You can no longer give birth or nurse a baby. (added after the mock-up, at the owner's request; the server's rule is 14 to 40) |
 | Turning 55 | You are now 55. You will die of old age at 60. |
-| First birth | You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. Her food stops draining while you hold her. Once fed she can lie beside you while you work; on the ground her food drains again, and she cries F when hungry. |
+| First birth | You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. Her food stops draining in your arms while you can nurse. Once fed she can lie beside you while you work; on the ground her food drains again, and she cries F when hungry. |
 | A later birth (not saved) | You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. |
 | A baby that was born and died before she could be told (not saved) | You gave birth to a baby girl. She died straight away. |
 | Carrying a baby | Your arms are full while you carry her. Put her down to pick up or use anything else. |
@@ -561,20 +561,21 @@ message is rebuilt: her earlier years (the year blocks, the last `MEMORY_YEAR_LI
 look. The look and the closing line in the rebuilt opening are those of the moment the window now begins at (each
 world message is saved with a snapshot for this), not of the present, so the first kept turn follows from it. The
 cache is lost once per cut, at most every 25 turns (one game year) with the pilot's values, and when the tool list
-changes at ages 3 and 10. In a dense world the token budget (below) cuts sooner, and a thinking turn in a nearly full
-window almost always forces a cut, because it needs room for 1,900 tokens of reply: there cuts come every 12 to 24
-turns. After any cut, for the turn cap or the budget, the kinds of thing she has been told of start again from the
-opening's look, so "Now in view" names them again.
+changes, including when a child who can feed herself is picked up or set down.
 
-**The token budget is the real limit.** `TRACE_TURNS_MAX` and `TRACE_TURNS_KEEP` are upper bounds. Before every
-request the harness estimates its prompt tokens (from the characters it is about to send and the tokens the server
-reported for the last request) and, if the prompt plus the reply's budget would not fit `LLM_MAX_MODEL_LEN`, drops the
-oldest third of the turns in one step, again if needed. The reply's budget is 400 tokens for an ordinary turn and the
-whole thinking budget (`THINK_TOKENS` + `THINK_ANSWER_TOKENS`, 1,900) for a thinking turn. A pod served at a higher
-limit simply holds more turns; with `LLM_MAX_MODEL_LEN=0` (unknown) only the turn bounds apply. If the server refuses a
-request as too long all the same, the window is cut to half and the same message asked again, for thinking turns too,
-and the gauge's margin is widened by a tenth for the rest of the life (the ratio itself is set again by every reply).
-The gauge is saved with the conversation, so a restart goes on from it.
+**Ordinary turns.** The turn caps are upper bounds. A running estimate based on prompt characters and
+reported input tokens reserves 400 tokens for the answer. When the estimate exceeds the 16,384-token
+window the harness drops the oldest third of completed turns and checks again. A server refusal triggers
+one retry with half the completed turns. After a cut, “Now in view” starts from the new opening.
+
+**Student thinking.** Six rounds measure game time. They span one model request. Starting with student
+attempt 4, this request sends the full current conversation plus recall and surroundings to the base model.
+The server window is 24,576 tokens, including up to 1,400 reasoning tokens and 500 answer tokens.
+Only a context refusal triggers a shorter retry. It removes the oldest complete action/result pairs from
+a private copy until the estimated prompt fits. The log records the retry and how many turns it removed
+in `thinkWindow`. Both success and failure leave the ordinary window intact. The next observation receives
+the visible conclusion and goal update, or an interruption notice. Raw reasoning and unfinished replies
+stay in the research log and never become player memories.
 
 **How big it gets.** The scripted life of `agents/src/tools/trace-demo.ts` gave 88 tokens for an ordinary turn, but
 its world is nearly empty. The first run on the real model (six founders, 165 turns, a forest) cost 201 tokens a

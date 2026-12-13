@@ -567,3 +567,13 @@ test("repeating eat reopens only for a food source the named target would use", 
   assert.match(edible, /ate a Gooseberry/);
   assert.match(edible, /Hands: Gooseberry Seed\. Food: 10 of 20\./);
 });
+
+test("the fifth identical choice can prompt reflection even though the guard skipped dispatches four and five", async () => {
+  const R = traceRig({ gd, players: [{id:1,x:0,y:0,age:21,held:0,female:true}], food:14,
+    decisions:[...Array(5).fill(call("drop")),call("look"),call("wait",{turns:1})],
+    over:{traceRepeatGuard:true,thinkNudge:false,thinkNudgeOnRepeat:5,thinkNudgeRepeatWording:"b"} });
+  await R.until(()=>R.calls.length>=7);
+  assert.equal(R.events.filter(e=>e.data?.repeatSuppressed).length,2);
+  assert.match(R.world(5), /same thing .*5 times in a row.*think/);
+  for (const i of [0,1,2,3,4,6]) assert.doesNotMatch(R.world(i), /5 times in a row/);
+});

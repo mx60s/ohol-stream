@@ -192,11 +192,12 @@ test("merged map keeps a known biome when a newer object-only update for that ce
 test("family room respects the early birth cap; an Eve outside the burst holds joins for a while", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pop-"));
   try {
-    const cfg: Config = { ...config, logDir: dir, runId: "t", narratorIntervalMs: 0, earlyMaxBabies: 3, earlyMaxGenerations: 5, eveMinGapMs: 300_000 };
+    const cfg: Config = { ...config, logDir: dir, runId: "t", narratorIntervalMs: 0, earlyMaxBabies: 3, earlyMaxGenerations: 3, eveMinGapMs: 300_000 };
     const kids: Record<string, string[]> = { "t:1": ["t:5", "t:6", "t:8"], "t:2": [] };
+    let generation = 3;
     const lives = {
       playerFields: (pid: number) => ({ lifeId: `t:${pid}`, lineageId: "t:1", flower: null }),
-      get: (id: string) => (id in kids ? { lifeId: id, generation: 2, childLifeIds: kids[id] } : null),
+      get: (id: string) => (id in kids ? { lifeId: id, generation, childLifeIds: kids[id] } : null),
     };
     const pop = new Population(cfg, { name: () => "Stone" } as unknown as GameData, new EventLog(dir, "t"), { lives: lives as never });
     const woman = (id: number) => ({ status: "alive", world: { self: { id, female: true }, currentAge: () => 22 } });
@@ -206,6 +207,9 @@ test("family room respects the early birth cap; an Eve outside the burst holds j
     pop.agents.push(woman(2) as never);
     // now an uncapped mother exists, but with a baby already for each counted mother: wait for room
     assert.equal(pop.familyRoom(), false, "babies (1) not < counted mothers (1)");
+    generation = 4;
+    assert.equal(pop.familyRoom(), true, "G4 mothers are no longer capped even if they already had three children");
+    generation = 3;
     pop.agents.pop();
     pop.agents.push(woman(2) as never, woman(3) as never);
     kids["t:3"] = [];

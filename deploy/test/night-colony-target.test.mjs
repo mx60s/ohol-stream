@@ -57,10 +57,24 @@ test('the crafting pilot inherits the two-hour hunger experiment with a fresh wo
   assert.equal(craft.playMinutes,120);
   const expected=Object.fromEntries(Object.entries(nightSettings(hunger)).map(([k,v])=>[k,v.replaceAll(hunger.runId,craft.runId).replace(hunger.name,craft.name)]));
   assert.deepEqual(nightSettings(craft),{...expected,TRACE_CRAFTING_HELP:'1'});
-  const next=nightColony('sentence-student','4');
-  assert.notEqual(next.root,craft.root);
-  assert.equal(next.playMinutes,craft.playMinutes);
-  assert.deepEqual(nightSettings(next),Object.fromEntries(Object.entries(nightSettings(craft)).map(([k,v])=>[k,v.replaceAll(craft.runId,next.runId)])));
   for(const [key,attempt] of [['sentence-student','1'],['sentence-student','2'],['sentence-teacher','3']])
     assert.equal(nightSettings(nightColony(key,attempt)).TRACE_CRAFTING_HELP,undefined);
+});
+
+test('all new student IDs inherit the same settings and leave room for launch and shutdown',async()=>{
+  const {launchDeadline}=await import('../study/teacher-pilot.mjs');
+  const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  for (const attempt of ['4','5','9','10','99']) {
+    const c=nightColony('sentence-student',attempt), s=nightSettings(c);
+    assert.equal(c.playMinutes,180);
+    assert.ok(c.root.endsWith('-attempt-'+attempt));
+    verifyStudent(s);
+    for (const k of ['LLM_VISIBLE_SIDE_REPLIES','LLM_VISIBLE_MEMORY_REPLIES','LLM_SIDE_MODEL','THINK_TURN','TRACE_HUNGER_ASSIST','TRACE_CRAFTING_HELP','OHOL_SETTING_mtsBirthCooldownTaperSeconds'])
+      assert.throws(()=>verifyStudent({...s,[k]:'bad'}),new RegExp(k));
+    assert.deepEqual([s.THINK_MAX_MODEL_LEN,s.THINK_TURNS,s.THINK_TOKENS,s.THINK_ANSWER_TOKENS],['24576','6','1400','500']);
+    assert.deepEqual([s.EARLY_MAX_BABIES,s.EARLY_MAX_GENERATIONS,s.OHOL_SETTING_mtsBirthCooldownTaperSeconds],['3','3','80']);
+    const begin=12345, game=begin+300_000, end=launchDeadline(begin,begin+225*60000,c.playMinutes);
+    assert.equal(playDeadline(end,game,c.playMinutes),game+180*60000);
+    assert.equal(launchDeadline(begin,begin+120000,c.playMinutes),begin);
+  }
 });

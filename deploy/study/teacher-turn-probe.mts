@@ -11,6 +11,7 @@ import {sayLimit} from '../../agents/src/game/body.ts';
 import {YEAR_LINE_SYSTEM,yearLineInput} from '../../agents/src/agent/memory.ts';
 import {thinkPromptOptions,thinkSuffix} from '../../agents/src/agent/prompt.ts';
 import {thinkingProblems,summaryProblems} from '../../agents/src/tools/mode-probe.ts';
+import {MATCHED_STUDENT_MODEL} from '../../agents/src/agent/thinkturn.ts';
 import {SAMPLE_YEAR} from '../../agents/src/tools/adapter-probe.ts';
 
 const student = JSON.parse(readFileSync(new URL('./teacher-student-render.json', import.meta.url), 'utf8'));
@@ -64,11 +65,26 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
   assert.equal(config.traceStrictReply,true); assert.equal(config.traceWire,'qwen'); assert.equal(config.traceThought,'required');
   assert.equal(config.llmOrdinaryThinking,'off'); assert.equal(config.llmReasoningStyle,'vllm');
   assert.deepEqual([...new Set(config.pods.pods.map(p=>p.llm))],[config.llmBaseUrl], 'probe must use the exact game endpoint');
+  const matchedStudent = config.llmModel === MATCHED_STUDENT_MODEL;
+  if (matchedStudent) {
+    assert.ok(thinkPromptOptions(config), 'matched student must offer think');
+    assert.equal(config.llmVisibleSideReplies,false,'matched student requires extended reasoning');
+    assert.equal(config.llmCaptureReasoning,true,'matched student must capture reasoning');
+    assert.equal(config.llmVisibleMemoryReplies,true,'matched student requires visible-only memory');
+    assert.ok(config.memoryYears && !config.memorySummary,'matched student requires annual memory');
+    assert.equal(sideModel(config,'think'),'base');
+    assert.equal(sideModel(config,'summary'),'base');
+  }
   const examples=[example(1),example(21)], tokens: {sha256:string;count:number}[] = [];
   // No generation is attempted unless both the opening and assistant/world history render exactly.
   for (const ex of examples) tokens.push(await verifyInput(ex,post));
-  const calls: {age:number;kind:string;provider:string|null;spendUsd:number;promptTokens:number;completionTokens:number}[]=[];
-  const record=(age:number,kind:string,r:LlmResult)=>calls.push({age,kind,provider:r.provider??null,spendUsd:r.costUsd,promptTokens:r.promptTokens,completionTokens:r.completionTokens});
+  const evidence=(age:number,kind:string,r:LlmResult)=>({
+    age,kind,provider:r.provider??null,spendUsd:r.costUsd,promptTokens:r.promptTokens,completionTokens:r.completionTokens,
+    servedModel:r.servedModel??null,finishReason:r.finishReason,reasoningTokens:r.reasoningTokens??0,
+    reasoningChars:r.reasoningText?.trim().length??0,latencyMs:r.latencyMs,
+  });
+  const calls: ReturnType<typeof evidence>[]=[];
+  const record=(age:number,kind:string,r:LlmResult)=>calls.push(evidence(age,kind,r));
   for (const ex of examples) {
     for (const kind of ['decoder','ordinary']) {
       const challenge = kind==='decoder' ? decoderChallenge(ex,nonce()) : null;
@@ -93,14 +109,15 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
     const history:ChatMessage[]=[...adult.messages,{role:'assistant',content:callText({thought:'I need a plan.',name:'think',args:{}})},
       {role:'user',content:'<tool_response>\n'+ask+'\n</tool_response>'}];
     const opts=thinkRequestOptions(config);
-    const r=await chat(history,{...opts,extra:{...opts.extra,tools:adult.tools,tool_choice:'none'},...sideModelOptions(sideModel(config,'think'),null),deadline:Date.now()+30_000});
+    const r=await chat(history,{...opts,extra:{...opts.extra,tools:adult.tools,tool_choice:'none'},...sideModelOptions(sideModel(config,'think'),null),deadline:Date.now()+(matchedStudent ? config.thinkDeadlineMs : 30_000)});
     assert.deepEqual(thinkingProblems(r,config),[],'optional thinking action violated the student rules');
     record(adult.age,'think',r);
   }
   if (config.memoryYears) {
     const ms:ChatMessage[]=[{role:'system',content:YEAR_LINE_SYSTEM},{role:'user',content:yearLineInput(20,21,SAMPLE_YEAR)}];
     const r=await chat(ms,{...summaryCallOptions(config,true),...sideModelOptions(sideModel(config,'summary'),null),deadline:Date.now()+20_000});
-    assert.deepEqual(summaryProblems(r,config.memoryYearThinking===false),[],'annual memory violated the student rules');
+    if (matchedStudent) assert.equal(r.servedModel,'base','wrong served annual memory model');
+    assert.deepEqual(summaryProblems(r,config.memoryYearThinking===false,config.llmVisibleMemoryReplies),[],'annual memory violated the student rules');
     record(adult.age,'year',r);
   }
   return {ok:true,endpoint:config.llmBaseUrl,model:config.llmModel,studentTemplateSha256:student.templateSha256,renderedTokens:tokens,calls};

@@ -30,7 +30,7 @@ import { buildObservation } from "../agent/observe.ts";
 import { trimObservation } from "../agent/trims.ts";
 import { Body } from "../game/body.ts";
 import { turnClock } from "../agent/turns.ts";
-import { YEAR_LINE_SYSTEM, isJsonReply, yearLineInput } from "../agent/memory.ts";
+import { YEAR_LINE_SYSTEM, isJsonReply, yearLineInput, visibleSideReplyProblem } from "../agent/memory.ts";
 import { GameData } from "../game/gameData.ts";
 import { FakeGame } from "../game/fakeGame.ts";
 import { effective, parseEnvFile } from "./study-config.ts";
@@ -74,7 +74,11 @@ export function thinkingProblems(r: LlmResult, c: Pick<Config, "thinkTokens" | "
 }
 
 /** the check on one life-summary reply; [] = fine */
-export function summaryProblems(r: LlmResult, annualReasoningOff = false): string[] {
+export function summaryProblems(r: LlmResult, annualReasoningOff = false, visibleOnly = false): string[] {
+  if (visibleOnly) {
+    const problem = visibleSideReplyProblem(r);
+    if (problem) return [problem];
+  }
   if (annualReasoningOff) {
     const problem = freeTextProblem(r.text, r);
     return problem ? [problem] : [];
@@ -257,7 +261,7 @@ async function main() {
       if (summaries) {
         const years = !!cfg.memoryYears && !cfg.memorySummary;
         const sum: ChatMessage[] = [{ role: "system", content: YEAR_LINE_SYSTEM }, { role: "user", content: yearLineInput(20, 21, SAMPLE_YEAR) }];
-        await run("life summary", (llm, deadline) => llm.chat(sum, { ...summaryCallOptions(cfg, years), deadline, ...sideModelOptions(sideModel(cfg, "summary"), null) }), (r) => summaryProblems(r, years && cfg.memoryYearThinking === false));
+        await run("life summary", (llm, deadline) => llm.chat(sum, { ...summaryCallOptions(cfg, years), deadline, ...sideModelOptions(sideModel(cfg, "summary"), null) }), (r) => summaryProblems(r, years && cfg.memoryYearThinking === false, cfg.llmVisibleMemoryReplies));
       }
     } finally {
       await release?.();

@@ -392,7 +392,7 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
     const name = c.pv.knownName(p);
     const who = name ? `Your baby ${familyShort(c, name)}` : "Your baby";
     const first = `${who} is ${hears ? crying : "hungry"}, ${where}.`;
-    const next = !nurses(w, me) ? `You cannot nurse ${her}: a woman of 14 to 40 must pick ${her} up.` : inArms ? "" : carrier ? `${she} is not fed there. Only a woman of 14 to 40 feeds ${her} by picking ${her} up.` : `Pick ${her} up to feed ${her}.`;
+    const next = !nurses(w, me) ? `You cannot nurse ${her}. Once ${she.toLowerCase()} is on the ground, give ${her} food or let a nursing woman pick ${her} up.` : inArms ? "" : carrier ? `${she} is not fed there. Only a woman of 14 to 40 feeds ${her} by picking ${her} up.` : `Pick ${her} up to feed ${her}.`;
     out.lines.push(next ? `${first} ${next}` : first);
   }
   return out;
@@ -971,7 +971,8 @@ function deed(raw: string, c: ResultCtx): string | null {
   }
   if ((m = /^drop: ([\s\S]*?)( \(the tile at [\s\S]*\))?$/.exec(raw))) {
     const ch = changes(m[1]);
-    const spot = ch.at ?? c.to ?? null;
+    const release = /^at \((-?\d+),(-?\d+)\); holding /.exec(m[1]);
+    const spot = release ? [Number(release[1]), Number(release[2])] : ch.at ?? c.to ?? null;
     if (!ch.held || !spot) return null;
     const at = `(${spot[0]}, ${spot[1]})`;
     const moved = m[2] ? ". The place you named was taken, so it went on the nearest empty tile" : "";
@@ -1154,7 +1155,7 @@ export const NOTICE = {
   firstBirth: (girl: boolean | null) => {
     const [she, her] = girl === false ? ["he", "him"] : ["she", "her"];
     const his = girl === false ? "His" : "Her";
-    return `You gave birth to a baby ${girl === false ? "boy" : "girl"}. Name ${her} by saying "YOU ARE" and one word while you hold ${her}. ${his} food stops draining while you hold ${her}. Once fed ${she} can lie beside you while you work; on the ground ${his.toLowerCase()} food drains again, and ${she} cries F when hungry.`;
+    return `You gave birth to a baby ${girl === false ? "boy" : "girl"}. Name ${her} by saying "YOU ARE" and one word while you hold ${her}. ${his} food stops draining in your arms while you can nurse. Once fed ${she} can lie beside you while you work; on the ground ${his.toLowerCase()} food drains again, and ${she} cries F when hungry.`;
   },
   /** a later birth: how to name the baby is said every time */
   birth: (girl: boolean | null) => `You gave birth to a baby ${girl === false ? "boy" : "girl"}. Name ${girl === false ? "him" : "her"} by saying "YOU ARE" and one word while you hold ${girl === false ? "him" : "her"}.`,

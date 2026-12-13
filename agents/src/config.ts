@@ -664,6 +664,8 @@ export const config = {
   thinkTurn: env.THINK_TURN === "1",
   thinkTurns: Math.max(1, Math.floor(num("THINK_TURNS", 3))),
   thinkTokens: Math.max(1, Math.floor(num("THINK_TOKENS", 1800))),
+  /** Optional context limit for explicit thinking only. Zero inherits LLM_MAX_MODEL_LEN. */
+  thinkMaxModelLen: Math.max(0, Math.floor(num("THINK_MAX_MODEL_LEN", 0))),
   /** Historical matched runs used visible-only replies for both deliberate thinking and memory. */
   llmVisibleSideReplies: env.LLM_VISIBLE_SIDE_REPLIES === "1",
   /** Memory writers can remain visible-only when the explicit think action uses extended reasoning. */

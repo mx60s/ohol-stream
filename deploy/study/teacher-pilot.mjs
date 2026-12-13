@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { collectionTarget } from './teacher-collection-target.mjs';
-import { nightColony, nightSettings } from './teacher-night-colony.mjs';
+import { nightColony, nightSettings, studentSettings, verifyStudent } from './teacher-night-colony.mjs';
 
 const study = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(study, '../..');
@@ -39,11 +39,13 @@ for (const filename of settingsFiles) {
 if (night) {
   const overrides = nightSettings(night);
   for (const name of Object.keys(overrides)) {
+    if (night.currentStudent && Object.hasOwn(studentSettings,name)) continue;
     if (!teacherOverrides.has(name) && !(night.playMinutes && name === 'TRACE_HUNGER_ASSIST') && !(night.craftingHelp && name === 'TRACE_CRAFTING_HELP'))
       throw Error('Night colony overrides a game or decision setting: '+name);
   }
   Object.assign(settings,overrides);
-  digest.update(JSON.stringify(overrides));
+  if (night.currentStudent) verifyStudent(settings);
+  digest.update(JSON.stringify([night.playMinutes,overrides]));
 }
 export function teacherRoute(raw) {
   const u=new URL(raw);
@@ -60,7 +62,11 @@ const settingsHash = digest.digest('hex');
 const folder = settings.DATA_DIR, life = path.join(folder, 'lifecycle');
 const archive = '/data/pilot-qwen397b-teacher-20261211-dinner';
 const collectionId = path.basename(folder);
-const hours = continuation || matched ? 3 : 2;
+// A timed game starts at the ledger, after preflight. The provider lease is always the outer limit.
+export function launchDeadline(now, bookingEnd, minutes) {
+  const allowance = minutes ? (minutes + 10)*60_000 : 3*3600_000;
+  return Math.min(now + allowance, bookingEnd - 120_000);
+}
 const research = path.join(settings.LOG_DIR, 'research');
 const current = () => load(path.join(research, 'current-run.json'));
 const iso = (t = Date.now()) => new Date(t).toISOString();
@@ -157,6 +163,7 @@ function identity() {
   return { app: process.env.FLY_APP_NAME, machine: process.env.FLY_MACHINE_ID, runIdPrefix: settings.RUN_ID, collectionId,
     ...(matched?{endpoint:settings.LLM_BASE_URL}:{}),
     ...(night?.playMinutes ? {playMinutes:night.playMinutes,hungerAssist:settings.TRACE_HUNGER_ASSIST==='1',craftingHelp:settings.TRACE_CRAFTING_HELP==='1'} : {}),
+    ...(night?.currentStudent ? {studentSettings} : {}),
     commit: fs.readFileSync(path.join(repo, 'STUDY_COMMIT'), 'utf8').trim(), model: settings.LLM_MODEL,
     maxRounds: Number(settings.MAX_WORLD_TURNS), maxCostUsd: Number(settings.MAX_COST_USD),
     // Keep a margin for provider requests already in flight when the supervisor stops new decisions.
@@ -166,17 +173,16 @@ function start(id) {
   if (!matched) throw Error('This historical collection is closed; matched teachers use a fresh world and verified student turn rules.');
   if (!has('ready') || !canStart(folder, collectionId)) throw Error('this colony has already started, stopped, or has an existing world');
   const started = Date.now();
-  const booking = process.env.TEACHER_GPU_DEADLINE ? Date.parse(process.env.TEACHER_GPU_DEADLINE)-120_000 : Infinity;
-  const deadline = Math.min(started+hours*60*60_000,booking);
+  const deadline = launchDeadline(started,Date.parse(process.env.TEACHER_GPU_DEADLINE || ''),night?.playMinutes);
   save('checking',{at:iso(started),commit:id.commit},true);
   let verified;
   try {
-    const minimumRun = night?.playMinutes ? night.playMinutes * 60_000 + 45_000 : 180_000;
+    const minimumRun = night?.playMinutes ? night.playMinutes * 60_000 + 360_000 : 180_000;
     if (!process.env.TEACHER_BASE_URL || !Number.isFinite(deadline) || deadline<started+minimumRun) throw Error('teacher route or sufficient remaining lease time is missing');
     if (!fs.readFileSync(settings.LLM_API_KEY_FILE, 'utf8').trim() || !fs.readFileSync(settings.CONTROL_TOKEN_FILE, 'utf8').trim())
       throw Error('teacher or game control key is empty');
     const proof = execFileSync(process.execPath, [path.join(repo,'agents/node_modules/tsx/dist/cli.mjs'),path.join(study,'teacher-turn-probe.mts')], {
-      cwd:path.join(repo,'agents'), env:{...envPlumbing,...settings,OHOL_NO_DOTENV:'1'}, encoding:'utf8', timeout:160_000,
+      cwd:path.join(repo,'agents'), env:{...envPlumbing,...settings,OHOL_NO_DOTENV:'1'}, encoding:'utf8', timeout:280_000,
     });
     verified = JSON.parse(proof.trim().split('\n').at(-1));
     if (verified.ok !== true || verified.model !== settings.LLM_MODEL || verified.endpoint !== settings.LLM_BASE_URL) throw Error('no verified endpoint for the student turn rules');

@@ -1,4 +1,26 @@
+import {readFileSync} from 'node:fs';
 import path from 'node:path';
+
+// The final layer for new student runs. The same file is read by the GPU and archive tools.
+const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
+export const studentSettings = Object.freeze(profile.settings);
+export function verifyStudent(settings) {
+  for (const [key, value] of Object.entries(studentSettings)) {
+    if (settings[key] !== value) throw Error('Student setting changed: '+key);
+  }
+  if (settings.LLM_VISIBLE_SIDE_REPLIES !== '0' || settings.LLM_VISIBLE_MEMORY_REPLIES !== '1' ||
+      settings.THINK_TURN !== '1' || settings.LLM_SIDE_MODEL !== 'base' ||
+      settings.LLM_ORDINARY_THINKING !== 'off' || settings.LLM_CAPTURE_REASONING !== '1' ||
+      settings.TRACE_HUNGER_ASSIST !== '1' || settings.TRACE_CRAFTING_HELP !== '1' ||
+      settings.MAX_WORLD_TURNS !== '0' || settings.EXCLUSIVE_ACTIONS !== '1' ||
+      Number(settings.THINK_MAX_MODEL_LEN) < Number(settings.LLM_MAX_MODEL_LEN) +
+        Number(settings.THINK_TOKENS) + Number(settings.THINK_ANSWER_TOKENS))
+    throw Error('Invalid student model or action settings');
+  if (settings.EARLY_MAX_BABIES !== settings.OHOL_SETTING_mtsEarlyMaxBabies ||
+      settings.EARLY_MAX_GENERATIONS !== settings.OHOL_SETTING_mtsEarlyMaxGenerations ||
+      Number(settings.FOUNDER_GRACE_YEARS)*60 !== Number(settings.OHOL_SETTING_mtsEveBirthCooldownSeconds))
+    throw Error('Student birth settings disagree with the native server');
+}
 
 const collections = {
   'sentence-teacher': { id:'pilot-qwen397b-teacher-sentence-20261212', name:'397B teacher', model:'qwen397b-matched', modelName:'Qwen3.5-397B-A17B', side:'qwen397b-matched' },
@@ -10,6 +32,12 @@ export function nightColony(key, attempt = '1') {
   if (!spec) return null;
   if (!/^[1-9]\d?$/.test(attempt)) throw Error('Pilot attempt must be an integer from 1 through 99');
   const runId = spec.id + (attempt === '1' ? '' : '-attempt-' + attempt);
+  if (key === 'sentence-student' && Number(attempt) >= 4) {
+    return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,
+      model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
+      playMinutes:profile.playMinutes,craftingHelp:true};
+  }
+  // Preserve historical identities for the phone archive.
   const timedStudent = key === 'sentence-student' && Number(attempt) >= 2;
   const craftingHelp = key === 'sentence-student' && Number(attempt) >= 3;
   return {...spec,key,attempt,runId,root:path.join('/data',runId),
@@ -23,6 +51,6 @@ export function nightSettings(colony) {
     WORLD_DIR:path.join(colony.root,'world'),LOG_DIR:logs,MONITOR_LOG_LINK:logs+'/{logPath}',
     MONITOR_PAUSE_COMMAND:'touch '+logs+'/research/pause.flag',MONITOR_RESUME_COMMAND:'rm '+logs+'/research/pause.flag',
     LLM_MODEL:colony.model,LLM_MODEL_NAME:colony.modelName,LLM_SIDE_MODEL:colony.side,
-    ...(colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {}),
-    ...(colony.craftingHelp ? {TRACE_CRAFTING_HELP:'1'} : {})};
+    ...(colony.currentStudent ? studentSettings : colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {}),
+    ...(!colony.currentStudent && colony.craftingHelp ? {TRACE_CRAFTING_HELP:'1'} : {})};
 }

@@ -9,11 +9,25 @@ instead. It is game time (time-scale.patch), so it holds while the turn
 clock is paused; wait-for-mothers.patch keeps a mom on cooldown from
 getting a baby anyway.
 
+Optional mtsBirthCooldownTaperSeconds adds three, two or one steps to
+that interval for mothers in generations one, two or three. Zero or
+absent leaves all intervals unchanged. This does not delay the first
+birth, change lifetime caps or affect a cooldown restored from disk.
+
 diff --git a/server/server.cpp b/server/server.cpp
-index 58c58de..1b0ace4 100644
+index 58c58de..fbea150 100644
 --- a/server/server.cpp
 +++ b/server/server.cpp
-@@ -2161,6 +2161,24 @@ static double pickBirthCooldownSeconds() {
+@@ -2133,7 +2133,7 @@ char isPlayerIgnoredForEvePlacement( int inID ) {
+
+
+
+-static double pickBirthCooldownSeconds() {
++static double pickBirthCooldownSeconds( int inMotherGeneration ) {
+     // Kumaraswamy distribution
+     // PDF:
+     // k(x,a,b) = a * b * x**( a - 1 ) * (1-x**a)**(b-1)
+@@ -2161,6 +2161,35 @@ static double pickBirthCooldownSeconds() {
      
      // v is in [0..1], the value range of Kumaraswamy
  
@@ -21,9 +35,9 @@ index 58c58de..1b0ace4 100644
 +    // mtsBirthCooldownMaxSeconds > 0 the cooldown is uniform in [min, max]
 +    // game seconds instead (a game year is 60 s), so a mother's babies come
 +    // years apart rather than ~2 minutes apart
-+    int mtsMin = 
++    int mtsMin =
 +        SettingsManager::getIntSetting( "mtsBirthCooldownMinSeconds", 0 );
-+    int mtsMax = 
++    int mtsMax =
 +        SettingsManager::getIntSetting( "mtsBirthCooldownMaxSeconds", 0 );
 +    if( mtsMax > 0 ) {
 +        if( mtsMin < 0 ) {
@@ -32,9 +46,27 @@ index 58c58de..1b0ace4 100644
 +        if( mtsMax < mtsMin ) {
 +            mtsMax = mtsMin;
 +            }
-+        return mtsMin + u * ( mtsMax - mtsMin );
++        double seconds = mtsMin + u * ( mtsMax - mtsMin );
++        // One existing random draw, then a deterministic extension by
++        // maternal generation. Eves are generation 1. From generation 4
++        // onward, even while earlier generations live, use normal spacing.
++        if( inMotherGeneration >= 1 && inMotherGeneration <= 3 ) {
++            int step = SettingsManager::getIntSetting(
++                "mtsBirthCooldownTaperSeconds", 0 );
++            if( step > 0 ) {
++                seconds += ( 4 - inMotherGeneration ) * (double)step;
++                }
++            }
++        return seconds;
 +        }
 +
      // put max at 5 minutes
      return v * 5 * 60;
      }
+@@ -11073,4 +11102,5 @@ int processLoggedInPlayer( int inAllowOrForceReconnect,
+             // set cool-down time before this worman can have another baby
+-            parent->birthCoolDown = pickBirthCooldownSeconds() + curTime;
++            parent->birthCoolDown = curTime +
++                pickBirthCooldownSeconds( parent->parentChainLength );
+
+             int parentRace = getRace( parent );

@@ -139,6 +139,14 @@ export class FakeGame {
       return;
     }
     switch (verb) {
+      case "JUMP": {
+        const carrier = [...this.players.values()].find((p) => p.held === -me.id);
+        if (!carrier || (me.age < 1 && carrier.id === me.motherId)) break;
+        carrier.held = 0;
+        [me.x, me.y] = [carrier.x, carrier.y];
+        this.later({ type: "PU", updates: [this.pu(carrier), this.pu(me)] });
+        break;
+      }
       case "MOVE": {
         const seq = Number(a[2].slice(1));
         const d = n.slice(3);
@@ -201,7 +209,8 @@ export class FakeGame {
           me.held = there;
           return this.later(this.mx(x, y), { type: "PU", updates: [this.pu(me)] });
         }
-        if (!this.near(me, x, y) || there) return this.later({ type: "PU", updates: [this.pu(me)] });
+        const blocked = me.held < 0 ? this.gd.blocksWalking(there) : !!there;
+        if (!this.near(me, x, y) || blocked) return this.later({ type: "PU", updates: [this.pu(me)] });
         if (me.held < 0) {
           const b = this.players.get(-me.held)!;
           [b.x, b.y] = [x, y];
@@ -250,7 +259,7 @@ export class FakeGame {
         if (!b || me.held !== 0 || !this.near(me, b.x, b.y) || b.age >= 5 || [...this.players.values()].some((q) => q.held === -id)) return this.later({ type: "PU", updates: [this.pu(me)] });
         me.held = -id;
         [b.x, b.y] = [me.x, me.y];
-        this.food = Math.max(0, this.food - 1); // nursing pickup cost
+        if (me.female && me.age >= 14 && me.age <= 40) this.food = Math.max(0, this.food - 1); // nursing pickup cost
         this.babyLog.push([Date.now(), id, "up"]);
         this.later({ type: "PU", updates: [this.pu(me)] }, this.fx());
         break;

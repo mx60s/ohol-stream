@@ -59,6 +59,23 @@ function camp() {
   return g;
 }
 
+test("an empty map leaves a starving player their decision and preserves the next chance to eat", async () => {
+  const g = camp();
+  g.world.food = g.food = 1;
+  const turns = { now: () => 0, gameTime: () => 1000, n: () => 1, acts: () => 1, actWindow: async () => {}, turns: async (n: number) => n };
+  const { a, A, seen } = agentFor(g, [], { turnClock: true, turnGameS: 2.4, timeScale: 1 }, { turns });
+  const first = await a.decideTurn();
+  assert.ok(first && first.kind !== "reflex");
+  assert.equal(seen.length, 1);
+  assert.equal(A.lastReflexGameS, null);
+  g.world.self!.held.id = id("Gooseberry");
+  assert.equal((await a.decideTurn())?.kind, "reflex", "held food needs no source on the map");
+  g.world.self!.held.id = 0;
+  g.world.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: id("Wild Gooseberry Bush"), contained: [] }, responsibleId: -1 }] });
+  assert.equal((await a.decideTurn())?.kind, "reflex");
+  assert.equal(seen.length, 1);
+});
+
 test("the starvation reflex uses server game seconds across retries, time-scale changes and process restarts", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ohol-reflex-"));
   try {
@@ -68,6 +85,7 @@ test("the starvation reflex uses server game seconds across retries, time-scale 
       const g = new FakeGame(gd, 1, 0, now);
       g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: 0, female: true });
       g.food = 2;
+      g.setTile(1, 0, id("Wild Gooseberry Bush"));
       g.start();
       const turns = { now, gameTime: () => gameTime, n: () => attempts, acts: () => Math.floor((gameTime - 1000) / 2.4),
         actWindow: async () => {}, turns: async (n: number) => n };
@@ -77,6 +95,8 @@ test("the starvation reflex uses server game seconds across retries, time-scale 
     const plan = await first.a.decideTurn();
     assert.equal(plan?.kind, "reflex");
     await first.a.actTurn(plan!);
+    assert.ok(first.g.world.food > 2);
+    first.g.world.food = 2; // hungry again before the cooldown expires
     // Frozen for a wall day, retried many times; the same body then reconnects at a different time scale.
     wall += 86_400_000;
     attempts += 123;

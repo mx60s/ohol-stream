@@ -43,7 +43,7 @@ test("the system prompt and the tool descriptions are the written spec's, word f
   assert.match(tools.find((t) => t.function.name === "say")!.function.description, /within 16 tiles/);
 });
 
-test("14 tools for an adult; jump only under 3, pick_up_baby from 10, think from 3 and only with thinking turns on", () => {
+test("14 tools for an adult; jump when carried or under 3, pick_up_baby from 10, think from 3 and only with thinking turns on", () => {
   assert.equal(names(23).length, 14);
   assert.deepEqual(names(1), ["look", "recall", "remember", "set_goal", "go", "use", "drop", "eat", "give", "say", "emote", "wait", "jump"]);
   assert.deepEqual(names(5), ADULT.filter((n) => n !== "pick_up_baby"));

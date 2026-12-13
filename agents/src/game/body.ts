@@ -668,8 +668,14 @@ export class Body {
       if (far) return far;
     }
     if ((x == null || y == null) && (this.world.self?.held.id ?? 0) < 0) {
-      // server.cpp DROP: a baby can be set down on any tile that doesn't block walking, so on your own tile
-      [x, y] = p;
+      // server.cpp DROP allows a child on any walkable tile. A pile made under
+      // our feet can now block the very tile we are standing on.
+      const nearby = this.world.walkable(...p) ? [p] : DIRS4
+        .map(([dx, dy]): Pos => [p[0] + dx, p[1] + dy])
+        .filter(([sx, sy]) => this.world.walkable(sx, sy));
+      const spot = nearby.find(([sx, sy]) => !this.world.objAt(sx, sy).id) ?? nearby[0];
+      if (!spot) return "no empty spot for the child: every tile here and beside you blocks walking";
+      [x, y] = spot;
     }
     if (x == null || y == null) {
       // nearest empty walkable neighbor, else own tile
@@ -702,6 +708,9 @@ export class Body {
     const add = !!into && into.numSlots > 0 && this.world.objAt(x, y).contained.length > 0 && !this.gd.transition(heldId, there);
     const r = await this.act(add ? `USE ${x} ${y} ${there}` : `DROP ${x} ${y} -1`, x, y);
     if (Body.unchanged(r)) this.noteNoop({ kind: "drop", x, y, held: heldId, target: there });
+    // A child leaves the map object unchanged. Include the drop location in the
+    // receipt so a nearby release is not reported as being on our own tile.
+    if (heldId < 0 && this.world.self?.held.id === 0 && (this.pos?.[0] !== x || this.pos?.[1] !== y)) return `drop: at (${x},${y}); holding ${r.heldBefore} -> ${r.heldAfter}`;
     const out = this.summarize("drop", x, y, r) + moved;
     // server.cpp DROP: an item goes only onto an empty tile or into a container with room
     const o = this.gd.get(there);
@@ -713,7 +722,7 @@ export class Body {
         ? `${out} (the ${this.gd.name(there)} is full: ${n} of ${o.numSlots})`
         : `${out} (the ${this.gd.name(there)} can't take the ${this.gd.name(heldId)}; an item can only be put on an empty tile or into a container that takes it)`;
     }
-    if (/nothing happened$/.test(out) && heldId < 0 && o) return `${out} (the baby wasn't set down on the ${this.gd.name(there)}; drop without x,y sets it down where you stand)`;
+    if (/nothing happened$/.test(out) && heldId < 0 && o) return `${out} (the baby wasn't set down on the ${this.gd.name(there)}; drop without x,y tries a walkable tile here or beside you)`;
     // dropping onto a loose item swaps them (the game's rule): say it plainly, the raw "tile A -> B; holding B -> A" was missed
     const nowHeld = this.world.self?.held.id ?? 0;
     if (heldId > 0 && there > 0 && nowHeld > 0 && nowHeld !== heldId && this.world.objAt(x, y).id === heldId)
@@ -968,6 +977,13 @@ export class Body {
         if (gives) out.push({ x, y, d: Math.max(Math.abs(dx), Math.abs(dy)), id, gives });
       }
     return out.sort((a, b) => a.d - b.d);
+  }
+
+  /** Whether automatic forage has a target now. The walk and pickup can still fail during the action. */
+  canTryForage(): boolean {
+    const me = this.world.self;
+    if (!me || this.world.carrierOf(me) || this.conditionBlock()) return false;
+    return this.gd.isFood(me.held.id) || this.foodSources().length > 0;
   }
 
   /**

@@ -11,7 +11,7 @@ import { nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
 import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError, Llm, LlmDeadlineError, LlmHttpError, LlmStreamError, llmLogFields, type ChatMessage, type ChatOptions, type LlmResult } from "./llm.ts";
-import { ThinkCooldown, thinkCooldownPath, readThinkingResult, requiresThinkingGoal, visibleGoalThinkFormat, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
+import { MATCHED_STUDENT_MODEL, ThinkCooldown, thinkCooldownPath, readThinkingResult, requiresThinkingGoal, visibleGoalThinkFormat, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
 import { isLostModelError, type LifeRoute, type LifeRouteHandle } from "./router.ts";
 import { YearMemory, blocksShown, summaryMaxTokens, yearLinesPath, YEAR_LINE_REPLY_TOKENS, type YearLine } from "./memory.ts";
 import { KEPT_MAX, KeptMemory, keptMemoryPath } from "./kept.ts";
@@ -272,6 +272,7 @@ interface ThinkJob {
   /** act windows opened when it started (its own is the first of THINK_TURNS it stands still through), and held turns */
   startActs: number;
   startHeld: number;
+  thinkWindow?: { limit: number; trimmedTurns: number; retried: boolean };
   observation: string;
   obsWorldT: number;
   route: LifeRoute | null;
@@ -744,13 +745,19 @@ export class Agent implements TurnAgent<TurnPlan> {
         // or the decisions' shared backoff
         // LLM_SIDE_MODEL: the year lines and blocks go to that model on the life's pod, not to the life's own
         const side = sideModel(this.cfg, "summary");
-        if (side) return this.lifeLlm(null, Date.now() + ms).chat(messages, { ...summaryCallOptions(this.cfg, years), attemptTimeoutMs: ms, accounting: "summary", ...sideModelOptions(side, route) });
+        if (side) return this.lifeLlm(null, Date.now() + ms).chat(messages, { ...summaryCallOptions(this.cfg, years), attemptTimeoutMs: ms, accounting: "summary", ...sideModelOptions(side, route) }).then((r) => {
+          if (this.cfg.llmModel !== MATCHED_STUDENT_MODEL || r.servedModel === "base") return r;
+          const reason = `expected base for memory, got ${r.servedModel ?? "no served model"}`;
+          this.failTraceContract(reason);
+          // YearMemory rejects the envelope and retains the actual reply for the log.
+          return { ...r, traceEnvelopeError: reason };
+        });
         return this.lifeLlm(route, Date.now() + ms).chat(messages, { ...summaryCallOptions(this.cfg, years), attemptTimeoutMs: ms, accounting: "summary" });
       },
       onDone: (r) =>
         this.log.write("llm.jsonl", {
           t: Date.now(), kind: r.block ? "yearblock" : years ? "yearline" : "summary", agentId: this.id, playerId: this.world?.selfId ?? null, lifeIndex: this.lifeIndex, input: r.input,
-          ...(r.ok ? { memory: r.memory } : { error: r.error, ...this.callTags(this.route?.route() ?? null) }),
+          ...(r.ok ? { memory: r.memory } : { error: r.error, ...this.sideCallTags("summary", this.route?.route() ?? null) }),
           ...(r.result ? { reply: r.result.text, ...llmLogFields(r.result, this.log.dir ?? null), finishReason:r.result.finishReason } : {}),
           ...(years ? { yearLineJsonRejects: this.mem.jsonRejects } : {}),
         }),
@@ -766,6 +773,12 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (!this.cfg.studyArm) return {};
     const fixed = this.cfg.studyArm === "control" ? this.cfg.controlAdapter ?? null : null;
     return { requestedModel: fixed ? fixed.name : null, ...(fixed ? { controlAdapter: fixed } : {}) };
+  }
+
+  /** A call with no completed response still records the requested side model, never the ordinary adapter. */
+  private sideCallTags(kind: "think" | "summary", route: LifeRoute | null) {
+    const side = sideModel(this.cfg, kind);
+    return side ? { requestedModel: side, pod: route?.pod ?? null } : this.callTags(route);
   }
 
   /** this life's memory lines as the model sees them ([] with MEMORY_SUMMARY=0) */
@@ -1551,7 +1564,9 @@ export class Agent implements TurnAgent<TurnPlan> {
       this.record("(could not act)", `the world went on for ${n} turn${n === 1 ? "" : "s"} without you: you could not act meanwhile; look again at where you are and what you hold`, false);
     }
     this.body.syncForce();
-    if (this.reflexDue()) return { kind: "reflex" };
+    // Under the turn clock an unsuccessful reflex still spends this entire decision.
+    // Check our own map while time is frozen, before giving up the chance to travel or jump.
+    if (this.reflexDue() && this.body.canTryForage()) return { kind: "reflex" };
     // no call possible now: the run's spend cap or the daily cap (the run pauses for it), or the shared backoff after
     // provider failures (an outage: the world holds)
     if (this.llm.overBudget) {
@@ -1886,7 +1901,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (!this.cfg.traceHungerAssist || capacity <= 0 || food >= capacity || world.currentAge(me) < BABY_AGE ||
         (food > 3 && food > Math.floor(capacity / 4))) return null;
     const need = food <= 3 ? "You are starving." : "You are very hungry.";
-    if (world.carrierOf(me)) return { text: `${need} Ask to be put down so you can get food.` };
+    if (world.carrierOf(me)) return { text: `${need} Use jump to get down so you can get food.` };
     if (this.gd.condition(me.held.id)) return { text: `${need} Your hands are taken by the ${this.gd.name(me.held.id)}. Ask for help getting food.` };
     if (this.gd.isFood(me.held.id)) return { text: `${need} Use eat with no target now to eat the ${this.gd.name(me.held.id)} in your hands.` };
     const body = this.body!;
@@ -1998,7 +2013,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const thoughtArg = this.cfg.traceThought === "arg";
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
     const age = world.currentAge(world.self!);
-    const tools = traceTools({ age, thinkTurns: t ? t.turns : null, thoughtArg });
+    const tools = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
     return { age, tools, system: traceSystem(this.cfg.traceThought), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg } };
   }
 
@@ -2122,6 +2137,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     // all the same (a server that ignored the grammar) is not used and does not join the conversation: a turn kept
     // without its thought is what the following turns copy
     if (parsed.ok && this.cfg.traceThought === "required" && !parsed.call.thought) parsed = { ok: false, reason: TRACE_NO_THOUGHT };
+    if (this.cfg.llmModel === MATCHED_STUDENT_MODEL && res.servedModel !== MATCHED_STUDENT_MODEL) {
+      parsed = { ok: false, reason: `expected ${MATCHED_STUDENT_MODEL} for action, got ${res.servedModel ?? "no served model"}` };
+    }
     const acted = parsed.ok ? traceAction(parsed.call, tools.map((x) => x.function.name)) : null;
     // the messages as sent are in the replay fields (llmLogFields); `observation` is the new world message alone, and
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
@@ -2221,6 +2239,10 @@ export class Agent implements TurnAgent<TurnPlan> {
         if (guard.count >= 3) {
           guard.count++;
           this.lastAction = reply.action ? describeAction(reply.action) : call.name;
+          // A skipped choice still counts toward the configured reflection prompt.
+          // Do not add a fictional world transition to the cycle detector.
+          if (this.cfg.thinkNudgeOnRepeat && w?.self && w.currentAge(w.self) >= BABY_AGE)
+            this.repeatRun = { key, desc: this.lastAction, n: guard.count };
           this.record(this.lastAction, TRACE_REPEAT_NOTICE, true, TRACE_REPEAT_NOTICE);
           this.ev("system", TRACE_REPEAT_NOTICE, { repeatSuppressed: true, tool: call.name, args: call.args, consecutive: guard.count, ...this.roundField() });
           if (reply.extraCalls) this.record("(one action)", "only one call is considered per turn", false, "Only one call is considered per turn.");
@@ -2960,7 +2982,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     }
     this.repeatShown = { desc: run!.desc, n: run!.n };
     this.hooks.thinkGate?.nudge("repeatShown");
-    return REPEAT_TEXT.line(wording, run!.n, run!.desc);
+    return REPEAT_TEXT.line(wording, run!.n, run!.desc, this.cfg.traceRepeatGuard);
   }
 
   /** OBS_LAYOUT=v2: the world time of this life's turn 0 (turn = age x 25), fixed at its first observation */
@@ -3127,11 +3149,12 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.repeatRun = null;
     this.cycleTrail = [];
     // a fresh observation: nothing consumed (pending alerts stay for the return), no memory tick
-    const repeatLine = repeat ? `${repeat.cycle ? REPEAT_TEXT.cycleThinkSentence(repeat.desc, repeat.n) : REPEAT_TEXT.thinkSentence(repeat.desc, repeat.n)}\n\n` : "";
+    const repeatLine = repeat ? `${repeat.cycle ? REPEAT_TEXT.cycleThinkSentence(repeat.desc, repeat.n) : REPEAT_TEXT.thinkSentence(repeat.desc, repeat.n, this.cfg.traceRepeatGuard)}\n\n` : "";
     let observation: string;
     let messages: ChatMessage[];
     let traceExtra: Record<string, unknown> = {};
-    let traceRetry: (() => ChatMessage[] | null) | null = null;
+    let traceRetry: ((error: unknown) => ChatMessage[] | null) | null = null;
+    let thinkWindow: ThinkJob["thinkWindow"];
     if (this.cfg.traceFormat && this.trace) {
       // TRACE_FORMAT: the thinking call continues the conversation. Its message is the think tool's result so far: all
       // she remembers, one look, and the question. It is not kept; the conclusion is (finishThinking)
@@ -3140,17 +3163,36 @@ export class Agent implements TurnAgent<TurnPlan> {
       const craft = this.craftingScene(c);
       observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c)}\n\n${craft ? craft + "\n\n" : ""}${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
       // the token budget: a thinking turn needs room for its whole thought and answer
-      const tr = this.trace;
-      if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: thinkRequestOptions(this.cfg).maxTokens!, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, observation, wire), tools)) })) this.traceBudgetCut = true;
-      messages = traceMessages(system, this.trace, observation, wire);
-      // refused as too long after all: the window is cut to half and the thinking call made once more
-      traceRetry = () => {
+      // fitWindow and cutWindow splice turns and rewrite the opening. Reserve space for reasoning
+      // on a private window so even a failed request cannot evict ordinary history or its recipe.
+      const tr = { ...this.trace, turns: this.trace.turns.slice() };
+      const limit = this.cfg.thinkMaxModelLen || this.cfg.llmMaxModelLen || 0;
+      // The matched server has extra space for recall. A character estimate must never
+      // discard a useful fact before the tokenizer has seen the full conversation.
+      const fullFirst = this.cfg.llmModel === MATCHED_STUDENT_MODEL;
+      const budget = thinkRequestOptions(this.cfg).maxTokens!;
+      const trimmedTurns = fullFirst ? 0 : fitWindow(tr, { limit, budget, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, observation, wire), tools)) });
+      const window: NonNullable<ThinkJob["thinkWindow"]> = { limit, trimmedTurns, retried: false };
+      thinkWindow = window;
+      messages = traceMessages(system, tr, observation, wire);
+      // One context-only retry within the same deadline. Remove complete pairs, never
+      // the pending call or its recall. Rebuild the opening at the historical boundary.
+      const years = this.traceYears();
+      traceRetry = (error) => {
         const done = tr.turns.filter((x) => x.world != null).length;
-        const keep = Math.floor(done / 2);
-        if (!cutWindow(tr, { max: keep, keep, years: this.traceYears() })) return null;
-        this.traceBudgetCut = true;
-        this.traceGauge.refused();
-        return traceMessages(system, tr, observation, wire);
+        if (!done) return null;
+        const message = error instanceof Error ? error.message : "";
+        const capacity = Number(/context length (?:is |of )?(\d+)/i.exec(message)?.[1]) || limit;
+        const input = Number(/(\d+) input tokens/i.exec(message)?.[1]);
+        const ratio = input ? input / requestChars(messages, tools) : this.traceGauge.ratio;
+        let retry: ChatMessage[];
+        let keep = fullFirst ? done - 1 : Math.floor(done / 2);
+        do {
+          window.trimmedTurns += cutWindow(tr, { max: keep, keep, years });
+          retry = traceMessages(system, tr, observation, wire);
+        } while (fullFirst && keep-- > 0 && requestChars(retry, tools) * ratio + budget + 64 > capacity);
+        window.retried = true;
+        return retry;
       };
       // the tools stay in the system block (the same prefix as her ordinary turns); no call is parsed or wanted.
       // TRACE_WIRE=native: the conversation goes as plain text without tools: a model's extended thinking does not
@@ -3166,7 +3208,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const now = Date.now();
     const job: ThinkJob = {
       life: this.lifeSeq, playerId: me.id, startRound: turns.n?.() ?? 0, startActs: turns.acts?.() ?? 0, startHeld: turns.heldTurns?.() ?? 0,
-      observation, obsWorldT: w.now(), route,
+      observation, obsWorldT: w.now(), route, thinkWindow,
       abort: new AbortController(), release: slot.release, callStartedAt: now, deadline: now + this.cfg.thinkDeadlineMs,
       promise: Promise.resolve(), done: false, ended: false, partial: "", partialTokens: 0, partialReply: "",
       ...(this.goalNudgeShown ? { trigger: "goal" as const } : this.cfg.thinkNudge || (this.cfg.thinkNudgeOnRepeat ?? 0) > 0 ? { trigger: repeat ? "repeat" as const : this.nudgeShown ? "nudge" as const : "voluntary" as const } : {}),
@@ -3195,7 +3237,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       .chat(messages, thinkOpts)
       .catch((e) => {
         // TRACE_FORMAT: refused as too long: once more on a shorter window (traceRetry), within the same deadline
-        const shorter = contextLengthError(e) && traceRetry ? traceRetry() : null;
+        const shorter = contextLengthError(e) && traceRetry ? traceRetry(e) : null;
         if (!shorter) throw e;
         return this.llm.chat(shorter, thinkOpts);
       })
@@ -3277,9 +3319,10 @@ export class Agent implements TurnAgent<TurnPlan> {
     }
     const r = readThinkingResult(job.result, this.cfg);
     if (!r.ok) {
+      if (r.contractViolation) this.failTraceContract(r.reason);
       const text = THINK_TEXT.unreadable(r.reason);
       this.record("think", text);
-      return this.endThinking(job, "unreadable", text, { returnWaitMs });
+      return this.endThinking(job, "unreadable", text, { returnWaitMs, error: r.reason });
     }
     // In exclusive mode, date any accepted fields from the return.
     const returnedAt = this.world?.now() ?? Date.now();
@@ -3308,7 +3351,8 @@ export class Agent implements TurnAgent<TurnPlan> {
   /**
    * An urgent event while thinking: the call is aborted (its GPU work freed), no other call is made, and the agent is back
    * at the next decide phase. What it had thought is kept: a reply that had already come back is applied (goal,
-   * remember, thought) and said to be cut short; otherwise the reasoning received so far is shown on its next turn, in the
+   * remember, thought) and said to be cut short. For the matched student only the visible conclusion and goal
+   * can enter history. Other profiles can also show the reasoning received so far on the next turn, in the
    * think line and in its recent thoughts, as the last complete sentences up to about THINK_PARTIAL_CHARS (thoughtExcerpt),
    * with the reason it was interrupted. Under THINK_PARTIAL_MIN_TOKENS of thought only the interrupt is said. The kind
    * "think" record carries the partial thought in full (outcome "interrupted-kept").
@@ -3321,6 +3365,12 @@ export class Agent implements TurnAgent<TurnPlan> {
     // the call had already come back: apply its reply as on a normal return, cut short
     if (job.done && job.result) {
       const r = readThinkingResult(job.result, this.cfg);
+      if (!r.ok && r.contractViolation) {
+        this.failTraceContract(r.reason);
+        const text = THINK_TEXT.unreadable(r.reason);
+        this.record("think", text);
+        return this.endThinking(job, "unreadable", text, { interruptedBy: reason, error: r.reason });
+      }
       if (r.ok) {
         const returnedAt = this.world?.now() ?? Date.now();
         const keptAt = this.cfg.exclusiveActions ? returnedAt : at;
@@ -3337,7 +3387,9 @@ export class Agent implements TurnAgent<TurnPlan> {
         return this.endThinking(job, "interrupted-kept", text, { interruptedBy: reason, replyBack: true, set: { thought: r.thought, goal: goalSet ? this.goal : null, remember: r.remember }, notDone: r.notDone });
       }
     }
-    const partial = this.cfg.llmVisibleSideReplies ? "" : job.partial || job.result?.reasoningText || "";
+    // Leave incomplete student replies and the entire reasoning stream in endThinking's log only.
+    const partial = this.cfg.llmModel === MATCHED_STUDENT_MODEL || this.cfg.llmVisibleSideReplies
+      ? "" : job.partial || job.result?.reasoningText || "";
     const tokens = job.partialTokens || Math.round(partial.trim().length / 4);
     // the same cleaning as an ordinary thought (control characters, whitespace), then the excerpt
     const excerpt = tokens >= THINK_PARTIAL_MIN_TOKENS ? thoughtExcerpt(cleanText(partial, partial.length + 1)) : "";
@@ -3380,9 +3432,10 @@ export class Agent implements TurnAgent<TurnPlan> {
       t: Date.now(), kind: "think", agentId: this.id, playerId: job.playerId, lifeIndex: this.lifeIndex,
       round: job.startRound, startRound: job.startRound, endRound, roundsOut, heldRounds, outcome, returnWaitMs,
       callMs: (res ? res.latencyMs : Date.now() - job.callStartedAt), observation: job.observation,
+      ...(job.thinkWindow ? { thinkWindow: job.thinkWindow } : {}),
       ...(job.trigger ? { trigger: job.trigger, nudgeGroup: this.nudgeLife?.assignment.group ?? null } : {}),
       ...(job.repeatCycle ? { repeatCycle: true } : {}),
-      ...(res ? { reply: res.text, ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason } : this.callTags(job.route)),
+      ...(res ? { reply: res.text, ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason } : this.sideCallTags("think", job.route)),
       ...(!res && job.partial && !this.cfg.llmVisibleSideReplies && this.cfg.llmCaptureReasoning !== false ? {
         partialThought: job.partial,
         partialTokens: job.partialTokens || Math.round(job.partial.trim().length / 4),

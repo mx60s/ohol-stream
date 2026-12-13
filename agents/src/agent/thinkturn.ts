@@ -245,11 +245,22 @@ goal-tail ::= "\"" | [^\x00-\x1f"\\] goal-tail | "\\" ["\\/bfnrt] goal-tail | "\
 };
 
 /** A thinking reply, read: a thought, a goal, what to remember (at most `rememberMax`), and what it held that isn't done. */
+// The matched student is trained only on ordinary actions. Its side calls must come from base.
+export const MATCHED_STUDENT_MODEL = "qwen32b-night-adapter";
+
+/** A thinking reply, read: a thought, a goal, what to remember, and what it held that isn't done. */
 export type ThinkReply =
   | { ok: true; thought: string | null; goal: string | null; remember: string[]; rememberDropped: number; rememberUnusable: boolean; notDone: ("say" | "forget" | "actions")[] }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; contractViolation?: boolean };
 
-export function readThinkingResult(r: LlmResult, cfg: { llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }): ThinkReply {
+export function readThinkingResult(r: LlmResult, cfg: { llmModel?:string; llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }): ThinkReply {
+  if (cfg.llmModel === MATCHED_STUDENT_MODEL) {
+    // Only a finished response can reach this parser. Interrupted streams have no final model/finish fields.
+    if (r.servedModel !== "base") return { ok: false, contractViolation: true, reason: `expected base for think, got ${r.servedModel ?? "no served model"}` };
+    if (r.finishReason !== "stop") return { ok: false, reason: `incomplete thinking reply (finish reason ${r.finishReason})` };
+    if (cfg.llmVisibleSideReplies || !r.reasoningText?.trim()) return { ok: false, contractViolation: true, reason: "no reasoning text came back on a completed student think" };
+    if (r.traceEnvelopeError || r.toolCalls?.length) return { ok: false, contractViolation: true, reason: r.traceEnvelopeError || "thinking reply included a tool call" };
+  }
   if (cfg.llmVisibleSideReplies) {
     const problem = visibleSideReplyProblem(r);
     if (problem) return {ok:false,reason:problem};

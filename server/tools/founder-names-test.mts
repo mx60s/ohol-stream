@@ -1,5 +1,5 @@
 // Native regression check. From the repo root after server/build.sh:
-// agents/node_modules/.bin/tsx server/tools/founder-names-test.mts
+// agents/node_modules/.bin/tsx server/tools/founder-names-test.mts [build_dir] [--birth-spacing]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -80,7 +80,7 @@ async function speak(folder: string, life: Life, words: string) {
 }
 
 const studySeed = "818632245 2460700523";
-async function runWorld(folder: string, assigned: boolean, check: (port: number) => Promise<void>, seed = studySeed) {
+async function runWorld(folder: string, assigned: boolean, check: (port: number) => Promise<void>, seed = studySeed, settings: Record<string, string> = {}) {
   const port = await unusedPort();
   const fd = openSync(path.join(folder, "server.log"), "a");
   const server = spawn(path.join(repo, "server/run.sh"), [build, folder], {
@@ -93,6 +93,7 @@ async function runWorld(folder: string, assigned: boolean, check: (port: number)
       OHOL_SETTING_mtsEveBirthCooldownSeconds: "0", OHOL_SETTING_mtsBirthCooldownMinSeconds: "0",
       OHOL_SETTING_mtsBirthCooldownMaxSeconds: "0", OHOL_SETTING_mtsForceNameSeconds: "5000",
       OHOL_SETTING_mtsPlayerSaves: "1", OHOL_SETTING_mtsAssignFounderSurnames: assigned ? "1" : "0",
+      ...settings,
     },
   });
   closeSync(fd);
@@ -232,7 +233,57 @@ async function drawFamilies(seed: string) {
   }
 }
 
-if (process.argv[3] === "--compare-game-random") {
+// Reuse a saved adult so each case has one known mother at the same age.
+// The readiness file is the actual input used by lockstep admissions.
+async function birthSpacing() {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ohol-birth-spacing-"));
+  const file = path.join(dir, "playerSaves.txt");
+  const settings = {
+    OHOL_SETTING_forceAllPlayersEve: "0", OHOL_SETTING_mtsNoCooldownBypass: "1",
+    OHOL_SETTING_mtsBirthCooldownMinSeconds: "300", OHOL_SETTING_mtsBirthCooldownMaxSeconds: "360",
+  };
+  try {
+    await runWorld(dir, false, async port => {
+      const mother = await login(port, 1);
+      assert.equal(mother.eves.get(mother.id), mother.id);
+      await advance(dir, 1);
+      mother.conn.close();
+    }, studySeed, settings);
+    const save = readFileSync(file, "utf8").split("\n");
+    const index = save.findIndex(line => line.startsWith("P "));
+    const fields = save[index].split(" ");
+    // mtsWritePlayer writes parentChainLength between parentID and lineageEveID.
+    assert.equal(fields[10], "1");
+    for (const [generation, step, minimum] of [[1, 0, 300], [1, 80, 540], [2, 80, 460], [3, 80, 380], [4, 80, 300], [5, 80, 300]]) {
+      fields[10] = String(generation);
+      save[index] = fields.join(" ");
+      writeFileSync(file, save.join("\n"));
+      await runWorld(dir, false, async port => {
+        const mother = await login(port, 1, true);
+        const baby = await login(port, 2);
+        try {
+          assert.equal(baby.eves.get(baby.id), mother.id);
+          const report = () => readFileSync(path.join(dir, "mtsBirthReady.txt"), "utf8").trim().split(/\s+/).map(Number);
+          await waitFor(() => report()[3] === baby.id, "birth readiness did not update");
+          const [ready, soonest, game] = report();
+          assert.equal(ready, 0);
+          const delay = soonest - Math.floor(game);
+          assert.ok(delay >= minimum && delay <= minimum + 60, `G${generation} step ${step} got ${delay}s`);
+        } finally {
+          baby.conn.close();
+          mother.conn.close();
+        }
+      }, studySeed, { ...settings, OHOL_SETTING_mtsBirthCooldownTaperSeconds: String(step) });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[3] === "--birth-spacing") {
+  await birthSpacing();
+  console.log("Native birth cooldowns passed for G1–5 and the untapered control.");
+} else if (process.argv[3] === "--compare-game-random") {
   const first = await drawFamilies(studySeed);
   await sleep(1100);
   const second = await drawFamilies(studySeed);

@@ -124,3 +124,31 @@ test('dedicated endpoint binding and generation four target use real links and a
     lives[2].motherPlayerId=90;fs.writeFileSync(path.join(tmp,'research/lives.snapshot.json'),JSON.stringify(lives));assert.equal(collectionTarget(tmp,run,1200),null);
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 });
+
+test('matched student verifies both base calls, rejects a reverted flag and records reasoning evidence', async () => {
+  const initial = {...config};
+  try {
+    Object.assign(config,{llmModel:'qwen32b-night-adapter',llmSideModel:'base'});
+    const probe = (which = '', changes = {}) => runTeacherProbe(okPost,async (ms,opts) => {
+      const result = await okChat(ms,opts);
+      if (!opts.model) return result;
+      assert.equal(opts.model,'base');
+      if (opts.stream) assert.ok(opts.deadline! - Date.now() > 110_000);
+      return {...result,servedModel:'base',...((opts.stream ? 'think' : 'year') === which ? changes : {})};
+    },()=>fixed);
+    const proof = await probe();
+    assert.deepEqual(proof.calls.slice(-2).map(c=>[c.servedModel,c.finishReason,c.reasoningTokens,c.reasoningChars>0]),
+      [['base','stop',6,true],['base','stop',0,false]]);
+    for (const kind of ['think','year']) {
+      await assert.rejects(probe(kind,{servedModel:config.llmModel}),/violated|wrong served/);
+      await assert.rejects(probe(kind,{finishReason:'length'}),/violated/);
+      await assert.rejects(probe(kind,{traceEnvelopeError:'expected one assistant choice'}),/violated/);
+    }
+    await assert.rejects(probe('think',{reasoningText:null}),/violated/);
+    config.llmVisibleSideReplies=true;
+    await assert.rejects(probe(),/requires extended reasoning/);
+    config.llmVisibleSideReplies=false;
+    config.thinkTurn=false;
+    await assert.rejects(probe(),/must offer think/);
+  } finally { Object.assign(config,initial); }
+});

@@ -254,12 +254,31 @@ test("drop with a baby in arms sets it down on your own tile even when every til
   g.start();
   const body = new Body(g.conn, g.world, gd);
   assert.match(await body.pickUpBaby(2), /drop it first/);
+  g.players.get(1)!.held = -2;
   g.world.self!.held = { id: -2, contained: [] } as never;
   const STONE = gd.idByName("Stone")!;
   for (const [x, y] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) g.setTile(x, y, STONE);
   const r = await body.drop();
   assert.doesNotMatch(r, /no empty spot/);
   assert.ok(g.sent.some((c) => c.startsWith("DROP 0 0")), g.sent.join("|"));
+  assert.equal(g.world.self!.held.id, 0, "a nonblocking Stone allows the drop");
+});
+
+test("a pile built under the caregiver allows an adjacent child drop, a meal and a pickup", async () => {
+  const g = setup(-2, [1, 0]);
+  g.addPlayer({ id: 2, x: 0, y: 0, age: 3.5, held: 0, female: false, motherId: 1 });
+  g.food = 4;
+  const pile = gd.idByName("Pile of Yew Branches")!;
+  assert.ok(gd.blocksWalking(pile));
+  g.setTile(0, 0, pile);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  assert.match(await body.forage(), /ate Gooseberry.*picked up baby/);
+  assert.equal(g.world.self!.held.id, -2);
+  assert.ok(g.food > 4);
+  assert.deepEqual(g.babyLog.map(e => e[2]), ["down", "up"]);
+  assert.ok(!g.sent.includes("DROP 0 0 -1"));
+  assert.equal(g.tile(0, 0), pile);
 });
 
 test("drop aimed at an occupied tile puts the item on the nearest empty tile and says so", async () => {

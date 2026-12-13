@@ -66,7 +66,7 @@ test("a mother is told when her baby becomes hungry, again every few rounds with
   assert.match(personText(c, w.players.get(3)!), /^LENA III \(your baby, 1, blue milkweed in hair\) on the ground 3 tiles east, crying with hunger\.$/);
   // a mother past 40 cannot nurse: she is not told to pick her up
   w.players.get(1)!.age = 45;
-  assert.deepEqual(babyLines(c, told, { heard: [], seen: [], round: 10 }).lines, ["Your baby LENA III is crying with hunger, 3 tiles east. You cannot nurse her: a woman of 14 to 40 must pick her up."]);
+  assert.deepEqual(babyLines(c, told, { heard: [], seen: [], round: 10 }).lines, ["Your baby LENA III is crying with hunger, 3 tiles east. You cannot nurse her. Once she is on the ground, give her food or let a nursing woman pick her up."]);
 });
 
 test("any sound a hungry baby makes is told as hungry crying, not quoted; other adults get a shorter line", () => {
@@ -186,6 +186,39 @@ test("both sides learn when nursing changes while held, including weaning, a bir
   assert.equal(message(), "", "a change with the same feeding capability adds no chatter");
 });
 
+test("a carried child turning three can use the offered jump under the strict grammar and then eat", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 3, held: 0, female: true, motherId: 2 }, { id: 2, x: 0, y: 0, age: 41, held: -1, female: true }],
+    tiles: [[1, 0, "Wild Gooseberry Bush"]], food: 1,
+    decisions: [call("jump", {}, "I must get down to eat."), call("look", {}, "I can look now.")],
+    over: { traceHungerAssist: true, traceStrictReply: true, traceSingleSentence: true, traceThought: "required" },
+  });
+  R.A.traceNew = false;
+  R.A.trace.mem.age = 2;
+  R.A.trace.mem.nursing = "2:1:false:false";
+  await R.until(() => R.calls.length >= 2);
+  assert.match(body(R, 0), /You are now 3[\s\S]*You can jump down and eat[\s\S]*Use jump to get down/);
+  const hasJump = (i: number) => (R.calls[i].opts.extra as any).tools.some((t: any) => t.function.name === "jump");
+  assert.ok(hasJump(0));
+  assert.ok(R.game.sent.includes("JUMP 0 0"));
+  assert.ok(!hasJump(1), "jump leaves the menu after release");
+  assert.match(body(R, 1), /wriggled out[\s\S]*ate a Gooseberry/);
+  assert.ok(R.game.food > 1);
+  assert.equal(R.events.filter(e => e.data?.reflex).length, 1, "no reflex while held");
+});
+
+test("an untargeted drop from a blocked tile reports the actual child position", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, age: 20, x: 0, y: 0, female: true, held: -2 }, { id: 2, age: 1, x: 0, y: 0, female: true, held: 0, motherId: 1 }],
+    tiles: [[0, 0, "Pile of Yew Branches"], [1, 0, "Wild Gooseberry Bush"]], decisions: [call("drop"), call("look")],
+  });
+  await R.until(() => R.calls.length >= 2);
+  assert.equal(R.game.world.self!.held.id, 0);
+  const child = R.game.world.players.get(2)!;
+  assert.deepEqual(R.game.world.posOf(child), [-1, 0]);
+  assert.match(body(R, 1), /You set .* down at \(-1, 0\)\./);
+});
+
 test("a nursing woman picking up a four-year-old sees both the refill and the child's ability to self-feed", async () => {
   const R = lena([call("pick_up_baby", { person: "LENA II" }), call("look")]);
   await R.until(() => R.calls.length >= 2);
@@ -234,7 +267,7 @@ test("hunger assist uses the current ability to eat, including hand, age, capaci
   assert.match(draft(3, 8), /Your hands are taken by the Hog Cut\. Ask for help getting food\./);
   me.held.id = 0;
   w.players.get(4)!.held.id = -me.id;
-  assert.match(draft(3, 8), /Ask to be put down so you can get food\./);
+  assert.match(draft(3, 8), /Use jump to get down so you can get food\./);
   w.players.get(4)!.held.id = 0;
   me.age = 2.999;
   assert.match(draft(1, 8), /Cry F so someone feeds you\./);
@@ -829,7 +862,7 @@ const BIRTH_ALERT_TEXT = 'you gave birth to LENA III: pick the baby up now, and 
 test("every birth says how to name the baby; the first keeps its long notice", () => {
   assert.equal(NOTICE.birth(true), 'You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her.');
   assert.equal(NOTICE.birth(false), 'You gave birth to a baby boy. Name him by saying "YOU ARE" and one word while you hold him.');
-  assert.equal(NOTICE.firstBirth(true), 'You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. Her food stops draining while you hold her. Once fed she can lie beside you while you work; on the ground her food drains again, and she cries F when hungry.');
+  assert.equal(NOTICE.firstBirth(true), 'You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. Her food stops draining in your arms while you can nurse. Once fed she can lie beside you while you work; on the ground her food drains again, and she cries F when hungry.');
   const R = lena([]);
   // she knows of her daughter (2); the baby (3) is new: a later birth
   const later = dueBirths(R, { kids: [2], births: 1, told: ["start", "carrying", "firstBirth"] }, [BIRTH_ALERT_TEXT]);

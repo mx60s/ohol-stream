@@ -69,7 +69,7 @@ export const ALLOWED: RegExp[] = [
  * historical behavior of settings added later when known (resumedSettingsProblems in adapter-probe.ts).
  */
 export const RESUME_FIELDS = [
-  "llmOrdinaryThinking", "llmThinkCut", "llmReplyMaxTokens", "thinkTurn", "thinkTurns", "thinkTokens", "thinkAnswerTokens", "thinkCooldownTurns",
+  "llmOrdinaryThinking", "llmVisibleSideReplies", "llmVisibleMemoryReplies", "thinkMaxModelLen", "traceStrictReply", "traceHungerAssist", "llmThinkCut", "llmReplyMaxTokens", "thinkTurn", "thinkTurns", "thinkTokens", "thinkAnswerTokens", "thinkCooldownTurns",
   "thinkMaxConcurrent", "thinkDeadlineMs", "thinkModel", "llmSideModel", "thinkRememberMax", "thinkHint", "thinkHintText", "thinkNudge", "thinkNudgeEveryTurns", "thinkNudgeText", "thinkNudgeShare", "thinkNudgeOnRepeat", "thinkNudgeRepeatGap", "thinkNudgeRepeatWording", "lifeStages", "lifeStagesClearNotes", "resultHints", "promptFacts", "babyCryWhenNursed", "waitWake", "obsYouCould", "obsTrims", "personNames", "obsCompact", "summaryAtAct", "obsLayout", "obsActions", "obsThoughts", "memoryYearBlocks", "memoryBlockYears", "actionList", "exclusiveActions", "rememberDedup", "traceFormat", "traceSingleSentence", "traceRepeatGuard", "traceCraftingHelp", "traceTurnsMax", "traceTurnsKeep", "traceOthersActions", "traceToolChoice", "traceToolResponse", "traceThought", "traceWire", "traceNativeToolChoice", "memoryMaxEntries", "rememberWording", "goalWording", "goalKeepStamp", "dangerAlertTiles", "dangerAlertCooldownRounds",
   "controlAdapter", "mixedIdentity", "goalAgeReminder", "assignedFounderSurnames", "followLanguageFraction", "founderLanguagesShared", "memoryYearThinking",
   // the lockstep admission timing (JOIN_STAGGER_GAME_S, RESPAWN_DELAY_MIN/MAX_GAME_S, EVE_MIN_GAP_GAME_S,
