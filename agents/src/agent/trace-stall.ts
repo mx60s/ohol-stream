@@ -35,6 +35,44 @@ function transformation(t: TraceTurn, line: string, hands: string, receipt: stri
   return { before, after, tool, x, y };
 }
 
+// A walk can bring the same reversible operation to a different tile each lap.
+// Require three complete walk → join → undo laps. Within each pair both calls,
+// the actual hand, and the visible options before, between and after must agree.
+function assemblyPeriod(turns: readonly TraceTurn[], draft: string, key: string): number {
+  const [, item, pile, base, extra] = key.split(":");
+  if (!item || !pile || !base || extra != null || pile === base || pile === item) return 0;
+  let i = turns.length - 1, period = 0;
+  for (let n = 0; n < 3; n++) {
+    const undo = turns[i], join = turns[i - 1];
+    if (undo?.name !== "use" || join?.name !== "use" || undo.recipe !== undefined || join.recipe !== undefined) return 0;
+    const { x, y } = undo.args;
+    if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || join.args.x !== x || join.args.y !== y ||
+        undo.args.target !== pile || join.args.target !== base) return 0;
+    const tile = `(${x}, ${y})`;
+    const make = `Use ${item} on ${base} at ${tile}: uses up ${item}, it becomes ${pile}.`;
+    const take = `Use bare hands on ${pile} at ${tile}: get ${item}, it becomes ${base}.`;
+    const safe = (text: string, hand: string) => text.split("\n").at(-1)?.startsWith(`Hands: ${hand}. Food: `) &&
+      !/\b(?:baby|babies|birth|crying|hunger|very hungry|starving|fed|nursing|wound|gave|handed|said)\b|changed the tile|next to you/i.test(text) &&
+      !text.split("\n").some(row => row.startsWith("Meanwhile:") && [item, pile, base, tile].some(name => row.includes(name))) &&
+      ![...text.matchAll(EXPIRING)].some(([, name, a, b]) => !a || (Number(a) === x && Number(b) === y) || [item, pile, base].includes(name));
+    const made = join.world ?? "", undone = undo.world ?? (n === 0 ? draft : "");
+    if (inverse(made.split("\n", 1)[0].replace(WALK, "You ")) !== "-" + key.slice(1) ||
+        inverse(undone.split("\n", 1)[0]) !== key || !safe(made, "empty") || !safe(undone, item) ||
+        !made.split("\n").includes(take) || !undone.split("\n").includes(make)) return 0;
+    i -= 2;
+    if (!turns[i]?.world?.split("\n").includes(make)) return 0;
+    let walks = 0;
+    while (turns[i]?.name === "go") {
+      const move = turns[i--]!;
+      if (++walks > 2 || move.recipe !== undefined || !move.world || !safe(move.world, item) ||
+          !/^You walked \d+ tiles? to (?:[^\n]* )?\(-?\d+, -?\d+\)\./.test(move.world)) return 0;
+    }
+    if (!walks) return 0;
+    if (n === 0) period = walks + 2;
+  }
+  return period;
+}
+
 /** A repeated suffix in the actual trace. The current draft is the most recent receipt. */
 export function traceStall(turns: readonly TraceTurn[], draft: string): number {
   if (/crying with hunger|You gave birth|You are (?:very hungry|starving)\b|Hands: (?:taken by a wound|[^.\n]*\(your baby\))/.test(draft)) return 0;
@@ -128,5 +166,6 @@ export function traceStall(turns: readonly TraceTurn[], draft: string): number {
     if (lap.some(s => s.refused) && lap.every((s, i) =>
       s.retryKey && s.retryKey === steps[p + i]!.retryKey && s.retryKey === steps[2 * p + i]!.retryKey)) return p;
   }
-  return 0;
+  const last = steps[0]?.change;
+  return last?.startsWith("+split:") ? assemblyPeriod(turns, draft, last) : 0;
 }

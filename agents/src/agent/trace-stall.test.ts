@@ -242,6 +242,55 @@ test("a closed chain needs two exact laps at one visible tile with the original 
   assert.equal(traceStall([{ ...first, args: { x: -324, y: 439 } }, ...turns.slice(1)], ""), 0);
 });
 
+function assembly(x: number, item = "Small Curved Shaft", base = item, pile = "Two Curved Shafts") {
+  const make = `\nPossible uses nearby:\nUse ${item} on ${base} at (${x}, 451): uses up ${item}, it becomes ${pile}.`;
+  const take = `\nPossible uses nearby:\nUse bare hands on ${pile} at (${x}, 451): get ${item}, it becomes ${base}.`;
+  const use = (target: string, result: string) => ({ ...step("use", result), args: { target, x, y: 451 } });
+  return [
+    withHands(step("go", `You walked 2 tiles to ELLA at (${x}, 451).` + make, "ELLA"), item),
+    withHands(use(base, `You used the ${item} on the ${base}. The ${base} became a ${pile}, and the ${item} was used up.` + take)),
+    withHands(use(pile, `You took a ${item} from the ${pile}. It is now a ${base}.` + make), item),
+  ];
+}
+
+test("three walk, join and undo laps can change tiles between complete pairs", () => {
+  const turns = [...assembly(-297), ...assembly(-295), ...assembly(-316)];
+  const last = turns.at(-1)!;
+  assert.equal(traceStall(turns.slice(0, 6), ""), 0);
+  assert.equal(traceStall(turns.slice(0, 8), ""), 0);
+  assert.equal(traceStall([...turns.slice(0, -1), { ...last, world: null }], last.world!), 3);
+  const other = [1, 2, 3].flatMap(x => assembly(x, "Ring", "Post", "Joined Post"));
+  other.splice(3, 0, withHands(walk, "Ring"));
+  assert.equal(traceStall(other, ""), 3);
+  other.splice(-3, 0, withHands(walk, "Ring"));
+  assert.equal(traceStall(other, ""), 4);
+});
+
+test("a changing walk cannot erase a handoff, timer, other work, or uncertain reversal", () => {
+  const turns = [...assembly(-297), ...assembly(-295), ...assembly(-316)];
+  const changed = (i: number, from: string, to: string) => {
+    const t = turns[i]!;
+    assert.ok(t.world!.includes(from));
+    return { ...t, world: t.world!.replace(from, to) };
+  };
+  const middle = turns[4]!;
+  for (const invalid of [
+    { ...middle, args: { ...middle.args, x: -296 } },
+    changed(4, "(-295, 451)", "(-296, 451)"),
+    changed(4, "Hands: empty", "Hands: Leaf"),
+    changed(4, "Small Curved Shaft was used up", "Leaf was used up"),
+    changed(4, "Use bare hands", "Use Thread"),
+    ...["Meanwhile: Your baby is crying with hunger.", 'Meanwhile: ADA said "HERE".',
+        "Meanwhile: ADA took a Small Curved Shaft.", "Someone put a Stone next to you.",
+        "A thing at (-295, 451) may disappear soon."].map(note => changed(4, "Hands:", note + "\nHands:")),
+  ]) assert.equal(traceStall([...turns.slice(0, 4), invalid, ...turns.slice(5)], ""), 0);
+  for (const name of ["think", "say", "give", "eat", "pick_up_baby", "use", "drop", "look"])
+    assert.equal(traceStall([...turns.slice(0, 3), step(name, "Done."), ...turns.slice(3)], ""), 0);
+  for (const [i, from, to] of [[3, "Hands: Small Curved Shaft", "Hands: empty"], [3, "(-295, 451):", "(-296, 451):"],
+      [5, "(-295, 451):", "(-296, 451):"], [5, "It is now a Small Curved Shaft.", "It is now a Stick."]] as const)
+    assert.equal(traceStall([...turns.slice(0, i), changed(i, from, to), ...turns.slice(i + 1)], ""), 0);
+});
+
 test("only three exact walk, repeated speech and refusal laps can cross a speech boundary", () => {
   const said = { ...step("say", 'You said "MAY I BORROW IT" again.'), args: { text: "May I borrow it" } };
   const lap = [walk, said, step("go", "You walked 2 tiles to (-295, 469).", "(-295, 469)"), fail].map(t => withHands(t));
