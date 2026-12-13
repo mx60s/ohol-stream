@@ -612,14 +612,14 @@ function compactPairs(opening: string, turns: TraceTurn[], draft: string) {
  * message being answered now. toolResponse: results go inside <tool_response> tags in a user turn, exactly what
  * Qwen3's template writes for a tool message (the opening is a plain user message either way).
  */
-export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean }): ChatMessage[] {
+export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean }): ChatMessage[] {
   const result = (s: string) => (o.toolResponse ? `<tool_response>\n${s}\n</tool_response>` : s);
   const out: ChatMessage[] = [{ role: "system", content: system }];
   if (t.opening == null) return [...out, { role: "user", content: draft }];
   const { opening, turns } = o.loopCompression ? compactPairs(t.opening, t.turns, draft) : t;
   out.push({ role: "user", content: opening! });
   for (const turn of turns) {
-    out.push({ role: "assistant", content: callText(turn, o.thoughtArg) });
+    out.push({ role: "assistant", content: callText(o.callsOnly ? { ...turn, thought: "" } : turn, o.thoughtArg) });
     out.push({ role: "user", content: result(turn.world ?? draft) });
   }
   return out;

@@ -42,6 +42,7 @@ import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
 import { traceCraftingScene } from "./trace-crafting.ts";
+import { traceStall } from "./trace-stall.ts";
 import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
@@ -2077,7 +2078,15 @@ export class Agent implements TurnAgent<TurnPlan> {
     // context (LLM_MAX_MODEL_LEN), so the server never has to refuse it or cut the reply short
     if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: this.cfg.llmReplyMaxTokens ?? 400, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, draft.text, wire), tools)) })) this.traceBudgetCut = true;
     let opts = withWire();
-    let messages = traceMessages(system, tr, draft.text, wire);
+    // Fit the normal history first. Only this ordinary request sees past calls without
+    // their action rationales. Observations (including think results) and saved turns stay intact.
+    const period = this.cfg.traceLoopIntervention === "actions" && !this.obsUrgent && age >= BABY_AGE
+      ? traceStall(tr.turns, draft.text) : 0;
+    // Single failures already have a repeat guard. After a think turn, give the model
+    // its full history to act on the result, even if the preceding lap still matches.
+    const callsOnly = period > 1 && tr.turns.at(-1)?.name !== "think";
+    const render = () => traceMessages(system, tr, draft.text, { ...wire, callsOnly });
+    let messages = render();
     let res: LlmResult;
     let trimmedFor: string | null = null;
     let forcedRefused: string | null = null;
@@ -2107,7 +2116,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         releaseSupersededRecipe(tr);
         // the estimate was too low: a wider margin from now on (kept when the next reply reports its tokens)
         this.traceGauge.refused();
-        messages = traceMessages(system, tr, draft.text, wire);
+        messages = render();
         opts = withWire();
         res = await this.lifeLlm(route, deadline).chat(messages, opts);
       }
@@ -2157,7 +2166,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
-      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
+      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
       observation: draft.text, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),

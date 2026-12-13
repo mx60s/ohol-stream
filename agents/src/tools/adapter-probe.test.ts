@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { adapterEffect, freeTextProblem, manifestProblems, parseServedDir, resumedRunProblems, servedAdapter } from "./adapter-probe.ts";
+import { adapterEffect, freeTextProblem, manifestProblems, parseServedDir, resumedRunProblems, resumedSettingsProblems, servedAdapter } from "./adapter-probe.ts";
+import { RESUME_FIELDS } from "./study-config.ts";
 import { servedIdentityProblem } from "../agent/served-adapter.ts";
 
 const sha = "ab".repeat(32);
@@ -62,6 +63,37 @@ test("resuming a run: refused when its settings.json recorded another control ad
     assert.deepEqual(resumedRunProblems(dir, want, true).problems, [], "NEW_RUN=1");
     writeFileSync(path.join(dir, "research", "current-run.json"), JSON.stringify({ runId: "study-control-r1-x", halted: true }));
     assert.deepEqual(resumedRunProblems(dir, want, false).problems, [], "a halted run is not resumed");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a resume keeps the recorded compression and intervention, including runs predating either setting", () => {
+  assert.ok(RESUME_FIELDS.includes("traceLoopCompression"));
+  assert.ok(RESUME_FIELDS.includes("traceLoopIntervention"));
+  const dir = mkdtempSync(path.join(tmpdir(), "resume-"));
+  try {
+    mkdirSync(path.join(dir, "research"));
+    writeFileSync(path.join(dir, "research", "current-run.json"), JSON.stringify({ runId: "pilot" }));
+    mkdirSync(path.join(dir, "pilot-1"));
+    const record = (config: Record<string, unknown>) =>
+      writeFileSync(path.join(dir, "pilot-1", "settings.json"), JSON.stringify({ effective: { config } }));
+    const problems = (traceLoopCompression: boolean, traceLoopIntervention: string) =>
+      resumedSettingsProblems(dir, { traceLoopCompression, traceLoopIntervention }, false).problems;
+
+    record({});
+    assert.deepEqual(problems(false, "off"), []);
+    assert.match(problems(true, "off")[0], /traceLoopCompression false/);
+    assert.match(problems(false, "actions")[0], /traceLoopIntervention "off"/);
+
+    record({ traceLoopCompression: true });
+    assert.deepEqual(problems(true, "off"), []);
+    assert.match(problems(false, "off")[0], /traceLoopCompression true/);
+
+    record({ traceLoopCompression: false, traceLoopIntervention: "actions" });
+    assert.deepEqual(problems(false, "actions"), []);
+    assert.match(problems(false, "reflect")[0], /traceLoopIntervention "actions".*"reflect"/);
+    assert.match(problems(false, "off")[0], /traceLoopIntervention "actions".*"off"/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

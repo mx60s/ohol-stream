@@ -134,6 +134,9 @@ export function resumedSettingsProblems(logDir: string, want: Record<string, unk
     // added with the trace format: a run recorded before played the page format
     if (!("traceFormat" in got)) got.traceFormat = false;
     for (const [k, v] of Object.entries({ traceRepeatGuard: false, traceCraftingHelp: false, traceTurnsMax: 75, traceTurnsKeep: 50, traceOthersActions: false, traceToolChoice: "none", traceToolResponse: true, traceThought: "text", traceWire: "qwen", traceNativeToolChoice: "auto" })) if (!(k in got)) got[k] = v;
+    // Compression shipped before the intervention selector. Preserve each recorded setting independently.
+    if (!("traceLoopCompression" in got)) got.traceLoopCompression = false;
+    if (!("traceLoopIntervention" in got)) got.traceLoopIntervention = "off";
     // added after the pilot on a fine-tuned model: a run recorded before sent every call to the life's own model
     if (!("llmSideModel" in got)) got.llmSideModel = "";
     // Older runs used the model's configured reasoning settings for annual memory lines.
