@@ -32,6 +32,7 @@ establish success.
 
 Attempt 8 keeps the founder genotypes and inheritance rules from attempt 6. Each life draws
 new environmental noise from its run-specific life ID, so even founders can express different traits.
+In this pilot only, per-life noise SD is 0.10 instead of 0.25. Inherited mutation SD stays 0.13.
 The controller derives `v3-2026-12-05-x0.85` from the pinned v3 spec, reducing each pole’s floor
 and multiplier and the total cost cap by the same factor. The cap moves from 4.5 to 3.825.
 For identical coefficients, each personality weight is 85% of its previous value, including
