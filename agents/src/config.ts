@@ -702,7 +702,8 @@ export const config = {
   /**
    * LLM_SIDE_MODEL (empty by default: unchanged): the model name, on the life's own pod, for the calls beside the
    * ordinary decision: the year lines and year blocks (and the notes summary of the older memory mode), and the thinking
-   * turn's call when THINK_MODEL is "route". For a run whose LLM_MODEL is a fine-tuned adapter that was trained on
+   * turn's call when THINK_MODEL is "route", except that p053 mixed lives always think on their registered model.
+   * For a run whose LLM_MODEL is a fine-tuned adapter that was trained on
    * ordinary decisions only: LLM_SIDE_MODEL=base sends these calls, whose prompts it never saw, to the base model on the
    * same server. A THINK_MODEL other than "route" still decides the thinking call.
    */

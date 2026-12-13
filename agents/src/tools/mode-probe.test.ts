@@ -14,7 +14,7 @@ import { YEAR_LINE_REPLY_TOKENS } from "../agent/memory.ts";
 
 const agents = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const study = path.resolve(agents, "..", "deploy", "study");
-const res = (o: Partial<{ text: string; finishReason: string; completionTokens: number; reasoningTokens: number; reasoningText: string }>) =>
+const res = (o: Partial<{ text: string; finishReason: string; completionTokens: number; servedModel: string; reasoningTokens: number; reasoningText: string }>) =>
   ({ text: "", promptTokens: 0, completionTokens: 30, costUsd: 0, latencyMs: 1, model: "m", finishReason: "stop", reasoningTokens: 0, reasoningText: null, ...o }) as never;
 const cfg = { llmOrdinaryThinking: "off", llmReplyMaxTokens: 400, craftMacro: false, actionListMax: 4, thinkTokens: 1400, thinkAnswerTokens: 500, thinkRememberMax: 2 };
 
@@ -32,6 +32,18 @@ test("mode probe checks: an ordinary reply without thinking, a thinking turn wit
   const year = res({ text: "You ate a berry.", reasoningTokens: 12 });
   assert.match(summaryProblems(year, true).join(), /reasoning with thinking off/);
   assert.deepEqual(summaryProblems(year, false), []);
+});
+
+test("p053 thinking probe requires the registered model, fixed student keeps base", () => {
+  const mixed = { ...cfg, studyArm: "mixed", mixedIdentity: { p053BSha256: "a".repeat(64) } };
+  const fixed = { ...cfg, llmModel: "qwen32b-night-adapter" };
+  const life = "agent-persona-preflight-abcdef012345";
+  const reply = (servedModel: string) => res({ servedModel, text: '{"thought":"ok","goal":"eat"}', reasoningText: "hungry" });
+  assert.deepEqual(thinkingProblems(reply(life), mixed, life), []);
+  assert.match(thinkingProblems(reply("base"), mixed, life).join(), /expected agent-persona/);
+  assert.match(thinkingProblems(reply("base"), mixed).join(), /registered life model/);
+  assert.deepEqual(thinkingProblems(reply("base"), fixed), []);
+  assert.match(thinkingProblems(reply(life), fixed, life).join(), /expected base/);
 });
 
 test("exclusive mode probes accept a goal and memory after thinking but reject extra actions", () => {

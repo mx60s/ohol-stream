@@ -88,6 +88,7 @@ test("an interruption before a result logs base, retains fragments, and does not
   const row = R.lines.find(l => l.kind === "think")!;
   assert.equal(row.outcome, "interrupted");
   assert.equal(row.requestedModel, "base");
+  assert.equal(R.thinkCalls[0].opts.model, "base");
   assert.equal(row.partialReply, partialReply);
   assert.equal(row.partialThought, sentinel);
   assert.equal(row.excerpt, undefined);
@@ -120,15 +121,15 @@ test("an urgent event after completion shares only a finished conclusion and goa
   checkPrivate(R);
 });
 
-function mixedStudent() {
-  const R = student(24576, 24576);
+function mixedStudent(sideReply: Partial<LlmResult> = {}) {
+  const R = student(24576, 24576, sideReply);
   Object.assign(R.A.cfg, { llmModel: "base", studyArm: "mixed", mixedIdentity: { p053BSha256: "a".repeat(64) } });
   const route = { kind: "mixer", via: "dense", model: "agent-life-17-abcdef012345", baseUrl: "https://pod.invalid/v1", pod: "pilot" };
   R.A.route = { route: () => route, wait: async () => route };
   return { R, route };
 }
 
-test("p053 mixed actions use the life model, full-context thinking and memory use plain base on that pod", async () => {
+test("p053 actions and full-context thinking use the same life model, memory stays on base", async () => {
   const { R, route } = mixedStudent();
   const chat = R.A.llm.chat;
   const seen: ChatOptions[] = [];
@@ -153,8 +154,64 @@ test("p053 mixed actions use the life model, full-context thinking and memory us
   R.A.traceGauge.ratio = 0.27;
   assert.equal((await R.agent.decideTurn())?.kind, "reply");
   const side = { model: "base", baseUrl: route.baseUrl, pod: route.pod };
-  assert.deepEqual(seen.map(o => o.route), [side, route, side, route]);
+  assert.deepEqual(seen.map(o => o.route), [side, route, route, route]);
+  assert.equal(R.thinkCalls.length, 1);
+  const opts = R.thinkCalls[0].opts;
+  assert.equal(opts.stream, true);
+  assert.equal(opts.noFallback, true);
+  assert.deepEqual(opts.extra?.chat_template_kwargs, { enable_thinking: true });
+  assert.equal(opts.extra?.thinking_token_budget, R.A.cfg.thinkTokens);
+  assert.equal(opts.maxTokens, R.A.cfg.thinkTokens + R.A.cfg.thinkAnswerTokens);
   assert.match(R.world(1), /I can eat[.].*Find a gooseberry bush/);
+  checkPrivate(R);
+});
+
+test("p053 thinking rejects missing or malformed routes before inference", async () => {
+  for (const bad of [{ model: "base" }, { via: "mixer" }, { kind: "control" }, null]) {
+    const { R, route } = mixedStudent();
+    if (bad) Object.assign(route, bad);
+    else R.A.route = null;
+    await R.A.startThinking();
+    assert.equal(R.thinkCalls.length, 0);
+    assert.equal(R.A.traceContractHeld(), true);
+  }
+});
+
+test("p053 thinking validates the dispatched life even when interrupted after completion", async () => {
+  for (const interrupted of [false, true]) {
+    for (const servedModel of ["base", null, "agent-life-18-abcdef012345", "agent-life-17-abcdef012345"]) {
+      const { R, route } = mixedStudent({ servedModel });
+      await R.A.startThinking();
+      const job = R.A.thinkJob;
+      await job.promise;
+      if (interrupted) R.A.interruptThinking(job, "new baby");
+      else await R.agent.awaitReturn();
+      assert.equal(R.thinkCalls.length, 1);
+      assert.deepEqual(R.thinkCalls[0].opts.route, route);
+      const row = R.lines.find(l => l.kind === "think")!;
+      const accepted = servedModel === route.model;
+      assert.equal(row.outcome, accepted ? interrupted ? "interrupted-kept" : "kept" : "unreadable");
+      assert.equal(Boolean(row.set), accepted);
+      assert.equal(R.A.traceContractHeld(), !accepted);
+      checkPrivate(R);
+    }
+  }
+});
+
+test("an interrupted p053 stream logs its life route and keeps partial reasoning private", async () => {
+  const { R, route } = mixedStudent();
+  R.thinks[0] = { text: "", hang: true };
+  await R.A.startThinking();
+  const job = R.A.thinkJob;
+  R.thinkCalls[0].opts.onProgress!(sentinel, 75, "");
+  R.A.interruptThinking(job, "new baby");
+  await job.promise;
+  const row = R.lines.find(l => l.kind === "think")!;
+  assert.equal(row.outcome, "interrupted");
+  assert.equal(row.requestedModel, route.model);
+  assert.equal(row.servedVia, "dense");
+  assert.equal(row.excerpt, undefined);
+  assert.equal(R.A.traceContractHeld(), false);
   checkPrivate(R);
 });
 

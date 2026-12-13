@@ -62,13 +62,13 @@ export function ordinaryProblems(r: LlmResult, c: Pick<Config, "llmOrdinaryThink
 }
 
 /** the checks on one thinking-turn reply; [] = fine */
-export function thinkingProblems(r: LlmResult, c: Pick<Config, "thinkTokens" | "thinkAnswerTokens" | "thinkRememberMax"> & { exclusiveActions?: boolean; llmVisibleSideReplies?: boolean }): string[] {
+export function thinkingProblems(r: LlmResult, c: Pick<Config, "thinkTokens" | "thinkAnswerTokens" | "thinkRememberMax"> & { exclusiveActions?: boolean; llmVisibleSideReplies?: boolean }, lifeModel?: string): string[] {
   const out: string[] = [];
   if (!c.llmVisibleSideReplies && !(r.reasoningText ?? "").trim()) out.push("no reasoning text came back: the thinking turn did not think");
   const rt = r.reasoningTokens ?? 0;
   if (rt > 0 ? rt > c.thinkTokens + THINK_MARGIN_TOKENS : r.completionTokens > c.thinkTokens + c.thinkAnswerTokens)
     out.push(rt > 0 ? `${rt} reasoning tokens: more than THINK_TOKENS ${c.thinkTokens} + ${THINK_MARGIN_TOKENS}` : `${r.completionTokens} completion tokens: more than THINK_TOKENS + THINK_ANSWER_TOKENS (${c.thinkTokens + c.thinkAnswerTokens})`);
-  const t = readThinkingResult(r, c);
+  const t = readThinkingResult(r, c, lifeModel);
   if (!t.ok) out.push(`the reply is not a thinking reply (${t.reason}): ${JSON.stringify(r.text.slice(0, 160))}`);
   return out;
 }
@@ -248,6 +248,7 @@ async function main() {
           tally.failOn(`${base} ${what}: ${String(e).slice(0, 200)}`, e);
         }
       };
+      const thinkModel = sideModel(cfg, "think") ?? model;
       const tp = cfg.traceFormat ? traceProbe(cfg) : null;
       if (tp) {
         // TRACE_FORMAT=1: the calls the agents make are tool calls under a grammar (docs/trace-format.md "Talking to the model")
@@ -257,7 +258,7 @@ async function main() {
           const ask = `You are thinking. Your body stands still.\n\nYou have saved nothing yet.\n\nYou have no goal yet.\n\n${tp.opening}\n\n${thinkSuffix(t)}`;
           const think: ChatMessage[] = [...tp.first, { role: "assistant", content: callText({ thought: "I need a plan.", name: "think", args: {} }, cfg.traceThought === "arg") }, { role: "user", content: cfg.traceToolResponse === false ? ask : `<tool_response>\n${ask}\n</tool_response>` }];
           const o = thinkRequestOptions(cfg);
-          await run("thinking turn", (llm, deadline) => llm.chat(think, { ...o, extra: { ...o.extra, tools: tp.tools, tool_choice: "none" }, deadline, ...sideModelOptions(sideModel(cfg, "think"), null) }), (r) => thinkingProblems(r, cfg), "base");
+          await run("thinking turn", (llm, deadline) => llm.chat(think, { ...o, extra: { ...o.extra, tools: tp.tools, tool_choice: "none" }, deadline, model: thinkModel }), (r) => thinkingProblems(r, cfg, model), thinkModel);
         }
       } else await run("ordinary decision", (llm, deadline) => decisionCall({ chat: (m, o = {}) => llm.chat(m, { ...o, deadline }) }, messages, { ...cfg, llmModel: model }, { uncapped: new Set(), strikes: new Map() }), (r) => ordinaryProblems(r, cfg));
       if (t && !tp) {
@@ -266,7 +267,7 @@ async function main() {
           { role: "system", content: systemPromptFor(cfg, null, { thinking: true }) },
           { role: "user", content: observation + thinkSuffix(t) },
         ];
-        await run("thinking turn", (llm, deadline) => llm.chat(think, { ...thinkRequestOptions(cfg), deadline, ...sideModelOptions(sideModel(cfg, "think"), null) }), (r) => thinkingProblems(r, cfg), "base");
+        await run("thinking turn", (llm, deadline) => llm.chat(think, { ...thinkRequestOptions(cfg), deadline, model: thinkModel }), (r) => thinkingProblems(r, cfg, model), thinkModel);
       }
       if (summaries) {
         const years = !!cfg.memoryYears && !cfg.memorySummary;

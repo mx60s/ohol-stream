@@ -137,6 +137,7 @@ test('matched student verifies both base calls, rejects a reverted flag and reco
       return {...result,servedModel:'base',...((opts.stream ? 'think' : 'year') === which ? changes : {})};
     },()=>fixed);
     const proof = await probe();
+    assert.equal(proof.thinkModel,'base');
     assert.deepEqual(proof.calls.slice(-2).map(c=>[c.servedModel,c.finishReason,c.reasoningTokens,c.reasoningChars>0]),
       [['base','stop',6,true],['base','stop',0,false]]);
     for (const kind of ['think','year']) {
@@ -153,7 +154,7 @@ test('matched student verifies both base calls, rejects a reverted flag and reco
   } finally { Object.assign(config,initial); }
 });
 
-test('persona completions use a registered mix, base renders and writes memory, and the probe unregisters on rejection',async()=>{
+test('persona actions and thinking use the same mix, base renders and writes memory, and the probe unregisters on rejection',async()=>{
   const {withProbeRoute}=await import('../study/teacher-turn-probe.mts');
   const initial={...config};
   const url='https://abc-8000.proxy.runpod.net/v1';
@@ -170,20 +171,25 @@ test('persona completions use a registered mix, base renders and writes memory, 
   try {
     Object.assign(config,{studyArm:'mixed',mixedIdentity:{p053BSha256:'a'.repeat(64)},mixerApiKey:'fixture',
       llmBaseUrl:url,llmModel:'base',llmSideModel:'base',pods:{pods:[{name:'teacher',llm:url,mixer:new URL('/mixer',url).href}]}});
-    const probe=(wrong=false)=>withProbeRoute(send,route=>runTeacherProbe(async (u,b)=>{
+    const probe=(wrong?:'ordinary'|'think'|'year',servedModel='base')=>withProbeRoute(send,route=>runTeacherProbe(async (u,b)=>{
       assert.equal((b as any).model,'base');return okPost(u,b);
     },async (ms,opts)=>{
       const r=await okChat(ms,opts);
-      const ordinary=!!opts.extra?.response_format;
-      if (ordinary) assert.equal(opts.model,model);
-      return {...r,servedModel:ordinary && !wrong ? model : 'base'};
+      const kind=opts.stream ? 'think' : opts.extra?.response_format ? 'ordinary' : 'year';
+      const expected=kind==='year' ? 'base' : model;
+      assert.equal(opts.model,expected);
+      return {...r,servedModel:kind===wrong ? servedModel : expected};
     },()=>fixed,route));
     const proof=await probe();
-    assert.deepEqual(proof.calls.map(x=>x.servedModel),[model,model,model,model,'base','base']);
-    await assert.rejects(probe(true),/wrong served/);
+    assert.equal(proof.thinkModel,model);
+    assert.deepEqual(proof.calls.map(x=>x.servedModel),[model,model,model,model,model,'base']);
+    await assert.rejects(probe('ordinary'),/wrong served/);
+    await assert.rejects(probe('think'),/thinking action violated/);
+    await assert.rejects(probe('think','agent-other-123456abcdef'),/thinking action violated/);
+    await assert.rejects(probe('year',model),/wrong served annual memory/);
     entry.weights.p053=.5;
     await assert.rejects(probe(),/trace adapter weight/);
-    assert.equal(deleted,3);
+    assert.equal(deleted,6);
     await assert.rejects(runTeacherProbe(okPost,okChat,()=>fixed),/expected registered/);
   } finally { Object.assign(config,initial); }
 });

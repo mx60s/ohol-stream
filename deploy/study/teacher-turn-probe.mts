@@ -75,7 +75,7 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
     assert.equal(config.llmCaptureReasoning,true,'matched student must capture reasoning');
     assert.equal(config.llmVisibleMemoryReplies,true,'matched student requires visible-only memory');
     assert.ok(config.memoryYears && !config.memorySummary,'matched student requires annual memory');
-    assert.equal(sideModel(config,'think'),'base');
+    assert.equal(sideModel(config,'think'),registered ? null : 'base');
     assert.equal(sideModel(config,'summary'),'base');
   }
   const examples=[example(1),example(21)], tokens: {sha256:string;count:number}[] = [];
@@ -112,8 +112,10 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
     const history:ChatMessage[]=[...adult.messages,{role:'assistant',content:callText({thought:'I need a plan.',name:'think',args:{}})},
       {role:'user',content:'<tool_response>\n'+ask+'\n</tool_response>'}];
     const opts=thinkRequestOptions(config);
-    const r=await chat(history,{...opts,extra:{...opts.extra,tools:adult.tools,tool_choice:'none'},...sideModelOptions(sideModel(config,'think'),null),deadline:Date.now()+(matchedStudent ? config.thinkDeadlineMs : 30_000)});
-    assert.deepEqual(thinkingProblems(r,config),[],'optional thinking action violated the student rules');
+    // The probe has no LifeRoute. Its client defaults to base, so pass the verified persona explicitly.
+    const route=registered ? {model:registered} : sideModelOptions(sideModel(config,'think'),null);
+    const r=await chat(history,{...opts,extra:{...opts.extra,tools:adult.tools,tool_choice:'none'},...route,deadline:Date.now()+(matchedStudent ? config.thinkDeadlineMs : 30_000)});
+    assert.deepEqual(thinkingProblems(r,config,registered),[],'optional thinking action violated the student rules');
     record(adult.age,'think',r);
   }
   if (config.memoryYears) {
@@ -123,7 +125,9 @@ export async function runTeacherProbe(post: Post, chat: (ms: ChatMessage[], opti
     assert.deepEqual(summaryProblems(r,config.memoryYearThinking===false,config.llmVisibleMemoryReplies),[],'annual memory violated the student rules');
     record(adult.age,'year',r);
   }
-  return {ok:true,endpoint:config.llmBaseUrl,model:config.llmModel,ordinaryModel,studentTemplateSha256:student.templateSha256,renderedTokens:tokens,calls};
+  return {ok:true,endpoint:config.llmBaseUrl,model:config.llmModel,ordinaryModel,
+    ...(matchedStudent ? {thinkModel:registered ?? 'base'} : {}),
+    studentTemplateSha256:student.templateSha256,renderedTokens:tokens,calls};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -138,7 +142,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 }
 
 // The GPU identity test leaves one non-neutral life for the grammar test.
-// Only completions are routed. The renderer and tokenizer use the shared base.
+// Decisions and thinking use that life. Rendering, tokenization and memory use the shared base.
 export async function withProbeRoute<T>(send: typeof fetch, run: (model?: string)=>Promise<T>): Promise<T> {
   if (!isMixedStudent(config)) return run();
   const mixer = config.pods.pods[0]?.mixer;

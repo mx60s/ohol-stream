@@ -244,8 +244,7 @@ goal-tail ::= "\"" | [^\x00-\x1f"\\] goal-tail | "\\" ["\\/bfnrt] goal-tail | "\
   },
 };
 
-/** A thinking reply, read: a thought, a goal, what to remember (at most `rememberMax`), and what it held that isn't done. */
-// The matched student is trained only on ordinary actions. Its side calls must come from base.
+// The fixed student uses plain base for thinking and memory. The p053 mixer uses base only for memory.
 export const MATCHED_STUDENT_MODEL = "qwen32b-night-adapter";
 
 type StudentConfig = {
@@ -254,7 +253,7 @@ type StudentConfig = {
   mixedIdentity?: { p053BSha256?: string | null } | null;
 };
 
-/** Only the opt-in p053 mixer shares the fixed student's think and memory contract. */
+/** Only the opt-in p053 mixer shares the fixed student's reply checks. */
 export function isMixedStudent(cfg: StudentConfig): boolean {
   return cfg.studyArm === "mixed" && !!cfg.mixedIdentity?.p053BSha256;
 }
@@ -268,10 +267,13 @@ export type ThinkReply =
   | { ok: true; thought: string | null; goal: string | null; remember: string[]; rememberDropped: number; rememberUnusable: boolean; notDone: ("say" | "forget" | "actions")[] }
   | { ok: false; reason: string; contractViolation?: boolean };
 
-export function readThinkingResult(r: LlmResult, cfg: StudentConfig & { llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }): ThinkReply {
+export function readThinkingResult(r: LlmResult, cfg: StudentConfig & { llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }, lifeModel?: string): ThinkReply {
   if (isMatchedStudent(cfg)) {
     // Only a finished response can reach this parser. Interrupted streams have no final model/finish fields.
-    if (r.servedModel !== "base") return { ok: false, contractViolation: true, reason: `expected base for think, got ${r.servedModel ?? "no served model"}` };
+    const mixed = isMixedStudent(cfg);
+    if (mixed && (!lifeModel || lifeModel === "base")) return { ok: false, contractViolation: true, reason: "p053 think requires a registered life model" };
+    const expected = mixed ? lifeModel : "base";
+    if (r.servedModel !== expected) return { ok: false, contractViolation: true, reason: `expected ${expected} for think, got ${r.servedModel ?? "no served model"}` };
     if (r.finishReason !== "stop") return { ok: false, reason: `incomplete thinking reply (finish reason ${r.finishReason})` };
     if (cfg.llmVisibleSideReplies || !r.reasoningText?.trim()) return { ok: false, contractViolation: true, reason: "no reasoning text came back on a completed student think" };
     if (r.traceEnvelopeError || r.toolCalls?.length) return { ok: false, contractViolation: true, reason: r.traceEnvelopeError || "thinking reply included a tool call" };

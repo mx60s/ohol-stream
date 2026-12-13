@@ -405,10 +405,11 @@ export function summaryCallOptions(cfg: Parameters<typeof capOptions>[0] & Parti
 
 /**
  * The model of a call beside the ordinary decision (LLM_SIDE_MODEL, THINK_MODEL): null = the life's own model (its
- * route, or LLM_MODEL). The thinking call: THINK_MODEL when it names a model, else LLM_SIDE_MODEL; the year lines, year
- * blocks and notes summary: LLM_SIDE_MODEL.
+ * route, or LLM_MODEL). The p053 mixer keeps explicit thinking on the same life as ordinary play. Other profiles
+ * use THINK_MODEL when it names a model, else LLM_SIDE_MODEL. Memory always follows LLM_SIDE_MODEL.
  */
-export function sideModel(cfg: Partial<Pick<Config, "thinkModel" | "llmSideModel">>, call: "think" | "summary"): string | null {
+export function sideModel(cfg: Partial<Pick<Config, "thinkModel" | "llmSideModel" | "studyArm" | "mixedIdentity">>, call: "think" | "summary"): string | null {
+  if (call === "think" && isMixedStudent(cfg)) return null;
   if (call === "think" && cfg.thinkModel && cfg.thinkModel !== "route") return cfg.thinkModel;
   return cfg.llmSideModel || null;
 }
@@ -774,7 +775,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     return { requestedModel: fixed ? fixed.name : null, ...(fixed ? { controlAdapter: fixed } : {}) };
   }
 
-  /** A call with no completed response still records the requested side model, never the ordinary adapter. */
+  /** Even interrupted calls record the model selected at dispatch. */
   private sideCallTags(kind: "think" | "summary", route: LifeRoute | null) {
     const side = sideModel(this.cfg, kind);
     return side ? { requestedModel: side, pod: route?.pod ?? null } : this.callTags(route);
@@ -1677,11 +1678,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
       if (!this.alive || !this.body || !this.world?.self) return null;
     }
-    // An unregistered life must never play an ordinary turn on the plain side model.
-    if (isMixedStudent(this.cfg) && (route?.kind !== "mixer" || route.via !== "dense" || !route.model || route.model === "base")) {
-      this.failTraceContract("p053 student action requires a registered dense mixer route");
-      return null;
-    }
+    if (!this.validLifeRoute(route, "action")) return null;
     const world = this.world!;
     const me = world.self!;
     // LIFE_STAGES: a step of life passed since the last decision (shown under JUST HAPPENED with this observation)
@@ -2027,6 +2024,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.problem = reason;
     this.noneWhy = "failed"; // The clock holds a shared service failure without advancing the game.
     return true;
+  }
+
+  /** A p053 life cannot fall back to plain base for either play or deliberate thinking. */
+  private validLifeRoute(route: LifeRoute | null, call: "action" | "think"): boolean {
+    if (!isMixedStudent(this.cfg) || (route?.kind === "mixer" && route.via === "dense" && route.model && route.model !== "base")) return true;
+    this.failTraceContract(`p053 student ${call} requires a registered dense mixer route`);
+    return false;
   }
 
   /** One durable signal for the supervisor, even when concurrent calls discover the same broken endpoint. */
@@ -3145,6 +3149,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         return THINK_TEXT.refusedFull;
       }
     }
+    if (!this.validLifeRoute(route, "think")) return THINK_TEXT.refusedFull;
     const slot = this.hooks.thinkGate ? this.hooks.thinkGate.tryAcquire() : { release: () => {} };
     if (!slot) return THINK_TEXT.refusedFull;
     this.thinkCooldown.started(this.gameTimeNow());
@@ -3222,7 +3227,6 @@ export class Agent implements TurnAgent<TurnPlan> {
       job.repeatCycle = true;
       this.hooks.thinkGate?.nudge("cycleFollowed");
     }
-    // THINK_MODEL names a model, or LLM_SIDE_MODEL does: the thinking call goes to it on the life's pod
     const model = sideModel(this.cfg, "think");
     const routeOpt = sideModelOptions(model, route);
     // one streamed request, no cut; a timed-out attempt is never re-sent (the attempt timeout is the deadline), a 5xx or
@@ -3320,7 +3324,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       this.record("think", THINK_TEXT.noCome);
       return this.endThinking(job, job.error instanceof LlmDeadlineError ? "deadline" : "error", THINK_TEXT.noCome, { returnWaitMs, error: String(job.error) });
     }
-    const r = readThinkingResult(job.result, this.cfg);
+    const r = readThinkingResult(job.result, this.cfg, job.route?.model);
     if (!r.ok) {
       if (r.contractViolation) this.failTraceContract(r.reason);
       const text = THINK_TEXT.unreadable(r.reason);
@@ -3367,7 +3371,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const at = job.obsWorldT;
     // the call had already come back: apply its reply as on a normal return, cut short
     if (job.done && job.result) {
-      const r = readThinkingResult(job.result, this.cfg);
+      const r = readThinkingResult(job.result, this.cfg, job.route?.model);
       if (!r.ok && r.contractViolation) {
         this.failTraceContract(r.reason);
         const text = THINK_TEXT.unreadable(r.reason);

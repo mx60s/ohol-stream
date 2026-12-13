@@ -22,7 +22,8 @@ establish success.
 - Ordinary decisions use one dense route per life. It adds the fixed rank-64 p053 matrix at weight 1
   to the scaled personality matrices on the same frozen A. Only personality weights use the v3 cost
   cap. An all-zero genome uses a shared p053-only route.
-- Deliberation and yearly memory use unadapted `base`. They cannot write an unverified result back to the life.
+- New personality runs send deliberation to that same registered life model. Yearly memory uses
+  unadapted `base`. The fixed student and the original personality attempt 6 used `base` for both.
 - A valid coefficient vector does not establish that a combined model still performs well. Compare
   traces with the fixed student on the same states before interpreting a change as a personality effect.
 
@@ -40,8 +41,8 @@ and run `python3 -B deploy/gpu/persona/test_persona.py`.
 2. Run `persona_identity.py --attempt N` before release. It checks the loaded weights and compares
    first-token distributions on the same held-out prompt across base, p053 and p053 plus personality.
    It leaves one registration named `persona-preflight`.
-3. The hosted teacher probe tests the registered model for actions, verifies the two base calls, then
-   removes that registration. A failed check prevents the game from starting.
-4. Compare each live decision with its recorded life registration. Recompute the draws from the logged
+3. The hosted teacher probe tests the registered model for actions and streamed deliberation, verifies
+   annual memory on `base`, then removes that registration. A failed check prevents the game from starting.
+4. Compare each live decision and completed deliberation with its recorded life registration. Recompute the draws from the logged
    seeds, mother and adult population at birth. Report latencies at comparable numbers of active players.
    Treat lives still too young at shutdown as censored when estimating survival.
