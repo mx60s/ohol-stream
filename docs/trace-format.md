@@ -113,7 +113,7 @@ Lena
     recall {"topic": "Stone Hatchet"}
 
 world
-    Stone Hatchet. You have not made one.
+    Stone Hatchet.
     How it is made (you looked this up at 22):
     - Stone on Big Hard Rock: you get Sharp Stone
     - bare hands on Maple Tree (with branch): you get Straight Branch
@@ -524,7 +524,13 @@ that mention it and where she has seen the thing and its parts. A recipe longer 
 says how many came before. "mother" also asks the game where her mother is. A topic that fits nothing says so.
 
 With `TRACE_CRAFTING_HELP=1`, looking up a particular craftable item gives every step from the game's
-recipe search. The recipe stays in the conversation until she chooses another or calls
+recipe search. In "A on B" she holds A or uses bare hands, and B is the target. "You get" describes
+what ends up in her hand and "it becomes" describes the target. A past sighting and a past hold
+are different observations. An item made on the ground might never have been in her hand.
+
+Repeating the lookup shows the full steps again in the current result, alongside current facts such
+as what she holds. The saved conversation can keep a short receipt for this refresh when it already
+contains identical steps. The recipe stays in the conversation until she chooses another or calls
 `recall {"topic":"clear recipe"}`. Looking up people, places, or broad categories keeps her current
 selection. When the original lookup leaves the conversation window, the new opening carries the recipe
 she had actually selected at that moment. A saved life retains its selection. A new life starts without one.

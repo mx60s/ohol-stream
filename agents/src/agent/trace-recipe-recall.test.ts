@@ -24,7 +24,7 @@ test("the teacher's fire queries yield the game's real fire recipe, and a locati
   assert.ok(recipe.kind === "steps" && recipe.steps.length);
   for (const topic of ["fire", "fire making", "fire start", "start fire", "Fire Kit", "how do I start a campfire?"]) {
     const response = recallTopic(topic, c, 20);
-    assert.match(response, /Fire\. You have not made one\.\nHow it is made/);
+    assert.match(response, /Fire\.\nHow it is made/);
     assert.ok(response.includes(recipe.steps.at(-1)!));
   }
   c.places.Fire = { id: gd.idByName("Fire")!, at: [[2, 1]] };
@@ -65,7 +65,7 @@ test("close catalog names resolve without giving a made-up item, and ambiguous m
 test("an ordinary recall action places the actual recipe in the agent's next world message", async () => {
   const r = life([call("recall", { topic: "fire making" }, "I need a recipe."), call("look", {}, "I will look.")]);
   await r.until(() => r.calls.length >= 2);
-  assert.match(r.world(1), /Fire\. You have not made one\.\nHow it is made/);
+  assert.match(r.world(1), /Fire\.\nHow it is made/);
   assert.match(r.world(1), /Kindling on Burning Tinder: .*it becomes Fire/);
 });
 
@@ -80,7 +80,7 @@ function craftingLife(decisions: Step[], over: Record<string, unknown> = {}) {
     over: { traceCraftingHelp: true, traceTurnsMax: 3, traceTurnsKeep: 1, ...over } });
 }
 
-test("the full chosen recipe appears once, survives unrelated recall, and can be switched or closed", async () => {
+test("the recipe stays open, refreshes on request, and can be switched or closed", async () => {
   const fire = stepsFor("Fire").steps.join("\n");
   const hatchet = stepsFor("Stone Hatchet").steps.join("\n");
   assert.equal(fire.split("\n").length, 21);
@@ -95,9 +95,12 @@ test("the full chosen recipe appears once, survives unrelated recall, and can be
   assert.ok(r.world(1).includes(fire));
   assert.match(r.world(1), /keep this recipe open/);
   assert.match(r.world(3), /keeping the Fire recipe open/);
-  for (const prompt of messages.slice(1, 8)) {
-    assert.equal(prompt.split(fire).length - 1, 1);
-    assert.equal(prompt.split("Each step is shown once.").length - 1, 1);
+  assert.ok(r.world(3).includes(fire));
+  for (const [i, prompt] of messages.entries()) {
+    if (i < 1 || i >= 8) continue;
+    const copies = i === 3 ? 2 : 1;
+    assert.equal(prompt.split(fire).length - 1, copies);
+    assert.equal(prompt.split("Each step is shown once.").length - 1, copies);
   }
   assert.ok(r.world(8).includes(hatchet));
   assert.doesNotMatch(r.world(8), /Each step is shown once/);
@@ -111,6 +114,68 @@ test("the full chosen recipe appears once, survives unrelated recall, and can be
   assert.match(control.world(1), /First, 9 earlier steps/);
   assert.ok(!control.world(1).includes(fire));
   assert.equal(control.agent.trace?.recipe, undefined);
+});
+
+test("recall records holding a thing without guessing whether it was made on the ground", () => {
+  const c = recallContext();
+  const name = "Tied Short Shaft";
+  assert.doesNotMatch(recallTopic(name, c, 20), /You have (not )?(held|made)/);
+  assert.match(recallTopic(name, { ...c, held: [name] }, 21), /You have held one\./);
+});
+
+test("Tied Short Shaft refresh shows roles and steps now, preserving prior receipts and the current hand", async () => {
+  const name = "Tied Short Shaft", steps = stepsFor(name).steps.join("\n");
+  const lookup = call("recall", { topic: name });
+  const r = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: gd.idByName("Thread")!, female: true }],
+    tiles: [[1, 0, "Short Shaft"], [2, 0, "Rope"]], over: { traceCraftingHelp: true },
+    decisions: [lookup, call("use", { target: "Short Shaft" }), lookup, call("look"), call("look")],
+  });
+  await r.until(() => r.calls.length >= 5);
+  const refresh = r.world(3);
+  assert.ok(refresh.includes(steps));
+  assert.match(refresh, /A is what you hold or bare hands. B is the target/);
+  assert.match(refresh, /Rope on Short Shaft: .*it becomes Tied Short Shaft/);
+  assert.match(refresh, /Hands: Thread\./);
+  assert.match(refresh, /Where you have seen the parts: .*Rope/);
+  const prev = r.calls[2].messages, now = r.calls[3].messages, next = r.calls[4].messages;
+  assert.deepEqual(now.slice(0, prev.length), prev);
+  assert.deepEqual(next.slice(0, now.length - 1), now.slice(0, -1));
+  assert.equal(next[now.length - 1].content, refresh.split("\n").filter(line => !line.startsWith("- ")).join("\n"));
+  assert.equal(r.agent.trace?.turns.filter(turn => turn.recipe).length, 1);
+  assert.equal(next.filter(m => m.content.includes(steps)).length, 1);
+  assert.match(r.world(2), /a Thread does nothing on a Short Shaft/);
+});
+
+test("a 373-step refresh keeps intervening receipts on both wires, including after a normal cut", async () => {
+  const title = "Photograph", steps = stepsFor(title).steps.join("\n");
+  for (const native of [false, true]) {
+    const step = (name: string, args = {}) => native
+      ? { text: "", toolCalls: [{ id: name, type: "function", function: { name, arguments: JSON.stringify(args) } }], finishReason: "tool_calls" }
+      : call(name, args);
+    const lookup = step("recall", { topic: title });
+    const r = traceRig({
+      gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }], tiles: [[1, 0, "Stone"]],
+      over: { traceCraftingHelp: true, llmMaxModelLen: 16384,
+        ...(native && { traceWire: "native", traceTurnsMax: 3, traceTurnsKeep: 2 }) },
+      server: { limit: 16384, tokensPerChar: 0.27 },
+      decisions: [lookup, step("look"), step("use", { target: "Stone" }), step("drop"), lookup, step("look"), step("look")],
+    });
+    await r.until(() => r.calls.length >= 7);
+    assert.equal(r.refused, 0);
+    const texts = (i: number) => {
+      const wire = native ? r.calls[i].opts.wire! : r.calls[i].messages;
+      return wire.map((m: any) => Array.isArray(m.content) ? m.content[0].text : m.content ?? "");
+    };
+    const now = texts(5), next = texts(6);
+    assert.ok(now.at(-1).includes(steps));
+    assert.equal(now.filter(s => s.includes(steps)).length, 1);
+    assert.match(now.join("\n"), /You picked up the Stone\.[\s\S]*You put the Stone down/);
+    assert.equal(now.length, native ? 8 : 12, "only the scheduled cut applied");
+    assert.ok(next[native ? 1 : 3].includes(steps), "the original anchor survives intact");
+    assert.equal(next.filter(s => s.includes(steps)).length, 1);
+    assert.ok(!next.join("\n").includes("Earlier recipe steps omitted"));
+  }
 });
 
 test("compaction anchors the recipe known at that boundary on both wires, never a later lookup", () => {

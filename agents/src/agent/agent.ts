@@ -43,7 +43,7 @@ import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
 import { traceCraftingScene } from "./trace-crafting.ts";
 import { traceStall } from "./trace-stall.ts";
-import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -2096,10 +2096,15 @@ export class Agent implements TurnAgent<TurnPlan> {
     // TRACE_NATIVE_TOOL_CHOICE=required: the request requires a tool call, until the provider has refused that once
     const forced = native && this.cfg.traceNativeToolChoice === "required" && !this.traceForcedRefused;
     let base: ChatOptions = native ? { maxTokens: this.cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools, forced ? "required" : "auto") } : traceCallOptions(this.cfg, tools, age);
-    const withWire = (): ChatOptions => (native ? { ...base, wire: traceNativeMessages(system, tr, draft.text, { cache }) } : base);
+    // Preserve the cached prefix whenever it fits. On overflow, try omitting
+    // duplicate recipe rows on this request alone before cutting whole turns.
+    let omitRows = false;
+    const beforeCut = () => !omitRows && (omitRows = withoutEarlierRecipeSteps(tr, draft.text) !== tr);
+    const view = () => omitRows ? withoutEarlierRecipeSteps(tr, draft.text) : tr;
+    const withWire = (): ChatOptions => (native ? { ...base, wire: traceNativeMessages(system, view(), draft.text, { cache }) } : base);
     // the token budget: the window is cut ahead of time whenever this request plus its reply would not fit the model's
     // context (LLM_MAX_MODEL_LEN), so the server never has to refuse it or cut the reply short
-    if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: this.cfg.llmReplyMaxTokens ?? 400, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, draft.text, wire), tools)) })) this.traceBudgetCut = true;
+    if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: this.cfg.llmReplyMaxTokens ?? 400, years: this.traceYears(), beforeCut, estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, view(), draft.text, wire), tools)) })) this.traceBudgetCut = true;
     let opts = withWire();
     // Fit the normal history first. Only this ordinary request sees past calls without
     // their action rationales. Observations (including think results) and saved turns stay intact.
@@ -2108,7 +2113,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // Single failures already have a repeat guard. After a think turn, give the model
     // its full history to act on the result, even if the preceding lap still matches.
     const callsOnly = period > 1 && tr.turns.at(-1)?.name !== "think";
-    const render = () => traceMessages(system, tr, draft.text, { ...wire, callsOnly });
+    const render = () => traceMessages(system, view(), draft.text, { ...wire, callsOnly });
     let messages = render();
     let res: LlmResult;
     let trimmedFor: string | null = null;
@@ -2130,13 +2135,15 @@ export class Agent implements TurnAgent<TurnPlan> {
         }
       } catch (e0) {
         if (!contextLengthError(e0)) throw e0;
-        // the conversation plus the reply's budget is over the model's context after all (the token budget above should
-        // prevent it): the window is cut to half at once and the same message asked again, within the same deadline
+        // One context retry within the same deadline. Try dropping duplicate
+        // recipe steps first, otherwise halve the window as usual.
         trimmedFor = describeLlmError(e0);
-        const done = tr.turns.filter((x) => x.world != null).length;
-        const keep = Math.floor(done / 2);
-        if (cutWindow(tr, { max: keep, keep, years: this.traceYears() })) this.traceBudgetCut = true;
-        releaseSupersededRecipe(tr);
+        if (!beforeCut()) {
+          const done = tr.turns.filter((x) => x.world != null).length;
+          const keep = Math.floor(done / 2);
+          if (cutWindow(tr, { max: keep, keep, years: this.traceYears() })) this.traceBudgetCut = true;
+          releaseSupersededRecipe(tr);
+        }
         // the estimate was too low: a wider margin from now on (kept when the next reply reports its tokens)
         this.traceGauge.refused();
         messages = render();
@@ -2169,7 +2176,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (native && !parsed.ok && res.text.trim() && res.finishReason !== "length") {
       firstReply = res.text;
       try {
-        const again = await this.lifeLlm(route, deadline).chat(messages, { ...base, wire: [...traceNativeMessages(system, tr, draft.text, { cache }), { role: "assistant", content: res.text }, { role: "user", content: TRACE_CALL_REMINDER }] });
+        const again = await this.lifeLlm(route, deadline).chat(messages, { ...base, wire: [...traceNativeMessages(system, view(), draft.text, { cache }), { role: "assistant", content: res.text }, { role: "user", content: TRACE_CALL_REMINDER }] });
         res = { ...again, costUsd: res.costUsd + again.costUsd, latencyMs: res.latencyMs + again.latencyMs, promptTokens: res.promptTokens + again.promptTokens, completionTokens: res.completionTokens + again.completionTokens, cachedTokens: (res.cachedTokens ?? 0) + (again.cachedTokens ?? 0), cacheWriteTokens: (res.cacheWriteTokens ?? 0) + (again.cacheWriteTokens ?? 0) };
         parsed = parseTraceReply(res.text, res.toolCalls);
       } catch {

@@ -481,7 +481,7 @@ export interface TraceTurn {
   world: string | null;
   /** who she is and one look as of that world message, with its closing line: the opening if the window is cut here */
   snap: string | null;
-  /** A recipe selection changed at this call. Null means she closed it. */
+  /** A recipe selected or refreshed at this call. Null means she closed it. */
   recipe?: TraceRecipe | null;
 }
 
@@ -513,12 +513,13 @@ export const emptyTrace = (): TraceSaved => ({ v: 1, opening: null, turns: [], d
 /** Record a deliberate lookup (or close) on its own turn. Returns true when the selection was already in effect. */
 export function selectTraceRecipe(t: TraceSaved, recipe: TraceRecipe | null): boolean {
   const turn = t.turns.at(-1);
-  if (t.recipe?.title === recipe?.title) return true;
+  const repeated = t.recipe?.title === recipe?.title;
+  if (!recipe && repeated) return true;
   if (!turn || turn.name !== "recall") throw new Error("Only a recall turn can change the open recipe");
   turn.recipe = recipe;
   if (recipe) t.recipe = recipe;
   else delete t.recipe;
-  return false;
+  return repeated;
 }
 
 function isTraceRecipe(r: unknown): r is TraceRecipe {
@@ -672,6 +673,18 @@ export function commitTurn(t: TraceSaved, draft: string, snap: string, call: Tra
     const last = t.turns.at(-1);
     if (last && last.world == null) {
       last.world = draft;
+      // The current answer gets the full lookup. Save just its receipt when
+      // the same recipe is already in the cached prefix. Keep all other facts.
+      if (last.recipe) {
+        const earlier = t.turns.slice(0, -1).reverse().find(turn => turn.recipe !== undefined);
+        const anchor = earlier ? earlier.recipe : t.openingRecipe;
+        const rows = last.recipe.steps.join("\n");
+        if (anchor?.title === last.recipe.title && anchor.steps.join("\n") === rows) {
+          const heading = `You are keeping the ${last.recipe.title} recipe open.`;
+          last.world = draft.replace(heading + "\n" + rows, heading);
+          if (last.world !== draft) delete last.recipe;
+        }
+      }
       last.snap = snap;
     }
   }
@@ -711,12 +724,26 @@ function openRecipeText(recipe: TraceRecipe): string {
   return `Your open recipe: ${recipe.title}.\n${recipe.steps.join("\n")}\n\n`;
 }
 
-/** A switch between two long recipes can exceed context even after all completed turns
- * were cut. At that boundary the previous recipe was deliberately superseded; release
- * its reconstructed copy so the player can see and act on the new lookup. */
+/** Only while fitting a request with the complete recipe in its latest result.
+ * Omit matching older steps without rewriting saved turns, snapshots or calls. */
+export function withoutEarlierRecipeSteps(t: TraceSaved, draft: string): TraceSaved {
+  const current = t.turns.at(-1);
+  if (!current?.recipe || current.world != null) return t;
+  const { title, steps } = current.recipe;
+  const rows = "\n" + steps.join("\n");
+  if (!draft.includes(rows)) return t;
+  const omit = (text: string) => text.replace(rows, "\n[Earlier recipe steps omitted.]");
+  const opening = t.opening && t.openingRecipe?.title === title ? omit(t.opening) : t.opening;
+  const turns = t.turns.map(turn => turn.recipe?.title === title && turn.world?.includes(rows)
+    ? { ...turn, world: omit(turn.world) } : turn);
+  return opening === t.opening && turns.every((turn, i) => turn === t.turns[i]) ? t : { ...t, opening, turns };
+}
+
+/** A full lookup can exceed context alongside the old opening, even on
+ * refresh. The pending selection supplies the next anchor after a cut. */
 export function releaseSupersededRecipe(t: TraceSaved): boolean {
   const old = t.openingRecipe;
-  if (!old || !t.opening || t.recipe?.title === old.title || t.turns.at(-1)?.recipe === undefined) return false;
+  if (!old || !t.opening || t.turns.at(-1)?.recipe === undefined) return false;
   t.opening = t.opening.replace(openRecipeText(old), "");
   delete t.openingRecipe;
   return true;
@@ -728,10 +755,11 @@ export function releaseSupersededRecipe(t: TraceSaved): boolean {
  * model's context (LLM_MAX_MODEL_LEN; 0 = unknown: nothing is cut here). Each cut drops the oldest third of the turns in
  * one step, so cuts stay rare and the server's prefix cache is rebuilt once. Returns the turns dropped.
  */
-export function fitWindow(t: TraceSaved, o: { limit: number; budget: number; estimate: () => number; years: string }): number {
+export function fitWindow(t: TraceSaved, o: { limit: number; budget: number; estimate: () => number; years: string; beforeCut?: () => boolean }): number {
   if (!(o.limit > 0)) return 0;
   let dropped = 0;
   for (let i = 0; i < 12 && o.estimate() + o.budget > o.limit; i++) {
+    if (o.beforeCut?.()) continue;
     const done = t.turns.filter((x) => x.world != null).length;
     if (done < 1) {
       releaseSupersededRecipe(t);

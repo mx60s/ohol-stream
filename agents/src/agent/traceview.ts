@@ -1416,9 +1416,9 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const names = r.kind === "unmakeable" ? r.names : [...new Set(r.goals.map((id) => c.gd.name(id)))];
   const title = names.join(", ");
   const recipe = r.kind === "steps" ? walkBack(c.gd, r.goals, "agent") : [];
-  const madeIt = names.some((n) => c.held.some((h) => nameMatch(n, h) === 2));
+  const held = names.some(n => c.held.includes(n));
   const first = c.lookups[normFull(r.query)] ??= Math.floor(age);
-  L.push(`${title}. ${madeIt ? "You have held one." : "You have not made one."}`);
+  L.push(held ? `${title}. You have held one.` : `${title}.`);
   if (r.kind === "unmakeable") L.push("It cannot be made from things found in the wild.");
   else {
     // Only looking up a specific, craftable thing changes the recipe she keeps open.
@@ -1426,10 +1426,11 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     let steps = r.steps;
     if (selected && repeatsIngredient(c.gd, recipe))
       steps = ["- Each step is shown once. You may need to repeat steps to replace used-up parts.", ...steps];
+    if (selected) steps = ['- In "A on B", A is what you hold or bare hands. B is the target. "You get" describes your hand. "It becomes" describes the target.', ...steps];
     const alreadyKept = selected && keepRecipe(title, steps);
     if (!selected && steps.length > RECALL_STEPS + 2)
       steps = [`- First, ${steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...steps.slice(-RECALL_STEPS)];
-    if (alreadyKept) L.push(`You are keeping the ${title} recipe open. Its steps are above.`);
+    if (alreadyKept) L.push(`You are keeping the ${title} recipe open.\n${steps.join("\n")}`);
     else if (steps.length) {
       L.push(`How it is made${first < Math.floor(age) ? ` (you looked this up at ${first})` : ""}:\n${steps.map((l) => (l.startsWith("-") ? l : `- ${l}`)).join("\n")}`);
       if (selected) L.push('You will keep this recipe open. Look up another recipe to switch, or recall "clear recipe" to close it.');

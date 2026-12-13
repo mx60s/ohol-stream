@@ -493,7 +493,7 @@ test("a scripted life: the opening, each result, the closing line on every messa
   assert.doesNotMatch(R.calls.map((_, i) => body(R, i)).slice(13).join("\n"), /Make a Stone Hatchet[\s\S]*Make a Stone Hatchet[\s\S]*Make a Stone Hatchet/, "the goal is not shown each turn");
   // recall a thing: how it is made, her notes on it, where she has seen the parts
   const hatchet = body(R, 14);
-  assert.match(hatchet, /^Stone Hatchet\. You have not made one\.\nHow it is made:\n- /);
+  assert.match(hatchet, /^Stone Hatchet\.\nHow it is made:\n- /);
   assert.match(hatchet, /- Stone on Big Hard Rock: you get Sharp Stone\n/);
   assert.match(hatchet, /- Sharp Stone on Tied Short Shaft: .*it becomes Stone Hatchet\n/);
   assert.match(hatchet, /\nWhere you have seen the parts: .*Big Hard Rock at \(5, -5\)\..*Milkweed at \(13, -5\)\./);
