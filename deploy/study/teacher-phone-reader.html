@@ -769,13 +769,18 @@
   function renderNotebook(box, full) {
     const entry = full.notebook;
     if (!entry) return;
-    const heading = el("h3", null, "Thinking");
-    box.append(heading);
-    if (entry.thought) {
-      const pre = el("pre", "tall");
-      pre.append(linked(entry.thought, full.t, full.agent));
-      box.append(pre);
+    const show = (label, text, tall = false) => {
+      const pre = el("pre", tall ? "tall" : null);
+      pre.append(linked(text, full.t, full.agent));
+      box.append(el("h3", null, label), pre);
+    };
+    if (entry.reasoning) show(entry.partialReasoning ? "Reasoning before interruption" : "Thinking call reasoning", entry.reasoning, true);
+    else {
+      box.append(el("h3", null, "Thinking call reasoning"), el("div", "res", entry.reasoningDisabled
+        ? "The model was asked to turn off its separate reasoning for this call."
+        : "No separate reasoning text was recorded for this call."));
     }
+    if (entry.thought) show("Saved conclusion", entry.thought);
     const status = {
       "interrupted-kept": "Interrupted",
       interrupted: "Interrupted before a notebook entry was kept",
@@ -785,15 +790,16 @@
       error: "The thinking call failed",
     }[entry.outcome];
     if (status) box.append(el("div", "res", status + (entry.interruptedBy ? " — " + entry.interruptedBy : "") + "."));
-    else if (!entry.thought) box.append(el("div", "res", "No notebook thought was recorded."));
-    const show = (label, text) => {
-      const pre = el("pre");
-      pre.append(linked(text, full.t, full.agent));
-      box.append(el("h3", null, label), pre);
-    };
     if (entry.error && full.error !== entry.error) show("Call error", entry.error);
-    if (entry.goal) show("Goal", entry.goal);
+    if (entry.requestedGoal && entry.requestedGoal !== entry.goal)
+      show(entry.goalUnchanged ? "Requested goal · unchanged" : "Requested goal", entry.requestedGoal);
+    if (entry.goal) show("Goal set", entry.goal);
     if (entry.memories.length) show("Remembered", entry.memories.join("\n"));
+    if (entry.rawReply != null) {
+      const raw = el("details");
+      raw.append(el("summary", null, "Raw thinking reply"), el("pre", "tall", entry.rawReply));
+      box.append(raw);
+    }
   }
 
   function fillAnswer(box, full) {
@@ -819,19 +825,6 @@
     }
     if (full.kind === "think") {
       renderNotebook(box, full);
-      // Older models recorded a separate reasoning stream. Keep its existing side-row access separate from the notebook.
-      if (full.reasoning && full.reasoning !== full.notebook?.thought) {
-        const d = el("details");
-        const pre = el("pre", "tall");
-        pre.append(linked(full.reasoning, full.t, full.agent));
-        d.append(el("summary", null, "Recorded reasoning"), pre);
-        box.append(d);
-      }
-      if (full.reply && ["dropped", "unreadable", "error", "deadline"].includes(full.meta?.outcome)) {
-        const raw = el("details");
-        raw.append(el("summary", null, "Recorded reply (not kept)"), el("pre", null, full.reply));
-        box.append(raw);
-      }
       if (tr.told) {
         const d = el("details");
         d.append(el("summary", null, "What she was asked"), el("pre", null, tr.told));
@@ -845,7 +838,7 @@
         box.append(pre, el("div", "res", "The harness asked once more. The reply below is the second one."));
       }
       if (full.reasoning) {
-        box.append(el("h3", null, "Thinking"));
+        box.append(el("h3", null, tr.call?.name === "think" ? "Reasoning before choosing the tool" : "Thinking"));
         const pre = el("pre", "tall");
         pre.append(linked(full.reasoning.trim(), full.t, full.agent));
         box.append(pre);
@@ -901,14 +894,13 @@
       box.append(el("pre", null, full.error));
     }
     if (full.kind === "think") renderNotebook(box, full);
-    if (full.reasoning) {
-      const h = el("h3", null, full.kind === "think" && full.notebook ? "Recorded reasoning " : "Thinking ");
-      h.append(el("span", "note", full.kind === "think" && full.reply == null ? "(cut short, what it had so far)" : ""));
+    if (full.kind !== "think" && full.reasoning) {
+      const h = el("h3", null, "Thinking");
       const pre = el("pre", "tall");
       pre.append(linked(full.reasoning.trim(), full.t, full.agent));
       box.append(h, pre);
     }
-    if (full.reply != null) {
+    if (full.kind !== "think" && full.reply != null) {
       const h = el("h3", null, "Reply ");
       if (s.marks.includes("invalid")) h.append(el("span", "note bad", "(not valid)"));
       const pre = el("pre");
@@ -1045,7 +1037,14 @@
     const from = known.length > 4 ? known[known.length - 5].seq : null;
     const r = await api("/api/turns", { agent: key, after: from, limit: 2000, background: true });
     if (!cur || cur.key !== key || token !== loadToken) return;
+    const changedTurns = new Set();
     for (const s of r.turns) {
+      // The side result can arrive after the original decision has scrolled outside this poll's overlap.
+      const origin = s.thinkingForSeq == null ? null : cur.bySeq.get(s.thinkingForSeq) || cur.pending.find((p) => p.seq === s.thinkingForSeq);
+      if (origin && origin.thinkingSeq !== s.seq) {
+        origin.thinkingSeq = s.seq;
+        changedTurns.add(origin);
+      }
       const have = cur.bySeq.get(s.seq) || cur.pending.find((p) => p.seq === s.seq);
       if (!have) {
         cur.pending.push(s);
@@ -1054,13 +1053,17 @@
       const changed = have.result !== s.result || have.marks.join() !== s.marks.join() || have.say !== s.say || have.thinkingSeq !== s.thinkingSeq;
       if (!changed) continue;
       Object.assign(have, s);
+      changedTurns.add(have);
+    }
+    for (const have of changedTurns) {
+      fullCache.delete(`${run || ""}|${have.seq}`);
       if (!have.row) continue;
       fillLine(have.row.querySelector(".line"), have);
       // the open turn: only its result block is redrawn, so the text being read stays where it is
-      const resBox = cur.sel === s.seq ? have.row.querySelector(".resbox") : null;
+      const resBox = cur.sel === have.seq ? have.row.querySelector(".resbox") : null;
       if (resBox) {
-        const full = await getFull(s.seq, true).catch(() => null);
-        if (full && cur && cur.sel === s.seq) {
+        const full = await getFull(have.seq, true).catch(() => null);
+        if (full && cur?.key === key && token === loadToken && cur.sel === have.seq) {
           resBox.textContent = "";
           renderEvents(resBox, full);
           // a trace turn's answer arrives with her next turn
@@ -1070,7 +1073,7 @@
             fillAnswer(ans, full);
           }
         }
-      } else fullCache.delete(`${run || ""}|${s.seq}`);
+      }
     }
     renderMore();
   }

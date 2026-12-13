@@ -1,4 +1,4 @@
-// The project turn reader, bundled from logreader commit 5b55f9a8a56251c6255acee6cb56debfe6a6d42c.
+// The project turn reader, bundled from logreader commit 675faff8465b85ca38bfc562f8a2dcbae0f617da.
 
 // agents/src/turnlog.ts
 import { closeSync, openSync, promises as fsp, readdirSync as readdirSync2, readFileSync, readSync, statSync as statSync2 } from "node:fs";
@@ -191,16 +191,26 @@ function thinkingNotebook(d) {
   const outcome = str(d.outcome);
   const kept = outcome === "kept" || outcome === "interrupted-kept";
   const set = kept && isObj(d.set) ? d.set : null;
-  const reply = kept ? parseReplyObject(d.content ?? d.reply) : null;
+  const rawReply = typeof d.content === "string" ? d.content : typeof d.reply === "string" ? d.reply : null;
+  const reply = parseReplyObject(rawReply);
   const thought = str(set?.thought);
-  const written = str(reply?.thought);
+  const written = kept ? str(reply?.thought) : null;
   const original = thought && written && thought.replace(/\s+/g, " ").trim() === written.replace(/\s+/g, " ").trim() ? written : thought;
-  const notes = (set ?? reply)?.remember;
+  const notes = kept ? (set ?? reply)?.remember : null;
+  const reasoning = str(d.reasoning) ?? str(d.reasoningText);
+  const partial = str(d.partialThought);
+  const requestedGoal = str(reply?.goal);
   return {
     // An interrupted-kept excerpt is exactly the historical text recorded for the player. partialThought is not.
     outcome,
     thought: original ?? (!set ? written : null) ?? (outcome === "interrupted-kept" ? str(d.excerpt) : null),
-    goal: str((set ?? reply)?.goal),
+    goal: str(set?.goal),
+    requestedGoal,
+    goalUnchanged: !!requestedGoal && !!set && set.goal === null,
+    reasoning: reasoning ?? partial,
+    partialReasoning: !reasoning && !!partial,
+    reasoningDisabled: d.request?.chat_template_kwargs?.enable_thinking === false || d.request?.reasoning?.enabled === false,
+    rawReply,
     memories: (Array.isArray(notes) ? notes : [notes]).filter((n) => typeof n === "string" && !!n.trim()),
     interruptedBy: str(d.interruptedBy),
     error: str(d.error)
@@ -395,7 +405,7 @@ var TurnLog = class {
   async refreshRun(runId) {
     let idx = this.runsIdx.get(runId);
     if (!idx) {
-      idx = { runId, turns: [], byLife: /* @__PURE__ */ new Map(), bySlot: /* @__PURE__ */ new Map(), counts: /* @__PURE__ */ new Map(), lastTurn: /* @__PURE__ */ new Map(), streams: /* @__PURE__ */ new Map(), lastT: null, trace: false, lastDecision: /* @__PURE__ */ new Map(), cuts: /* @__PURE__ */ new Map(), ages: /* @__PURE__ */ new Map(), families: /* @__PURE__ */ new Map(), lastTold: /* @__PURE__ */ new Map() };
+      idx = { runId, turns: [], byLife: /* @__PURE__ */ new Map(), bySlot: /* @__PURE__ */ new Map(), counts: /* @__PURE__ */ new Map(), lastTurn: /* @__PURE__ */ new Map(), streams: /* @__PURE__ */ new Map(), lastT: null, trace: false, lastDecision: /* @__PURE__ */ new Map(), pendingThink: /* @__PURE__ */ new Map(), cuts: /* @__PURE__ */ new Map(), ages: /* @__PURE__ */ new Map(), families: /* @__PURE__ */ new Map(), lastTold: /* @__PURE__ */ new Map() };
       this.runsIdx.set(runId, idx);
     }
     const ix = idx;
@@ -624,13 +634,17 @@ var TurnLog = class {
       }
       ix.lastDecision.set(agent, e.seq);
       ix.lastTold.set(agent, obs);
+      if (tool === "think" && e.round != null) ix.pendingThink.set(`${agent}|${e.playerId}|${e.round}`, e.seq);
     }
     if (kind === "think") {
       const start = num(d.startRound) ?? e.round;
-      const prev = ix.lastDecision.get(agent);
-      const decision = prev == null ? null : ix.turns[prev];
-      if (start != null && decision?.tool === "think" && decision.round === start && decision.playerId === e.playerId)
-        decision.thinkingSeq = e.seq;
+      const key = `${agent}|${e.playerId}|${start}`;
+      const prev = ix.pendingThink.get(key);
+      if (prev != null) {
+        ix.turns[prev].thinkingSeq = e.seq;
+        e.thinkingForSeq = prev;
+        ix.pendingThink.delete(key);
+      }
     }
     ix.turns.push(e);
     push(ix.byLife, agent, e.seq);
@@ -838,7 +852,7 @@ var TurnLog = class {
       const body = typeof d.observation === "string" ? d.observation : typeof d.input === "string" ? d.input : null;
       if (body != null) messages.push({ role: "user", content: body });
     }
-    const big = /* @__PURE__ */ new Set(["observation", "reply", "content", "messages", "canonical", "reasoning", "input", "partialThought", "systemSha", "error", "t", "agentId", "playerId", "lifeIndex", "round"]);
+    const big = /* @__PURE__ */ new Set(["observation", "reply", "content", "messages", "canonical", "reasoning", "reasoningText", "input", "partialThought", "systemSha", "error", "t", "agentId", "playerId", "lifeIndex", "round"]);
     const meta = {};
     for (const [k, v] of Object.entries(d)) if (!big.has(k)) meta[k] = v;
     let trace;
