@@ -27,16 +27,37 @@ for (const f of process.env.OHOL_NO_DOTENV === "1" ? [] : [path.join(root, ".env
 const env = process.env;
 const num = (k: string, d: number) => (env[k] ? Number(env[k]) : d);
 /** Lockstep admission uses server game milliseconds. Free-running timings keep their wall-clock settings. */
-const gameAdmissions = {
+const gameAdmissionTimes = {
   joinStaggerMs: num("JOIN_STAGGER_GAME_S", 90) * 1000,
   respawnDelayMinMs: num("RESPAWN_DELAY_MIN_GAME_S", 30) * 1000,
   respawnDelayMaxMs: num("RESPAWN_DELAY_MAX_GAME_S", 90) * 1000,
   familyRoomMaxHoldMs: num("FAMILY_ROOM_MAX_HOLD_GAME_S", 600) * 1000,
   eveMinGapMs: num("EVE_MIN_GAP_GAME_S", 300) * 1000,
 };
-if (env.TURN_CLOCK === "1" && (Object.values(gameAdmissions).some(n => !Number.isFinite(n) || n < 0) || gameAdmissions.respawnDelayMaxMs < gameAdmissions.respawnDelayMinMs)) {
+if (env.TURN_CLOCK === "1" && (Object.values(gameAdmissionTimes).some(n => !Number.isFinite(n) || n < 0) || gameAdmissionTimes.respawnDelayMaxMs < gameAdmissionTimes.respawnDelayMinMs)) {
   throw new Error("Lockstep admission durations must be finite, nonnegative game seconds and the minimum respawn delay must not exceed its maximum.");
 }
+const studyGameStartS = env.STUDY_GAME_START_S ? Number(env.STUDY_GAME_START_S) : null;
+/** EARLY_POPULATION_CAPS: elapsed game year (exclusive):live slots. Omit for ordinary admissions. */
+function populationCaps(raw: string) {
+  if (env.TURN_CLOCK !== "1" || !studyGameStartS || !Number.isSafeInteger(studyGameStartS) || studyGameStartS < 0 || !gameAdmissionTimes.joinStaggerMs)
+    throw new Error("EARLY_POPULATION_CAPS requires TURN_CLOCK=1, a positive STUDY_GAME_START_S and a positive JOIN_STAGGER_GAME_S");
+  let previousYear = 0, previousLimit = 0;
+  return raw.split(",").map(pair => {
+    const [year, limit] = pair.split(":").map(Number);
+    const untilMs = studyGameStartS * 1000 + year * 60_000;
+    if (!/^[1-9]\d*:[1-9]\d*$/.test(pair) || !Number.isSafeInteger(untilMs) || year <= previousYear ||
+        limit <= previousLimit || limit < num("INITIAL_EVES", 2) || limit >= num("AGENT_COUNT", 4))
+      throw new Error("EARLY_POPULATION_CAPS needs increasing year:limit pairs, with INITIAL_EVES <= limit < AGENT_COUNT");
+    previousYear = year;
+    previousLimit = limit;
+    return { untilMs, limit };
+  });
+}
+const gameAdmissions = {
+  ...gameAdmissionTimes,
+  ...(env.EARLY_POPULATION_CAPS ? { populationCaps: populationCaps(env.EARLY_POPULATION_CAPS) } : {}),
+};
 /** CONTINUOUS=1: always-on; generation/lives/runtime limits are ignored */
 const continuous = env.CONTINUOUS === "1";
 const decisionCycleMs = num("DECISION_CYCLE_MS", num("DECISION_INTERVAL_MS", 8000));
@@ -784,10 +805,9 @@ export const config = {
   turnGameS: num("TURN_GAME_S", 2.4) > 0 ? num("TURN_GAME_S", 2.4) : 2.4,
   /**
    * STUDY_GAME_START_S: the game second a fresh turn-clock world starts at (server/run.sh writes it to the new world's
-   * mtsClockGame.txt; an existing world keeps its saved clock). Read here only to be recorded and compared (settings.json,
-   * study-diff, the resume check). null = unset.
+   * mtsClockGame.txt; an existing world keeps its saved clock). Also the origin for EARLY_POPULATION_CAPS. null = unset.
    */
-  studyGameStartS: env.STUDY_GAME_START_S ? Number(env.STUDY_GAME_START_S) : null,
+  studyGameStartS,
   /** decide phase timeout: replies later than this are dropped (TURN_DECIDE_TIMEOUT_S, default 20; healthy capped replies take 3-5 s) */
   turnDecideTimeoutMs: Math.max(1, num("TURN_DECIDE_TIMEOUT_S", 20)) * 1000,
   /**

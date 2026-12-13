@@ -1,6 +1,7 @@
 // Starting setup (few Eves, staggered joins), respawn delays and paused logins,
 // against a fake game server that follows the stock Eve/baby rules (no game, no LLM).
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { LoginScheduler, BURST_BORN_TIMEOUT_MS, type LoginPlanConfig } from "./logins.ts";
 import { TurnCoordinator, type TurnAgent } from "./turnclock.ts";
@@ -508,4 +509,82 @@ test("an empty world advances to a respawn deadline and stays paused when no fam
     scheduler.close();
     await coords.stop();
   }
+});
+
+test("the student ceiling uses elapsed game years and releases stacked respawns one stagger apart across restart", async () => {
+  const origin = 1796688000;
+  const read = (caps: string, start = String(origin)) => spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+    'import { config } from "./src/config.ts"; console.log(JSON.stringify(config.gameAdmissions));'], {
+    cwd: new URL("../", import.meta.url), encoding: "utf8",
+    env: { OHOL_NO_DOTENV: "1", TURN_CLOCK: "1", AGENT_COUNT: "24", INITIAL_EVES: "6", TIME_SCALE: "0.33",
+      STUDY_GAME_START_S: start, JOIN_STAGGER_GAME_S: "90", EARLY_POPULATION_CAPS: caps },
+  });
+  const result = read("25:12,45:16");
+  assert.equal(result.status, 0, result.stderr);
+  const gameAdmissions = JSON.parse(result.stdout);
+  assert.deepEqual(gameAdmissions.populationCaps, [{ untilMs: (origin + 1500) * 1000, limit: 12 }, { untilMs: (origin + 2700) * 1000, limit: 16 }]);
+  assert.match(read("45:16,25:12").stderr, /EARLY_POPULATION_CAPS/);
+  assert.match(read("25:12", "").stderr, /EARLY_POPULATION_CAPS/);
+  assert.equal("populationCaps" in JSON.parse(read("").stdout), false);
+
+  const cfg = plan({ turnClock: true, agentCount: 24, initialEves: 6, gameAdmissions });
+  const s = new LoginScheduler(cfg);
+  const ids = Array.from({ length: 24 }, (_, n) => "a" + (n + 1).toString().padStart(2, "0"));
+  for (const [i, id] of ids.entries()) {
+    s.onBorn(id, i < 6);
+    if (i >= 12) s.onDied(id, 0);
+  }
+  await s.admissionBoundary(origin);
+  const saved = s.snapshot();
+  s.close();
+  const resumed = new LoginScheduler(cfg, {}, ids.slice(0, 12));
+  resumed.restore(saved);
+  assert.equal(await resumed.beforeLogin(ids[0], false), "reconnect");
+  resumed.onBorn(ids[0], false, true);
+  const born: string[] = [];
+  const requests = ids.slice(12).map(async id => {
+    assert.equal(await resumed.beforeLogin(id, false), undefined);
+    born.push(id);
+    resumed.onBorn(id, false);
+  });
+  for (let i = 0; i < 12; i++) {
+    const t = origin + (i < 4 ? 1500 + i * 90 : 2700 + (i - 4) * 90);
+    await resumed.admissionBoundary(t - 0.001);
+    assert.equal(born.length, i);
+    await resumed.admissionBoundary(t);
+    await resumed.admissionBoundary(t);
+    await resumed.admissionBoundary(t + 2.4);
+    assert.equal(born.length, i + 1);
+  }
+  await Promise.all(requests);
+  resumed.close();
+});
+
+test("a death reopens a capped place, a reconnect retains it and a failed login does not take it", async () => {
+  const cfg = plan({ turnClock: true, initialEves: 2, joinJitter: 0, gameAdmissions: {
+    joinStaggerMs: 1000, respawnDelayMinMs: 2000, respawnDelayMaxMs: 2000, familyRoomMaxHoldMs: 0, eveMinGapMs: 0,
+    populationCaps: [{ untilMs: 1000000, limit: 2 }],
+  } });
+  const s = new LoginScheduler(cfg);
+  const requests = ["a01", "a02", "a03"].map(async id => {
+    await s.beforeLogin(id, true);
+    if (id === "a03") s.loginFinished(id); else s.onBorn(id, true);
+  });
+  await s.admissionBoundary(100);
+  await s.admissionBoundary(120);
+  assert.equal(s.admissions.length, 2);
+  assert.equal(await s.beforeLogin("a01", false, true), "reconnect");
+  s.onBorn("a01", false, true);
+  await s.admissionBoundary(125);
+  assert.equal(s.admissions.length, 2);
+  s.onDied("a02", 0);
+  const respawn = s.beforeLogin("a02", false).then(() => s.onBorn("a02", false));
+  await s.admissionBoundary(130);
+  await Promise.all(requests);
+  assert.equal(s.admissions.length, 3);
+  assert.equal(s.snapshot().respawns.a02, 132000);
+  await s.admissionBoundary(132);
+  await respawn;
+  assert.equal(s.snapshot().births.a02, 2);
+  s.close();
 });

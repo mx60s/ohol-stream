@@ -87,6 +87,8 @@ test('personality is an explicit variant of a fresh student world, with unchange
   assert.equal(persona.playMinutes,90);
   assert.equal(control.playMinutes,180);
   const mixed=nightSettings(persona);
+  assert.equal(mixed.EARLY_POPULATION_CAPS,'25:12,45:16');
+  assert.equal(nightSettings(nightColony('sentence-teacher')).EARLY_POPULATION_CAPS,undefined);
   assert.equal(mixed.STUDY_ARM,'mixed');
   assert.equal(mixed.LLM_MODEL,'base');
   assert.deepEqual(Object.keys(control.profile).filter(k=>mixed[k]!==control.profile[k]),['LLM_MODEL']);

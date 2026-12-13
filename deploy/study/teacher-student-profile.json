@@ -28,6 +28,7 @@
     "EXCLUSIVE_ACTIONS": "1",
     "MAX_WORLD_TURNS": "0",
     "FOUNDER_GRACE_YEARS": "4",
+    "EARLY_POPULATION_CAPS": "25:12,45:16",
     "EARLY_MAX_BABIES": "3",
     "EARLY_MAX_GENERATIONS": "3",
     "OHOL_SETTING_mtsEarlyMaxBabies": "3",

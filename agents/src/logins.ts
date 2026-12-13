@@ -65,7 +65,8 @@ export interface LoginPlanConfig {
   eveMinGapMs?: number;
   turnClock?: boolean;
   genome?: { seed: number };
-  gameAdmissions?: { joinStaggerMs: number; respawnDelayMinMs: number; respawnDelayMaxMs: number; familyRoomMaxHoldMs: number; eveMinGapMs: number };
+  gameAdmissions?: { joinStaggerMs: number; respawnDelayMinMs: number; respawnDelayMaxMs: number; familyRoomMaxHoldMs: number; eveMinGapMs: number;
+    populationCaps?: { untilMs: number; limit: number }[] };
 }
 
 export type LoginPermit = void | "end-body" | "reconnect" | "stopped";
@@ -321,6 +322,22 @@ export class LoginScheduler {
     return Math.max(0, timing.joinStaggerMs * (1 + jitter * (2 * u - 1)));
   }
 
+  /** A released stage opens one place immediately, then one per join stagger, even for overdue respawns.
+   * Recompute from the confirmed clock and restored slot records, so holds and restarts spend no extra places. */
+  private full(now: number): boolean {
+    const timing = this.plan.gameAdmissions;
+    if (!timing?.populationCaps) return false;
+    let limit = this.plan.agentCount;
+    for (const stage of timing.populationCaps) {
+      const released = now < stage.untilMs ? 0 : 1 + Math.floor((now - stage.untilMs) / timing.joinStaggerMs);
+      limit = Math.min(limit, stage.limit + released);
+    }
+    // The active grant is serialized. Pending requests have no body. A disconnected slot still owns its place.
+    const live = new Set(this.resumeSlots);
+    for (const id of this.births.keys()) if (!this.respawns.has(id)) live.add(id);
+    return live.size >= limit;
+  }
+
   /**
    * Called at a confirmed pause, before the next roster is observed. The starting burst shares one instant.
    * After startup, at most one new life can take a place per distinct game timestamp.
@@ -340,7 +357,7 @@ export class LoginScheduler {
       let failed = false;
       for (const id of slots.slice(0, this.maxBurst)) {
         if (this.phase !== "burst" || this.closed || this.deps.paused() || this.deps.held?.() || this.cleanup.size) break;
-        if (failed && this.deps.now() - wallStart >= BURST_BORN_TIMEOUT_MS) break;
+        if (this.full(now) || (failed && this.deps.now() - wallStart >= BURST_BORN_TIMEOUT_MS)) break;
         await this.grant(id, now);
         if (!this.births.has(id)) failed = true;
       }
@@ -348,6 +365,7 @@ export class LoginScheduler {
     const first = [...this.pending.keys()].filter(id => !this.births.has(id) && !this.respawns.has(id)).sort()[0];
     // An old resume without a checkpoint starts staggering remaining slots from its first confirmed boundary.
     if (this.lastFirst == null && (this.resuming || this.births.size)) this.lastFirst = now;
+    if (this.full(now)) return false;
     let advanceEmpty = false;
     let reportReady = false;
     const due: { id: string; when: number }[] = [];
