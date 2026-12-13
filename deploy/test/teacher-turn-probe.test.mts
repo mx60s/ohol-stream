@@ -12,6 +12,7 @@ for (const name of ['shared.env','control.env','pilot.env','fly-pilot.env','pilo
 }
 process.env.OHOL_NO_DOTENV='1';
 const {config} = await import('../../agents/src/config.ts');
+const {effective} = await import('../../agents/src/tools/study-config.ts');
 const {runTeacherProbe,example} = await import('../study/teacher-turn-probe.mts');
 const {teacherRoute,stopReason} = await import('../study/teacher-pilot.mjs');
 const {collectionTarget} = await import('../study/teacher-collection-target.mjs');
@@ -23,6 +24,22 @@ const {thinkSuffix,thinkPromptOptions} = await import('../../agents/src/agent/pr
 const reference=JSON.parse(fs.readFileSync(path.join(study,'teacher-student-render.json'),'utf8'));
 const fixed='0406ee087200fb40a45f';
 const normal=(text:string)=>({text,model:config.llmModel,servedModel:config.llmModel,finishReason:'stop',reasoningTokens:0,latencyMs:1,promptTokens:3,completionTokens:12,costUsd:0});
+test('matched pilot launches give the founders four years and mothers five to six years between births',()=>{
+  function spacing(files:string[]) {
+    const {config,server}=effective(files.map(file=>path.join(study,file))) as {
+      config:{founderGraceYears:number}, server:Record<string,string>
+    };
+    const eveSeconds=Number(server.mtsEveBirthCooldownSeconds);
+    assert.equal(config.founderGraceYears*60,eveSeconds,files.join(' + '));
+    return [config.founderGraceYears,eveSeconds,Number(server.mtsBirthCooldownMinSeconds),Number(server.mtsBirthCooldownMaxSeconds)];
+  }
+  for(const arm of ['control.env','mixed.env']) assert.deepEqual(spacing(['shared.env',arm]),[3,180,240,300]);
+  const host=['shared.env','control.env','pilot.env','fly-pilot.env'];
+  assert.deepEqual(spacing([...host,'teacher-pilot.env']),[3,180,240,300]);
+  const matched=[...host,'pilot-repeat.env'];
+  assert.deepEqual(spacing(matched),[4,240,300,360]);
+  assert.deepEqual(spacing([...matched,'teacher-matched.env']),[4,240,300,360]);
+});
 test('matched decision decoder and live parser end the thought at its first terminator',()=>{
   const ex=example(21);
   assert.equal(config.traceSingleSentence,true);
