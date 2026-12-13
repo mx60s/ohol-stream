@@ -62,3 +62,21 @@ test("when the next decision is think, its deliberation and follow-up both retai
   assert.match(r.calls[5]!.messages[2]!.content, /^Put it down\./);
   assert.equal(r.lines.filter(l => l.trace?.loopIntervention).length, 1);
 });
+
+test("rotating stakes twice on a single tile triggers the calls-only view for the next decision", async () => {
+  const gd = new GameData();
+  const states = ["Stakes", "Floor Stakes", "Auto-Orienting Wall Stakes", "Free-standing North-South Wall Stakes", "Free-standing Corner Wall Stakes", "Pit Stakes"];
+  const lap = states.map(target => call("use", { target }, "Turn again."));
+  const r = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 23, held: gd.idByName("Stone")!, female: true }], food: 15,
+    tiles: [[1, 0, "Stakes"]],
+    decisions: [...lap, ...lap, call("set_goal", { text: "Find food." }, "Change plans."), call("look", {}, "Look around.")],
+    over: { traceLoopIntervention: "actions", traceThought: "required", traceCraftingHelp: true },
+  });
+  await r.until(() => r.lines.filter(l => l.reply).length >= 14);
+  const marked = r.lines.filter(l => l.trace?.loopIntervention);
+  assert.deepEqual(marked.map(l => l.trace.loopPeriod), [6]);
+  assert.match(r.calls[11]!.messages[2]!.content, /^Turn again\./);
+  assert.match(r.calls[12]!.messages[2]!.content, /^<tool_call>/);
+  assert.match(r.calls[13]!.messages[2]!.content, /^Turn again\./);
+});

@@ -201,3 +201,71 @@ test("third-lap comparison crosses changing look and swap locations but stops at
   assert.equal(twice(...longer.slice(0, 8)), 8);
   assert.equal(twice(...longer), 0);
 });
+
+function cycle(names: string[], x = -324) {
+  return names.map((before, i) => {
+    const after = names[(i + 1) % names.length], next = names[(i + 2) % names.length];
+    return withHands(step("use", `You used the Stone on the ${before}. It became a ${after}.\nPossible uses nearby:\nUse Stone on ${after} at (${x}, 439): it becomes ${next}.`, before), "Stone");
+  });
+}
+
+test("a closed chain needs two exact laps at one visible tile with the original tool", () => {
+  const lap = cycle(["A", "B", "C"]), turns = [...lap, ...lap];
+  assert.equal(traceStall(turns.slice(1), ""), 0);
+  const last = turns.at(-1)!;
+  assert.equal(traceStall([...turns.slice(0, -1), { ...last, world: null }], last.world!), 3);
+  assert.equal(twice(...cycle(["A", "B"])), 2);
+  assert.equal(twice(...cycle(["A", "B", "C", "D", "E", "F", "G", "H"])), 8);
+  assert.equal(twice(...cycle(["A", "B", "C", "D", "E", "F", "G", "H", "I"])), 0);
+  assert.equal(twice(...cycle(["A"])), 0);
+  assert.equal(twice(...lap.slice(0, -1)), 0);
+  assert.equal(twice(lap[0]!, lap[2]!, lap[1]!), 0);
+  assert.equal(twice(...lap, walk), 0);
+  assert.equal(traceStall([...lap, ...cycle(["A", "B", "C"], -325)], ""), 0);
+  assert.equal(traceStall(turns, "An item at (-324, 439) may disappear soon."), 0);
+  assert.equal(traceStall(turns, "You are very hungry."), 0);
+  assert.equal(traceStall(turns, "Your baby is crying with hunger."), 0);
+  const first = lap[0]!;
+  const change = (from: string, to: string) => ({ ...first, world: first.world!.replace(from, to) });
+  for (const invalid of [
+    change("Hands: Stone", "Hands: Sharp Stone"),
+    change("Hands: Stone", "Something else"),
+    change("B at", "C at"),
+    change("(-324, 439)", "(-322, 439)"),
+    change("It became a B.", "It became a C."),
+    { ...first, args: { x: -322, y: 439 } },
+    { ...first, recipe: null },
+  ]) {
+    assert.equal(twice(invalid, ...lap.slice(1)), 0);
+    assert.equal(traceStall([invalid, ...turns.slice(1)], ""), 0);
+  }
+  assert.equal(traceStall([{ ...first, args: { x: -324, y: 439 } }, ...turns.slice(1)], ""), 0);
+});
+
+test("only three exact walk, repeated speech and refusal laps can cross a speech boundary", () => {
+  const said = { ...step("say", 'You said "MAY I BORROW IT" again.'), args: { text: "May I borrow it" } };
+  const lap = [walk, said, step("go", "You walked 2 tiles to (-295, 469).", "(-295, 469)"), fail].map(t => withHands(t));
+  const all = [...lap, ...lap, ...lap];
+  const last = all.at(-1)!;
+  assert.equal(twice(...lap), 0);
+  assert.equal(traceStall(all.slice(1), ""), 0);
+  assert.equal(traceStall([...all.slice(0, -1), { ...last, world: null }], last.world!), 4);
+  assert.equal(thrice([said, fail]), 0);
+  assert.equal(thrice([said, walk]), 0);
+  assert.equal(thrice([said, walk, fail, said]), 0);
+  assert.equal(thrice([said, walk, fail, take, put]), 0);
+  assert.equal(thrice([said, walk, fail, step("think", "Done.")]), 0);
+  for (const text of ["F", "Feed baby", "I am hungry"]) {
+    assert.equal(thrice([walk, { ...said, args: { text }, world: `You said "${text.toUpperCase()}" again.` }, fail]), 0);
+  }
+  for (const result of ['You said "MAY I BORROW IT".', 'You said "OTHER" again.', 'You said "MAY I BORROW IT" again. This named Ada.']) {
+    assert.equal(thrice([walk, { ...said, world: result }, fail]), 0);
+  }
+  for (const note of ['Meanwhile: Ada said "YES".', 'You gave birth to a baby.', 'You are getting hungry.']) {
+    const first = lap[0]!;
+    assert.equal(traceStall([{ ...first, world: first.world!.replace("Hands:", note + "\nHands:") }, ...all.slice(1)], ""), 0);
+  }
+  assert.equal(traceStall([withHands(walk, "Stone"), ...all.slice(1)], ""), 0);
+  assert.equal(traceStall([withHands({ ...walk, world: "You walked 2 tiles to (-296, 471)." }), ...all.slice(1)], ""), 0);
+  assert.equal(traceStall([lap[0]!, withHands({ ...said, args: { text: "MAY I BORROW IT" } }), ...all.slice(2)], ""), 0);
+});

@@ -19,19 +19,42 @@ function inverse(line: string): string | null {
   return null;
 }
 
+// "It became" can refer to the tool itself. Require that the very same tool
+// remains in hand and that the product is now visible at a specific tile.
+function transformation(t: TraceTurn, line: string, hands: string, receipt: string) {
+  const m = /^You used the (.+?) on the (.+?)\. It became an? (.+)\.$/.exec(line);
+  if (!m) return null;
+  const [, tool, before, after] = m;
+  if (before === after || hands !== "Hands: " + tool) return null;
+  const prefix = `Use ${tool} on ${after} at `;
+  const option = receipt.split("\n").find(row => row.startsWith(prefix));
+  const tile = option && /^\((-?\d+), (-?\d+)\): it becomes /.exec(option.slice(prefix.length));
+  if (!tile) return null;
+  const [, x, y] = tile;
+  if ((t.args.x != null && t.args.x !== Number(x)) || (t.args.y != null && t.args.y !== Number(y))) return null;
+  return { before, after, tool, x, y };
+}
+
 /** A repeated suffix in the actual trace. The current draft is the most recent receipt. */
 export function traceStall(turns: readonly TraceTurn[], draft: string): number {
   if (/crying with hunger|You gave birth|You are (?:very hungry|starving)\b|Hands: (?:taken by a wound|[^.\n]*\(your baby\))/.test(draft)) return 0;
-  const steps: { key: string; failed: boolean; change: string | null; survey: boolean; unknown: boolean; retryKey: string; refused: boolean }[] = [];
+  const steps: {
+    key: string; failed: boolean; change: string | null; survey: boolean; unknown: boolean;
+    speech: boolean; speechSafe: boolean; hands: string; walk: boolean;
+    retryKey: string; refused: boolean; edge: ReturnType<typeof transformation>;
+  }[] = [];
   const timers = [...draft.matchAll(EXPIRING)];
   for (let i = turns.length - 1; i >= 0 && steps.length < 36; --i) {
     const t = turns[i]!;
     if (t.recipe !== undefined) break;
     if (t.name === "think") continue;
-    if (!["go", "look", "use", "drop"].includes(t.name)) break;
+    const speech = t.name === "say";
+    if (!speech && !["go", "look", "use", "drop"].includes(t.name)) break;
     const receipt = t.world ?? (i === turns.length - 1 ? draft : "");
     let line = receipt.split("\n", 1)[0];
     if (!line) break;
+    if (speech && (typeof t.args.text !== "string" || !t.args.text ||
+        line !== `You said "${t.args.text.toUpperCase()}" again.`)) break;
     if (timers.some(([, item, x, y]) => !x || (t.args.x === Number(x) && t.args.y === Number(y))
         || String(t.args.target ?? "").toLowerCase() === item.toLowerCase())) break;
     const interaction = t.name === "use" || t.name === "drop";
@@ -61,12 +84,30 @@ export function traceStall(turns: readonly TraceTurn[], draft: string): number {
     const status = receipt.slice(receipt.lastIndexOf("\n") + 1);
     const hands = status.startsWith("Hands: ") ? status.split(". Food:", 1)[0] : "";
     const retryKey = hands ? (failed || t.name === "use" ? key : call) + "\n" + hands : "";
-    steps.push({ key, failed, change, survey, unknown, retryKey, refused: interaction && failed });
+    const edge = unknown && t.name === "use" ? transformation(t, line, hands, receipt) : null;
+    // Only an unchanged request amid identical walks and refusals may cross a
+    // speech boundary. Leave replies, care cues and intervening thoughts alone.
+    const walk = t.name === "go" && /^You walked \d+ tiles? to \(-?\d+, -?\d+\)\.$/.test(line);
+    const speechSafe = (speech || walk || (interaction && failed)) &&
+      i === turns.length - 1 - steps.length &&
+      !/\b(?:baby|babies|birth|hungry|hunger|starving|fed|feed|nursing|wound)\b|^You said "F+"/i.test(receipt) &&
+      !/\bsaid "/.test(receipt.slice(line.length));
+    steps.push({ key, failed, change, survey, unknown, retryKey, refused: interaction && failed, edge, speech, speechSafe, hands, walk });
   }
   for (let p = 1; p <= 8 && 2 * p <= steps.length; p++) {
     const lap = steps.slice(0, p);
-    if (lap.some(s => s.unknown)) break;
+    if (lap.some(s => s.speech || (s.unknown && !s.edge))) break;
     if (!lap.every((s, i) => s.key === steps[p + i]!.key)) continue;
+    if (lap.some(s => s.edge)) {
+      // Steps run newest first. Every product must be the next input, including
+      // across the lap boundary. Require the same visible tile on both laps.
+      const first = lap[0]!.edge;
+      if (!first) break;
+      if (timers.some(([, , x, y]) => x === first.x && y === first.y)) break;
+      if (steps.slice(0, 2 * p).every(({ edge }, i) => edge && edge.tool === first.tool &&
+          edge.x === first.x && edge.y === first.y && edge.before === lap[(i + 1) % p]!.edge?.after)) return p;
+      continue;
+    }
     const balance = new Map<string, number>();
     for (const { change } of lap) {
       if (!change) continue;
@@ -82,6 +123,8 @@ export function traceStall(turns: readonly TraceTurn[], draft: string): number {
   // use or drop in the same position. Productive repetition alone never qualifies.
   for (let p = 2; 3 * p <= steps.length; p++) {
     const lap = steps.slice(0, p);
+    if (lap.some(s => s.speech) && (!lap.some(s => s.walk) || lap.filter(s => s.speech).length !== 1 ||
+        !steps.slice(0, 3 * p).every((s, i) => s.speechSafe && s.hands === lap[0]!.hands && s.key === lap[i % p]!.key))) continue;
     if (lap.some(s => s.refused) && lap.every((s, i) =>
       s.retryKey && s.retryKey === steps[p + i]!.retryKey && s.retryKey === steps[2 * p + i]!.retryKey)) return p;
   }
