@@ -151,3 +151,25 @@ test('overnight links stay pinned to their colony and archived pages cannot stop
   await assert.rejects(readFile(path.join(firstStudent,'lifecycle/stop-request.json')),{code:'ENOENT'});
   await assert.rejects(readFile(path.join(hungerStudent,'lifecycle/stop-request.json')),{code:'ENOENT'});
 });
+
+test('reader shows the selected life’s expressed personality only for real adapter lives', async (t) => {
+  const {fileLives, TurnLog} = await import('../study/teacher-phone-reader.mjs');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'persona-log-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const runId='persona-test';
+  await mkdir(path.join(root, 'research'));
+  await mkdir(path.join(root,runId+'-2026-12-11T20-01-02-003Z'));
+  const scores={O:0.45,C:-1,E:0,A:0.4,N:1};
+  const life=(i,over={})=>({runId,agentId:'a01',lifeId:runId+':'+i,lifeIndex:i,playerId:i,
+    traitSource:'adapter',traits:{...scores,other:22},genome:{g:[9],seed:12},...over});
+  const rows=[life(1),life(2,{traits:{...scores,O:-0.3}}),life(3,{traitSource:'mock'}),
+    life(4,{traits:{O:1}}),life(5,{genome:{fallback:true}}),life(6,{traits:{...scores,N:1.1}})];
+  await writeFile(path.join(root,'research','lives.snapshot.json'),JSON.stringify(rows));
+  const log=new TurnLog(root,fileLives(root));
+  const agents=log.agents(runId).agents.sort((a,b)=>a.lifeIndex-b.lifeIndex);
+  assert.equal(agents.length,6);
+  assert.deepEqual(agents[0].personality,scores);
+  assert.deepEqual(agents[1].personality,{...scores,O:-0.3});
+  for (const a of agents.slice(2)) assert.ok(!('personality' in a));
+  for (const a of agents) assert.ok(!('genome' in a) && !('traits' in a));
+});

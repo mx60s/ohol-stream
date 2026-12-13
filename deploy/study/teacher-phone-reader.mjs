@@ -118,6 +118,10 @@ function toTurnLife(r) {
   if (!r || typeof r.lifeId !== "string" || typeof r.agentId !== "string") return null;
   const color = typeof r.flower?.color === "string" ? FLOWER_COLORS.find((c) => c.id === r.flower.color) : void 0;
   return {
+    // Only the five expressed scores for this life. Mock genomes have no effect on play.
+    ...(r.traitSource === "adapter" && !r.genome?.fallback && ["O", "C", "E", "A", "N"].every(
+      key => Number.isFinite(r.traits?.[key]) && Math.abs(r.traits[key]) <= 1
+    ) ? { personality: { O: r.traits.O, C: r.traits.C, E: r.traits.E, A: r.traits.A, N: r.traits.N } } : {}),
     lifeId: r.lifeId,
     runId: String(r.runId ?? ""),
     agentId: r.agentId,
