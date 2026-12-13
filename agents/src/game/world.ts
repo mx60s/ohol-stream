@@ -51,6 +51,9 @@ export interface Since {
 /** Maximum gap between the PU and MX halves of a pickup, drop or swap. */
 const HANDOFF_MS = 3000;
 
+/** a tile change by someone else this recent (game ms, about two turns) is reported as "just now" */
+export const TILE_JUST_CHANGED_MS = 6_000;
+
 export interface Player {
   id: number;
   displayId: number;
@@ -406,6 +409,8 @@ const WOUND_SOURCE_MS = 3000;
 
 export class World {
   cells = new Map<string, Cell>();
+  // Only a direct, witnessed MX links two cell snapshots. A refresh or second edit breaks the match.
+  private readonly witnessedEdits = new WeakMap<Cell, Cell>();
   players = new Map<number, Player>();
   heard: Heard[] = [];
   /** people who died within our view (we got their death update) */
@@ -616,6 +621,19 @@ export class World {
     return this.cells.get(`${x},${y}`);
   }
 
+  private visibleEditor(x: number, y: number, by?: number): Player | undefined {
+    if (!by || by === this.selfId) return;
+    const actor = this.players.get(by);
+    if (actor && this.inSight([x, y], VIEW_RADIUS) && this.inSight(this.posOf(actor), PEOPLE_RADIUS)) return actor;
+  }
+
+  /** The editor must be visible both when the MX arrived and at the attempted action. */
+  witnessedEditor(x: number, y: number, before: Cell | undefined): Player | undefined {
+    const current = this.cell(x, y);
+    if (!before || !current || this.witnessedEdits.get(before) !== current || this.now() - current.t >= TILE_JUST_CHANGED_MS) return;
+    return this.visibleEditor(x, y, current.by);
+  }
+
   objAt(x: number, y: number): ObjStack {
     return this.cell(x, y)?.obj ?? EMPTY;
   }
@@ -699,7 +717,9 @@ export class World {
           if (!same && prev && prev.obj.id > 0 && prev.since != null && Math.abs(ch.responsibleId) === this.selfId)
             this.pickedUp = { id: prev.obj.id, tile: k, since: { t: prev.since, exact: !!prev.sinceExact }, at: now };
           const since = same ? { t: prev.since!, exact: !!prev.sinceExact } : this.groundArrival(ch.obj.id, ch.responsibleId, now);
-          this.cells.set(k, { biome: prev?.biome ?? -1, floor: ch.floor, obj: ch.obj, t: now, by: by > 0 ? by : undefined, prev: prev?.obj.id, since: since.t, sinceExact: since.exact });
+          const next = { biome: prev?.biome ?? -1, floor: ch.floor, obj: ch.obj, t: now, by: by > 0 ? by : undefined, prev: prev?.obj.id, since: since.t, sinceExact: since.exact };
+          this.cells.set(k, next);
+          if (prev && prev.obj.id !== next.obj.id && !ch.from && this.visibleEditor(ch.x, ch.y, next.by)) this.witnessedEdits.set(prev, next);
           if (ch.from) {
             // moving object (animal) left its old cell
             const fk = `${ch.from.x},${ch.from.y}`;

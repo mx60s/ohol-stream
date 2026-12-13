@@ -2477,12 +2477,18 @@ export class Agent implements TurnAgent<TurnPlan> {
           if (r) return r;
         }
         const x = Math.round(a.x!), y = Math.round(a.y!);
-        const st = w.objAt(x, y);
+        const before = w.cell(x, y);
+        const st = before?.obj ?? w.objAt(x, y);
         const o = this.gd.get(st.id);
         // A name resolves once, before walking. Recheck that tile at the gameplay write.
         const checkTarget = a.target ? () => {
           const change = tileStaleness(w, this.gd, x, y, st.id);
-          return change?.skip ? change.text : null;
+          if (!change?.skip) return null;
+          const actor = w.witnessedEditor(x, y, before);
+          if (!actor) return change.text;
+          const name = c.pv.knownName(actor);
+          const who = name && name !== c.pv.knownName(me) && knownByName(c.pv, name)?.id === actor.id ? name : "Someone";
+          return `${change.text}. ${who} last changed the tile`;
         } : undefined;
         // empty hands on a container with something in it: the top item comes out
         if (me.held.id === 0 && o && o.numSlots > 0 && st.contained.length > 0) return await b.takeOut(x, y, undefined, checkTarget);

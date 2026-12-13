@@ -911,7 +911,7 @@ function failureReason(raw: string): string | null {
   if ((m = /^can't[^:]*: ([\s\S]*)$/.exec(raw))) return m[1];
   if (/^didn't wait: /.test(raw)) return "you did not wait: something had just happened";
 
-  if ((m = /^the ([\s\S]*?) at \((-?\d+),(-?\d+)\) (changed since you looked: it is now [\s\S]*?|is gone since you looked); you did nothing$/.exec(raw))) return `the ${m[1]} at (${m[2]}, ${m[3]}) ${m[4].replace("since you looked", "by the time you acted")}`;
+  if ((m = /^the ([\s\S]*?) at \((-?\d+),(-?\d+)\) (changed since you looked: it is now [\s\S]*?|is gone since you looked); you did nothing(\. [^\n]+ last changed the tile)?$/.exec(raw))) return `the ${m[1]} at (${m[2]}, ${m[3]}) ${m[4].replace("since you looked", "by the time you acted")}${m[5] ?? ""}`;
   if (/^(not holding anything|no food you can pick|no empty spot|no path found|need |nobody |unknown |error|you're a baby|you're full \(|the .* is not food|nothing at \(|person .* isn't nearby|you aren't being held|said nothing|not said)/.test(raw) || / is not in view/.test(raw)) return raw;
   return null;
 }

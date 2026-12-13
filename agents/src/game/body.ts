@@ -5,7 +5,7 @@
 import type { Connection } from "../protocol/connection.ts";
 import type { TurnLink } from "../turnclock.ts";
 import type { ObjStack } from "../protocol/types.ts";
-import type { FoodSighting, TriedNothing, World } from "./world.ts";
+import { TILE_JUST_CHANGED_MS, type FoodSighting, type TriedNothing, type World } from "./world.ts";
 import { withArticle, type GameData } from "./gameData.ts";
 import { COMMANDS, EMOTES } from "../agent/reply.ts";
 import { OBS_LEGACY } from "../config.ts";
@@ -55,9 +55,6 @@ const DANGER_SCAN = 24;
  */
 export const ANIMAL_JUMP_TILES = 4;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/** a tile change by someone else this recent (game ms, about two turns) is reported as "just now" */
-const TILE_JUST_CHANGED_MS = 6_000;
 
 export class Body {
   /**

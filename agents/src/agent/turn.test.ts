@@ -253,15 +253,16 @@ function changeTile(g: FakeGame, x: number, y: number, objId: number, by = -1) {
   g.world.handle({ type: "MX", changes: [{ x, y, floor: 0, obj: { id: objId, contained: [] }, responsibleId: by }] });
 }
 
-function namedUse(held: string, target: string, distance = 4) {
+function namedUse(held: string, target: string, distance = 4, others: number[] = []) {
   const g = new FakeGame(gd);
   g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: held ? id(held) : 0, female: true });
+  for (const id of others) g.addPlayer({ id, x: 1, y: 1, age: 20, held: 0, female: true });
   g.setTile(distance, 0, id(target));
   g.start();
   const { A, seen } = agentFor(g, [], { traceFormat: true });
   A.trace = emptyTrace();
   const body: Body = A.body;
-  return { g, body, seen, use: () => A.execute({ type: "use", target }) as Promise<string> };
+  return { g, body, seen, A, use: () => A.execute({ type: "use", target }) as Promise<string> };
 }
 
 test("named use cannot act on the replacement after walking, or redirect to another copy", async () => {
@@ -277,6 +278,43 @@ test("named use cannot act on the replacement after walking, or redirect to anot
     assert.equal(g.sent.some(c => c.startsWith("USE ")), false);
     assert.equal(body.lastNoop, null);
     assert.equal(seen.length, 0);
+  }
+});
+
+test("named use attributes one witnessed edit only by a name this life knows unambiguously", async () => {
+  for (const knows of ["unique", "unknown", "ambiguous"]) {
+    const { g, body, A, use } = namedUse("Sharp Stone", "Long Straight Shaft", 1, [7, 8]);
+    g.world.names.set(7, "LIRA DAWN"); // server metadata alone does not introduce a stranger
+    if (knows !== "unknown") A.acq.learn(7, "LIRA DAWN");
+    if (knows === "ambiguous") A.acq.learn(8, "LIRA DAWN");
+    body.actionWindow = async () => changeTile(g, 1, 0, id("Short Shaft"), -7);
+    const raw = await use();
+    const text = resultText("use", raw, {});
+    assert.match(text, /^Nothing happened: .*it is now Short Shaft\./);
+    assert.match(text, knows === "unique" ? /LIRA DAWN last changed the tile\.$/ : /Someone last changed the tile\.$/);
+    if (knows !== "unique") assert.doesNotMatch(raw + text, /LIRA/);
+  }
+});
+
+test("named use omits attribution for unseen, stale or intervening changes", async () => {
+  for (const why of ["hidden at edit", "left before action", "old", "multiple", "other tile"]) {
+    const { g, body, A, use } = namedUse("", "Stone", 1, [7]);
+    A.acq.learn(7, "LIRA DAWN");
+    const actor = g.world.players.get(7)!;
+    body.actionWindow = async () => {
+      if (why === "hidden at edit") actor.x = 80;
+      if (why === "multiple") {
+        changeTile(g, 1, 0, 0);
+        changeTile(g, 1, 0, id("Stone"));
+      }
+      if (why === "other tile") changeTile(g, 2, 0, id("Stone"), 7);
+      changeTile(g, 1, 0, 0, why === "other tile" ? -1 : 7);
+      if (why === "old") g.world.cell(1, 0)!.t -= 7000;
+      actor.x = why === "left before action" ? 80 : 1;
+    };
+    const raw = await use();
+    assert.match(raw, /is gone since you looked; you did nothing$/, why);
+    assert.doesNotMatch(resultText("use", raw, {}), /LIRA|Someone/, why);
   }
 });
 
