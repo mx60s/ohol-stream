@@ -1653,6 +1653,7 @@ export class Agent implements TurnAgent<TurnPlan> {
    * separate it from LLM decisions. The turn clock measures its cooldown in server game seconds.
    */
   private reflexDue(): boolean {
+    if (this.cfg.autoForage === false) return false;
     const world = this.world!;
     const me = world.self!;
     if (!(world.food <= 2 && world.food < world.foodCapacity && world.currentAge(me) >= 3)) return false;

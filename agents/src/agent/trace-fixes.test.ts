@@ -1085,3 +1085,17 @@ test("a parent eats while carrying a child who is now too old to pick up", async
   assert.match(body(r, 1), /Hands: empty\./);
   assert.ok(r.game.food > 5);
 });
+
+test("manual meals let a starving player choose a different action, then eat on purpose", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 3, held: 0, female: true }],
+    tiles: [[1, 0, "Wild Gooseberry Bush"]], food: 2,
+    decisions: [call("look", {}, "I look around."), call("eat", {}, "I need food."), call("look", {}, "I look again.")],
+    over: { autoForage: false, traceHungerAssist: true },
+  });
+  await R.until(() => R.calls.length >= 3);
+  assert.match(body(R, 0), /You are starving/);
+  assert.match(body(R, 1), /Use eat with no target now/);
+  assert.ok(R.game.food > 2);
+  assert.equal(R.events.filter(e => e.data?.reflex).length, 0);
+});

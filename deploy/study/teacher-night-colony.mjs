@@ -41,6 +41,8 @@ export function verifyStudent(settings, persona = false) {
   const prefix = collections['sentence-student'].id + '-attempt-';
   const attempt = settings.RUN_ID?.startsWith(prefix) ? settings.RUN_ID.slice(prefix.length) : '';
   const expected = studentProfile(persona, attempt);
+  if (profile.manualMealAttempts.includes(attempt) && settings.AUTO_FORAGE !== '0')
+    throw Error('Student setting changed: AUTO_FORAGE');
   for (const key of ['TRACE_LOOP_COMPRESSION','TRACE_LOOP_INTERVENTION'])
     if (settings[key] !== expected[key]) throw Error('Student setting changed: '+key);
   for (const [key, value] of Object.entries(expected)) {
@@ -102,6 +104,7 @@ export function nightSettings(colony) {
     WORLD_DIR:path.join(colony.root,'world'),LOG_DIR:logs,MONITOR_LOG_LINK:logs+'/{logPath}',
     MONITOR_PAUSE_COMMAND:'touch '+logs+'/research/pause.flag',MONITOR_RESUME_COMMAND:'rm '+logs+'/research/pause.flag',
     LLM_MODEL:colony.model,LLM_MODEL_NAME:colony.modelName,LLM_SIDE_MODEL:colony.side,
+    ...(colony.currentStudent && profile.manualMealAttempts.includes(colony.attempt) ? {AUTO_FORAGE:'0'} : {}),
     ...(colony.currentStudent ? colony.profile : colony.playMinutes ? {TRACE_HUNGER_ASSIST:'1',MAX_WORLD_TURNS:'0'} : {}),
     ...(!colony.currentStudent && colony.craftingHelp ? {TRACE_CRAFTING_HELP:'1'} : {})};
 }

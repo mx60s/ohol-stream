@@ -39,7 +39,7 @@ for (const filename of settingsFiles) {
 if (night) {
   const overrides = nightSettings(night);
   for (const name of Object.keys(overrides)) {
-    if (night.currentStudent && Object.hasOwn(night.profile,name)) continue;
+    if (night.currentStudent && (Object.hasOwn(night.profile,name) || name === 'AUTO_FORAGE')) continue;
     if (!teacherOverrides.has(name) && !(night.playMinutes && name === 'TRACE_HUNGER_ASSIST') && !(night.craftingHelp && name === 'TRACE_CRAFTING_HELP'))
       throw Error('Night colony overrides a game or decision setting: '+name);
   }
@@ -166,7 +166,7 @@ export function pilotHostMatches(env, colony) {
       && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16'
     : env.FLY_APP_NAME === 'artificial-selection-pilot' && env.FLY_MACHINE_ID === baseMachine
       && env.EXPECTED_PERSONA_MACHINE_ID === undefined && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15';
-  return hostOK && colony?.key === pin.key && colony.persona === pin.persona && colony.attempt === pin.attempt
+  return hostOK && nightSettings(pin).AUTO_FORAGE === '0' && colony?.key === pin.key && colony.persona === pin.persona && colony.attempt === pin.attempt
     && colony.runId === pin.runId && colony.root === pin.root && colony.playMinutes === 60
     && colony.profile === pin.profile && baselineAttempt === '15'
     && pin.profile.TRACE_LOOP_INTERVENTION === 'actions' && pin.profile.TRACE_LOOP_COMPRESSION === '0';

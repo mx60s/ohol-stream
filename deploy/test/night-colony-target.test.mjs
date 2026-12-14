@@ -272,3 +272,16 @@ test('persona 15 onward changes only founder spread and the two inheritance weig
       assert.throws(()=>verifyStudent({...settings,[key]:undefined},true),new RegExp(key));
   }
 });
+
+test('both pilots require voluntary meals and preserve hunger cues and archived settings', async () => {
+  const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  for (const [id,arm] of [['15','baseline'],['16','persona']]) {
+    const c=nightColony('sentence-student',id,arm);
+    const s=nightSettings(c);
+    assert.equal(s.AUTO_FORAGE,'0');
+    assert.equal(s.TRACE_HUNGER_ASSIST,'1');
+    for (const value of [undefined,'1']) assert.throws(()=>verifyStudent({...s,AUTO_FORAGE:value},c.persona),/AUTO_FORAGE/);
+  }
+  for (const [id,arm] of [['14','baseline'],['10','persona']])
+    assert.equal(nightSettings(nightColony('sentence-student',id,arm)).AUTO_FORAGE,undefined);
+});

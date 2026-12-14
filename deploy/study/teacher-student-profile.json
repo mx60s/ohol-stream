@@ -1,5 +1,6 @@
 {
   "baselineAttempt": "15",
+  "manualMealAttempts": ["15", "16"],
   "priorInterventions": {
     "11": "actions",
     "12": "actions",

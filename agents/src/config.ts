@@ -645,6 +645,7 @@ export const config = {
   traceLoopCompression: env.TRACE_LOOP_COMPRESSION === "1",
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",
   /** Include a current food suggestion at every critically hungry decision from age three. */
+  autoForage: env.AUTO_FORAGE !== "0",
   traceHungerAssist: env.TRACE_HUNGER_ASSIST === "1",
   /** A personally chosen recipe survives history cuts; show usable nearby ingredients and short-lived objects. */
   traceCraftingHelp: env.TRACE_CRAFTING_HELP === "1",
@@ -890,6 +891,7 @@ export type Config = typeof config;
   if (config.traceLoopCompression && !(config.traceFormat && config.traceWire === "qwen")) problems.push("TRACE_LOOP_COMPRESSION=1 requires TRACE_FORMAT=1 and TRACE_WIRE=qwen");
   if (env.TRACE_REPEAT_GUARD && !["0", "1"].includes(env.TRACE_REPEAT_GUARD)) problems.push("TRACE_REPEAT_GUARD must be 0 or 1");
   if (config.traceRepeatGuard && !config.traceFormat) problems.push("TRACE_REPEAT_GUARD=1 requires TRACE_FORMAT=1");
+  if (env.AUTO_FORAGE !== undefined && !["0", "1"].includes(env.AUTO_FORAGE)) problems.push("AUTO_FORAGE must be 0 or 1");
   if (env.TRACE_HUNGER_ASSIST && !["0", "1"].includes(env.TRACE_HUNGER_ASSIST)) problems.push("TRACE_HUNGER_ASSIST must be 0 or 1");
   if (config.traceHungerAssist && !config.traceFormat) problems.push("TRACE_HUNGER_ASSIST=1 requires TRACE_FORMAT=1");
   if (env.TRACE_CRAFTING_HELP && !["0", "1"].includes(env.TRACE_CRAFTING_HELP)) problems.push("TRACE_CRAFTING_HELP must be 0 or 1");
