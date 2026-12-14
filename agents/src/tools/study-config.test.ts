@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { diffArms, diffRuns, effective, parseEnvFile } from "./study-config.ts";
+import { consistency, diffArms, diffRuns, effective, parseEnvFile, RESUME_FIELDS } from "./study-config.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -218,6 +218,35 @@ test("the founders' tiles: spot + server offsets = STUDY_FOUNDER_TILES = the til
     const shared = path.join(dir, "shared.env");
     writeFileSync(shared, readFileSync(files.shared, "utf8").replace("OHOL_SETTING_mtsFounderOffsets=0,0;5,0;", "OHOL_SETTING_mtsFounderOffsets=0,0;6,0;"));
     assert.ok(diffArms(shared, files.mixed, files.control).inconsistent.some((x) => /mtsFounderOffsets/.test(x)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("baseline 20 allows only the first three recorded tiles with matching single-daughter settings", () => {
+  const profile = JSON.parse(readFileSync(path.join(study, "teacher-student-profile.json"), "utf8"));
+  const dir = mkdtempSync(path.join(tmpdir(), "study-"));
+  try {
+    const overlay = path.join(dir, "baseline20.env");
+    const overrides = { ...profile.settings, ...profile.baseline20, AUTO_FORAGE: "0" };
+    writeFileSync(overlay, Object.entries(overrides).map(([key, value]) => key + "=" + value).join("\n"));
+    const e = effective([files.shared, files.control, path.join(study, "pilot.env"), path.join(study, "fly-pilot.env"),
+      path.join(study, "pilot-repeat.env"), path.join(study, "teacher-matched.env"), overlay]) as any;
+    assert.deepEqual(consistency(e), []);
+    assert.equal(e.config.singleDaughterAge, 25);
+    assert.ok(RESUME_FIELDS.includes("singleDaughterAge"));
+    assert.equal(e.founderTiles, "-300,470;-295,470;-296,466");
+    assert.equal(e.config.autoForage, false);
+    const errors = (config = {}, server = {}, founderTiles = e.founderTiles) =>
+      consistency({ ...e, config: { ...e.config, ...config }, server: { ...e.server, ...server }, founderTiles }).join("\n");
+    assert.match(errors({}, { mtsSingleDaughterAge: undefined }), /mtsSingleDaughterAge/);
+    assert.match(errors({ singleDaughterAge: 24 }, { mtsSingleDaughterAge: "24" }), /MTS_SINGLE_DAUGHTER_AGE/);
+    assert.match(errors({ earlyMaxBabies: 2 }, { mtsEarlyMaxBabies: "2" }), /EARLY_MAX_BABIES/);
+    assert.match(errors({ earlyMaxGenerations: 3 }, { mtsEarlyMaxGenerations: "3" }), /EARLY_MAX_GENERATIONS/);
+    assert.match(errors({ noNewEves: false }), /NO_NEW_EVES/);
+    assert.match(errors({ agentCount: 3 }), /AGENT_COUNT/);
+    assert.match(errors({}, { mtsFounderOffsets: "0,0;4,-4;5,0" }, "-300,470;-296,466;-295,470"), /RECORDED_FOUNDER_TILES/);
+    assert.match(errors({ singleDaughterAge: 0 }, { mtsSingleDaughterAge: "0" }), /RECORDED_FOUNDER_TILES/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

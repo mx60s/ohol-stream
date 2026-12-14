@@ -1,12 +1,22 @@
 import {readFileSync} from 'node:fs';
 import path from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 
 // The final layer for new student runs. The same file is read by the GPU and archive tools.
 const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
 // The paired baseline is an immutable reference. Launch authority is checked in teacher-pilot.
-// Attempt 16 belongs to the personality arm. Exclude it from the baseline history.
-const baselineMinutes = new Map([['11',30],['12',30],['13',30],['14',30],['15',60],['17',530]]);
-export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior}) {
+// Only baseline attempts belong in the intervention history.
+const baselineMinutes = new Map([['11',30],['12',30],['13',30],['14',30],['15',60],['17',530],['20',90]]);
+// Never merge this experiment into the shared baseline or the personality arm.
+const singleDaughter = {
+  AGENT_COUNT:'24', INITIAL_EVES:'3', NO_NEW_EVES:'1', OHOL_SETTING_mtsEveScatterStartCount:'3',
+  OHOL_SETTING_mtsFounderOffsets:'0,0;5,0;4,-4', STUDY_FOUNDER_TILES:'-300,470;-295,470;-296,466',
+  EARLY_MAX_BABIES:'1', EARLY_MAX_GENERATIONS:'1000',
+  OHOL_SETTING_mtsEarlyMaxBabies:'1', OHOL_SETTING_mtsEarlyMaxGenerations:'1000',
+  MTS_SINGLE_DAUGHTER_AGE:'25', OHOL_SETTING_mtsSingleDaughterAge:'25'
+};
+export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior, baseline20}) {
+  if (id === '20' && !isDeepStrictEqual(baseline20,singleDaughter)) throw Error('Invalid baseline 20 birth settings');
   const allowed = new Set(['off','reflect','pivot','actions','actions_reflect','outcomes','temp','think128']);
   const earlier = [...baselineMinutes.keys()].filter(n=>Number(n)<Number(id));
   if (!baselineMinutes.has(id) || playMinutes !== baselineMinutes.get(id) ||
@@ -20,6 +30,7 @@ export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, pri
 export const baselineAttempt = checkBaselinePin(profile);
 export const studentSettings = Object.freeze(profile.settings);
 const baselines = new Map([[baselineAttempt,studentSettings]]);
+if (baselineAttempt === '20') baselines.set('20',Object.freeze({...studentSettings,...profile.baseline20}));
 for (const [attempt,arm] of Object.entries(profile.priorInterventions))
   baselines.set(attempt,Object.freeze({...studentSettings,TRACE_LOOP_INTERVENTION:arm}));
 
@@ -65,7 +76,9 @@ export function verifyStudent(settings, persona = false) {
       Number(settings.THINK_MAX_MODEL_LEN) < Number(settings.LLM_MAX_MODEL_LEN) +
         Number(settings.THINK_TOKENS) + Number(settings.THINK_ANSWER_TOKENS))
     throw Error('Invalid student model or action settings');
-  if (settings.EARLY_MAX_BABIES !== settings.OHOL_SETTING_mtsEarlyMaxBabies ||
+  if ((settings.MTS_SINGLE_DAUGHTER_AGE ?? '0') !== (expected.MTS_SINGLE_DAUGHTER_AGE ?? '0') ||
+      (settings.OHOL_SETTING_mtsSingleDaughterAge ?? '0') !== (expected.OHOL_SETTING_mtsSingleDaughterAge ?? '0') ||
+      settings.EARLY_MAX_BABIES !== settings.OHOL_SETTING_mtsEarlyMaxBabies ||
       settings.EARLY_MAX_GENERATIONS !== settings.OHOL_SETTING_mtsEarlyMaxGenerations ||
       Number(settings.FOUNDER_GRACE_YEARS)*60 !== Number(settings.OHOL_SETTING_mtsEveBirthCooldownSeconds))
     throw Error('Student birth settings disagree with the native server');

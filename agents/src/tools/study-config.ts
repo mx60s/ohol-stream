@@ -75,7 +75,7 @@ export const RESUME_FIELDS = [
   "controlAdapter", "mixedIdentity", "goalAgeReminder", "assignedFounderSurnames", "followLanguageFraction", "founderLanguagesShared", "memoryYearThinking",
   // the lockstep admission timing (JOIN_STAGGER_GAME_S, RESPAWN_DELAY_MIN/MAX_GAME_S, EVE_MIN_GAP_GAME_S,
   // FAMILY_ROOM_MAX_HOLD_GAME_S) and the fresh world's first game second (STUDY_GAME_START_S, read by server/run.sh)
-  "gameAdmissions", "studyGameStartS",
+  "gameAdmissions", "studyGameStartS", "singleDaughterAge",
 ];
 
 /** KEY=value lines; # comments and blank lines skipped; values literal (one pair of surrounding quotes removed). */
@@ -149,6 +149,16 @@ export function consistency(e: any): string[] {
   eq("INITIAL_EVES vs server mtsEveScatterStartCount", c.initialEves, sv.mtsEveScatterStartCount);
   eq("EARLY_MAX_BABIES vs server mtsEarlyMaxBabies", c.earlyMaxBabies, sv.mtsEarlyMaxBabies ?? 0);
   eq("EARLY_MAX_GENERATIONS vs server mtsEarlyMaxGenerations", c.earlyMaxGenerations, sv.mtsEarlyMaxGenerations ?? 5);
+  const daughterAge = c.singleDaughterAge ?? 0;
+  eq("MTS_SINGLE_DAUGHTER_AGE vs server mtsSingleDaughterAge", daughterAge, sv.mtsSingleDaughterAge ?? 0);
+  if (daughterAge) {
+    eq("MTS_SINGLE_DAUGHTER_AGE", daughterAge, 25);
+    eq("single daughter EARLY_MAX_BABIES", c.earlyMaxBabies, 1);
+    eq("single daughter EARLY_MAX_GENERATIONS", c.earlyMaxGenerations, 1000);
+    eq("single daughter INITIAL_EVES", c.initialEves, 3);
+    eq("single daughter AGENT_COUNT", c.agentCount, 24);
+    eq("single daughter NO_NEW_EVES", c.noNewEves, true);
+  }
   eq("FOUNDER_GRACE_YEARS x 60 vs server mtsEveBirthCooldownSeconds", Math.round((c.founderGraceYears ?? 0) * 60), sv.mtsEveBirthCooldownSeconds ?? 0);
   eq("TURN_CLOCK vs server mtsTurnClock", c.turnClock ? 1 : 0, sv.mtsTurnClock ?? 0);
   for (const p of c.llmCallLimitProblems ?? []) out.push(`model call limits: ${p}`);
@@ -202,11 +212,14 @@ export function consistency(e: any): string[] {
   if (sv.mtsFounderOffsets != null && !/^-?\d+,-?\d+(;-?\d+,-?\d+)*$/.test(String(sv.mtsFounderOffsets)))
     out.push(`mtsFounderOffsets "${sv.mtsFounderOffsets}" is malformed (expected "dx,dy;dx,dy;...")`);
   // the founders' tiles: spot + offsets (server) = STUDY_FOUNDER_TILES = the tiles checked on this seed, one per founder
-  if (sv.mtsFounderOffsets != null || e.founderTiles != null) {
+  if (daughterAge || sv.mtsFounderOffsets != null || e.founderTiles != null) {
     const offs = tilesOf(String(sv.mtsFounderOffsets ?? ""));
     const fromServer = offs.map(([dx, dy]) => `${Number(sv.forceEveLocationX) + dx},${Number(sv.forceEveLocationY) + dy}`).join(";");
     eq("forceEveLocation + mtsFounderOffsets vs STUDY_FOUNDER_TILES", fromServer, e.founderTiles);
-    eq("STUDY_FOUNDER_TILES vs the tiles checked on this map seed (RECORDED_FOUNDER_TILES)", e.founderTiles, RECORDED_FOUNDER_TILES[String(e.mapSeed)] ?? "(none recorded)");
+    // The single-daughter pilot uses exactly the first three verified sites, in their original order.
+    const recorded = RECORDED_FOUNDER_TILES[String(e.mapSeed)] ?? "(none recorded)";
+    eq("STUDY_FOUNDER_TILES vs the tiles checked on this map seed (RECORDED_FOUNDER_TILES)", e.founderTiles,
+      daughterAge ? recorded.split(";").slice(0, 3).join(";") : recorded);
     eq("number of founder offsets vs INITIAL_EVES", offs.length, c.initialEves);
   }
   // the monitor's judge calls must not go to a study pod either; it must start without mail credentials

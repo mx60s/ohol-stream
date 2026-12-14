@@ -1,14 +1,29 @@
 {
-  "baselineAttempt": "17",
-  "manualMealAttempts": ["15", "16", "17", "18", "19"],
+  "baselineAttempt": "20",
+  "manualMealAttempts": ["15", "16", "17", "18", "19", "20"],
   "priorInterventions": {
     "11": "actions",
     "12": "actions",
     "13": "actions",
     "14": "actions",
-    "15": "actions"
+    "15": "actions",
+    "17": "actions"
   },
-  "playMinutes": 530,
+  "playMinutes": 90,
+  "baseline20": {
+    "AGENT_COUNT": "24",
+    "INITIAL_EVES": "3",
+    "NO_NEW_EVES": "1",
+    "OHOL_SETTING_mtsEveScatterStartCount": "3",
+    "OHOL_SETTING_mtsFounderOffsets": "0,0;5,0;4,-4",
+    "STUDY_FOUNDER_TILES": "-300,470;-295,470;-296,466",
+    "EARLY_MAX_BABIES": "1",
+    "EARLY_MAX_GENERATIONS": "1000",
+    "OHOL_SETTING_mtsEarlyMaxBabies": "1",
+    "OHOL_SETTING_mtsEarlyMaxGenerations": "1000",
+    "MTS_SINGLE_DAUGHTER_AGE": "25",
+    "OHOL_SETTING_mtsSingleDaughterAge": "25"
+  },
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",
     "LLM_SIDE_MODEL": "base",

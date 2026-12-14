@@ -1,6 +1,7 @@
 // Founders' grace on the real server (zz-eve-cooldown.patch): with mtsEveBirthCooldownSeconds = s a new Eve
 // starts on birth cooldown, so with mtsNoCooldownBypass=1 (ours) quick logins all become Eves and the first baby
-// comes only after s game seconds; with 0 (stock) the login after an Eve is her baby. Starts its own servers
+// comes only after s game seconds; with 0 (stock) the login after an Eve is her baby. Also checks the optional
+// single-daughter age gate, including the server readiness report. Starts its own servers
 // (game clock 4x fast) from a build dir in fresh run dirs under <scratch dir>; never use a real one.
 //
 //   cd agents && npx tsx src/tools/eve-cooldown-probe.ts <build dir> <scratch dir> [port]
@@ -29,11 +30,11 @@ function check(name: string, ok: boolean, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` -- ${detail}` : ""}`);
 }
 
-async function withServer(name: string, eveCooldownS: number, body: (login: (tag: string) => Promise<World>, runDir: string) => Promise<void>) {
+async function withServer(name: string, eveCooldownS: number, body: (login: (tag: string) => Promise<World>, runDir: string) => Promise<void>, overrides: Record<string, string> = {}) {
   const runDir = path.join(scratch, `${name}-${Date.now()}`);
   mkdirSync(runDir, { recursive: true });
   const server: ChildProcess = spawn("script", ["-q", "/dev/null", "bash", runSh, build, runDir], {
-    env: { ...process.env, PORT_OVERRIDE: port, TIME_SCALE: "0.25", TURN_CLOCK: "0", OHOL_SETTING_mtsEveBirthCooldownSeconds: String(eveCooldownS), OHOL_SETTING_mtsNoCooldownBypass: "1" },
+    env: { ...process.env, PORT_OVERRIDE: port, TIME_SCALE: "0.25", TURN_CLOCK: "0", OHOL_SETTING_mtsEveBirthCooldownSeconds: String(eveCooldownS), OHOL_SETTING_mtsNoCooldownBypass: "1", ...overrides },
     stdio: ["ignore", "ignore", "ignore"], detached: true,
   });
   await sleep(6000);
@@ -77,6 +78,22 @@ await withServer("grace", 120, async (login, runDir) => {
   const kid = await login("grace-kid");
   check("after the cooldown the next login is a baby of a founder", !isEve(kid) && ws.some((w) => w.selfId === kid.self?.ancestors[0]), `mother ${kid.self?.ancestors[0]}`);
 });
+
+// Begin just before age 25 to test the real threshold without waiting eleven years.
+await withServer("daughters", 0, async (login, runDir) => {
+  const mothers = [await login("first"), await login("second"), await login("third")];
+  const ready = () => Number(birthReady(runDir).split(" ")[0]);
+  check("under 25: all three are Eves and none can have a baby yet", mothers.every(isEve) && ready() === 0, birthReady(runDir));
+  for (let i = 0; i < 60 && ready() !== 3; i++) await sleep(250);
+  check("at 25: all three ready", ready() === 3, birthReady(runDir));
+  const kids = [await login("kid1"), await login("kid2"), await login("kid3")];
+  const parents = new Set(kids.map(k => k.self?.ancestors[0]));
+  check("one daughter each, even with two babies under three", kids.every(k => k.self?.female) &&
+    mothers.every(m => parents.has(m.selfId!)));
+  await sleep(750);
+  check("no mother ready after all three births", ready() === 0, birthReady(runDir));
+}, { OHOL_SETTING_forceEveAge: "24.5", OHOL_SETTING_mtsSingleDaughterAge: "25", OHOL_SETTING_mtsEarlyMaxBabies: "1",
+  OHOL_SETTING_mtsEarlyMaxGenerations: "1000", OHOL_SETTING_maxBabyMomRatio: "1", OHOL_SETTING_maxBabyAdultRatio: "1" });
 
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed}/${results.length} checks passed`);

@@ -189,6 +189,60 @@ test("merged map keeps a known biome when a newer object-only update for that ce
   }
 });
 
+test("single-daughter admissions: 24 waiting slots, three Eves, one daughter each after 25, no replacement Eves", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "daughter-"));
+  try {
+    const cfg: Config = { ...config, logDir: dir, runId: "t", turnClock: true, noNewEves: true, agentCount: 24,
+      initialEves: 3, singleDaughterAge: 25, earlyMaxBabies: 1, earlyMaxGenerations: 1000, founderGraceYears: 4, joinJitter: 0,
+      gameAdmissions: { ...config.gameAdmissions, joinStaggerMs: 72_000, familyRoomMaxHoldMs: 0 } };
+    let game = 0, ready: number | null = 0;
+    const births: number[] = [];
+    const kids = new Map<number, number[]>();
+    const lives = {
+      agentFields: () => ({}), playerFields: (id: number) => ({ lifeId: id }),
+      get: (id: number) => ({ generation: id <= 3 ? 1 : 2, childLifeIds: kids.get(id) }),
+    };
+    const pop = new Population(cfg, gd, new EventLog(dir, cfg.runId), {
+      lives: lives as never, birthReady: () => ready === null ? null : { ready, soonest: 0, sampledGameS: game },
+    });
+    Object.assign(pop, { started: true });
+    const slots = Array.from({ length: 24 }, async (_, index) => {
+      const slot = "a" + String(index + 1).padStart(2, "0");
+      if (await pop.logins.beforeLogin(slot, true) === "stopped") return;
+      const id = births.push(game), eve = id <= 3;
+      if (!eve) kids.set(id - 3, [id]);
+      pop.agents.push({ id: slot, status: "alive", world: { self: { id, female: true, ancestors: eve ? [] : [id - 3] },
+        currentAge: () => (eve ? 14 : 0) + (game - births[id - 1]!) / 60 } } as never);
+      pop.logins.onBorn(slot, eve);
+    });
+    const at = async (s: number, report: number | null) => {
+      game = s;
+      ready = report;
+      await pop.logins.admissionBoundary(game);
+      Object.assign(pop, { admissionReport: undefined }); // like the coordinator, clear the sample after each boundary
+    };
+    await at(0, 0);
+    await at(659, 3); // stale positive report: none of the women has reached 25
+    await at(660, null);
+    await at(660, 0);
+    assert.deepEqual(births, [0, 0, 0]);
+    await at(660, 3);
+    await at(732, 2);
+    await at(804, 1); // first and second babies both below three
+    await at(900, 0);
+    await at(1300, 1); // readiness alone cannot bypass the lifetime cap
+    assert.deepEqual(births, [0, 0, 0, 660, 732, 804]);
+    await at(2159, 1);
+    await at(2160, 1); // first daughter reaches 25, game age 36
+    assert.deepEqual(births, [0, 0, 0, 660, 732, 804, 2160]);
+    assert.equal(pop.logins.snapshot().eves, 3);
+    pop.logins.close();
+    await Promise.all(slots);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("family room respects the early birth cap; an Eve outside the burst holds joins for a while", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pop-"));
   try {

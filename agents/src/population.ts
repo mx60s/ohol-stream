@@ -751,19 +751,26 @@ export class Population implements SpeechSink {
     // a login just came out as an Eve: hold joins for a while (we can't see cooldowns; no Eve floods)
     if (this.cfg.turnClock ? !this.logins.eveGapOver((this.cfg.gameAdmissions ?? this.cfg).eveMinGapMs)
       : this.cfg.eveMinGapMs > 0 && Date.now() < this.lastEveAt + this.cfg.eveMinGapMs) return false;
-    let babies = 0, moms = 0, total = 0;
+    const daughterAge = this.cfg.singleDaughterAge;
+    let babies = 0, moms = 0, fertile = 0, total = 0;
     for (const a of this.agents) {
       const me = a.status === "alive" ? a.world?.self : null;
       if (!me || !a.world) continue;
       const age = a.world.currentAge(me);
       total++;
       if (age < 3) babies++;
-      else if (me.female && age >= 14 && age <= 40 && !this.atBirthCap(me.id)) moms++;
+      else if (me.female && age >= 14 && age <= 40) {
+        fertile++;
+        if ((!daughterAge || age >= daughterAge) && !this.atBirthCap(me.id)) moms++;
+      }
     }
     // the server's readiness file (mtsNoCooldownBypass=1): it knows cooldowns. No woman ready but one coming
     // off cooldown: wait for her (a login now would be an Eve). No woman ready or coming: an Eve is right.
     const br = this.birthReady();
     const noEves = this.noNewEves();
+    // In single-daughter mode, require a ready mother. For the ratio only, mirror the
+    // server's countFertileMothers: a woman who has given birth can still nurse.
+    if (daughterAge) return !!br && br.ready > 0 && moms > 0 && babies < fertile && babies < total - babies;
     if (br && br.ready <= 0) return br.soonest <= 0 && !noEves;
     if (moms === 0) return !noEves;
     return babies < moms && babies < total - babies;
@@ -818,7 +825,7 @@ export class Population implements SpeechSink {
     if (!(this.cfg.earlyMaxBabies > 0)) return false;
     const lifeId = this.extras.lives?.playerFields(playerId).lifeId;
     const life = lifeId ? this.extras.lives?.get(lifeId) : null;
-    if (!life || life.generation > this.cfg.earlyMaxGenerations) return false;
+    if (!life || (!this.cfg.singleDaughterAge && life.generation > this.cfg.earlyMaxGenerations)) return false;
     return (life.childLifeIds?.length ?? 0) >= this.cfg.earlyMaxBabies;
   }
   private lastEveAt = -Infinity;

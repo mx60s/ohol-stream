@@ -166,15 +166,15 @@ export function pilotHostMatches(env, colony) {
       && colony.root === pin.root && colony.playMinutes === 30 && colony.playMinutes === pin.playMinutes
       && colony.profile === pin.profile && pin.profile.TRAIT_FOUNDER_SD === '0.30'
       && nightSettings(pin).AUTO_FORAGE === '0' && pin.profile.TRACE_LOOP_INTERVENTION === 'actions'
-      && pin.profile.TRACE_LOOP_COMPRESSION === '0' && baselineAttempt === '17';
+      && pin.profile.TRACE_LOOP_COMPRESSION === '0' && baselineAttempt === '20';
   }
-  const pin = nightColony('sentence-student','17');
+  const pin = nightColony('sentence-student','20');
   return env.FLY_APP_NAME === 'artificial-selection-pilot' && env.FLY_MACHINE_ID === '83d492c7de0398'
     && env.EXPECTED_PERSONA_MACHINE_ID === undefined
-    && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15,sentence-student-17'
-    && baselineAttempt === '17' && colony?.key === pin.key && !colony.persona && colony.attempt === pin.attempt
+    && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15,sentence-student-17,sentence-student-20'
+    && baselineAttempt === '20' && colony?.key === pin.key && !colony.persona && colony.attempt === pin.attempt
     && colony.root === pin.root && colony.runId === pin.runId && colony.profile === pin.profile
-    && pin.playMinutes === 530 && colony.playMinutes === pin.playMinutes && nightSettings(pin).AUTO_FORAGE === '0'
+    && pin.playMinutes === 90 && colony.playMinutes === pin.playMinutes && nightSettings(pin).AUTO_FORAGE === '0'
     && pin.profile.TRACE_LOOP_INTERVENTION === 'actions' && pin.profile.TRACE_LOOP_COMPRESSION === '0';
 }
 // The overnight lease includes model startup. Reserve six minutes for verification

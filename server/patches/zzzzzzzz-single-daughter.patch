@@ -1,0 +1,94 @@
+Optional single-daughter pilot.  mtsSingleDaughterAge (default 0, off)
+sets the earliest maternal age, within normal fertility.  Use with the
+mirrored one-child cap.  Keep the mother search and readiness in sync.
+
+diff --git a/server/server.cpp b/server/server.cpp
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -4506,4 +4506,15 @@
+ 
+ 
++// Birth eligibility only.  Nursing and the stock baby/mother ratio
++// still use the full fertile population.  The saved birth history also
++// covers forced-parent logins and generations beyond the early cap.
++static char mtsBirthEligible( LiveObject *inPlayer, int inDaughterAge ) {
++    return isFertileAge( inPlayer ) &&
++        ( inDaughterAge <= 0 ||
++          ( computeAge( inPlayer ) >= inDaughterAge &&
++            inPlayer->babyBirthTimes->size() == 0 ) );
++    }
++
++
+ int computeFoodCapacity( LiveObject *inPlayer ) {
+     int ageInYears = lrint( computeAge( inPlayer ) );
+@@ -10648,4 +10659,6 @@
+     int mtsEarlyMaxGenerations =
+         SettingsManager::getIntSetting( "mtsEarlyMaxGenerations", 5 );
++    int daughterAge =
++        SettingsManager::getIntSetting( "mtsSingleDaughterAge", 0 );
+     
+ 
+@@ -10719,5 +10732,5 @@
+                 }
+ 
+-            if( isFertileAge( player ) ) {
++            if( mtsBirthEligible( player, daughterAge ) ) {
+                 numOfAge ++;
+                 
+@@ -11062,5 +11075,5 @@
+                 ! player->vogMode &&
+                 player->curseStatus.curseLevel > 0 &&
+-                isFertileAge( player ) &&
++                mtsBirthEligible( player, daughterAge ) &&
+                 // MTS patch: early-birth cap
+                 ! ( mtsEarlyMaxBabies > 0 &&
+@@ -11303,5 +11316,7 @@
+         LiveObject *forcedParent = getLiveObject( inForceParentID );
+         
+-        if( forcedParent != NULL ) {
++        if( forcedParent != NULL &&
++            ( daughterAge <= 0 ||
++              mtsBirthEligible( forcedParent, daughterAge ) ) ) {
+             parentChoices.push_back( forcedParent );
+             }
+@@ -11335,5 +11350,5 @@
+ 
+ 
+-    char forceBoy = getForceBoy( inEmail );
++    char forceBoy = daughterAge <= 0 && getForceBoy( inEmail );
+     
+     
+@@ -11662,5 +11677,5 @@
+                 int famMothers = countFertileMothers( parent->lineageEveID );
+                 int famGirls = countGirls( parent->lineageEveID );
+-                if( famMothers + famGirls < min ||
++                if( daughterAge > 0 || famMothers + famGirls < min ||
+                     famGirls == 0 ) {
+                     forceGirl = true;
+@@ -12539,4 +12554,11 @@
+         }
+     
++
++    // A family span can lack a female sprite.  After all display
++    // overrides, fall back to the mother's (same race, always female).
++    if( daughterAge > 0 && ! newObject.isEve && parent != NULL &&
++        ! getFemale( &newObject ) ) {
++        newObject.displayID = parent->displayID;
++        }
+ 
+     newObject.lastGlobalMessageTime = 0;
+@@ -21334,4 +21356,6 @@
+     int earlyGens =
+         SettingsManager::getIntSetting( "mtsEarlyMaxGenerations", 5 );
++    int daughterAge =
++        SettingsManager::getIntSetting( "mtsSingleDaughterAge", 0 );
+     timeSec_t now = Time::timeSec();
+ 
+@@ -21341,5 +21365,6 @@
+         LiveObject *o = players.getElement( i );
+         if( o->error || o->isTutorial || o->vogMode ||
+-            o->curseStatus.curseLevel > 0 || ! isFertileAge( o ) ) {
++            o->curseStatus.curseLevel > 0 ||
++            ! mtsBirthEligible( o, daughterAge ) ) {
+             continue;
+             }

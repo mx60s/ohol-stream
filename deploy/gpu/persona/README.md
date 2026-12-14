@@ -2,6 +2,21 @@
 
 ## Deployment status
 
+Baseline 20 is a 90-minute population test with three founding women on
+the first three recorded sites. Each woman is eligible for a single
+daughter from age 25 until normal fertility ends. Death, cooldowns and
+admission timing can prevent or delay a birth. Nursing retains the normal
+age range. The 24 agent slots allow overlapping generations. A dead line
+gets no replacement founder. The same p053 policy chooses its own meals.
+
+The baseline20 overlay is specific to this attempt. The agent setting
+MTS_SINGLE_DAUGHTER_AGE and the server setting mtsSingleDaughterAge must
+agree. Both default to zero, which leaves ordinary births unchanged.
+The owner can stop the current game. Public access to baseline 15, 17
+and 20 is read-only.
+
+## Earlier pilots
+
 Personality 19 uses the dedicated personality host after 18 closed at the
 owner's request. Its founder spread is 0.30. The adapter gain stays at
 0.60 with the same inheritance settings and manual meals. It ends at
