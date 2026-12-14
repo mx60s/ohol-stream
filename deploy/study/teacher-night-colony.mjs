@@ -6,7 +6,7 @@ import {isDeepStrictEqual} from 'node:util';
 const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
 // The paired baseline is an immutable reference. Launch authority is checked in teacher-pilot.
 // Only baseline attempts belong in the intervention history.
-const baselineMinutes = new Map([['11',30],['12',30],['13',30],['14',30],['15',60],['17',530],['20',90]]);
+const baselineMinutes = new Map([['11',30],['12',30],['13',30],['14',30],['15',60],['17',530],['20',90],['21',90]]);
 // Never merge this experiment into the shared baseline or the personality arm.
 const singleDaughter = {
   AGENT_COUNT:'24', INITIAL_EVES:'3', NO_NEW_EVES:'1', OHOL_SETTING_mtsEveScatterStartCount:'3',
@@ -15,8 +15,11 @@ const singleDaughter = {
   OHOL_SETTING_mtsEarlyMaxBabies:'1', OHOL_SETTING_mtsEarlyMaxGenerations:'1000',
   MTS_SINGLE_DAUGHTER_AGE:'25', OHOL_SETTING_mtsSingleDaughterAge:'25'
 };
-export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior, baseline20}) {
-  if (id === '20' && !isDeepStrictEqual(baseline20,singleDaughter)) throw Error('Invalid baseline 20 birth settings');
+export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior, baseline20, baseline21}) {
+  if (['20','21'].includes(id) && !isDeepStrictEqual(baseline20,singleDaughter)) throw Error('Invalid baseline 20 birth settings');
+  if (id === '21' && !isDeepStrictEqual(baseline21,{OHOL_SETTING_mtsEmberShaftSeconds:'16'}))
+    throw Error('Invalid baseline 21 ember timer');
+  if (Object.hasOwn(settings ?? {},'OHOL_SETTING_mtsEmberShaftSeconds')) throw Error('Invalid shared ember timer');
   const allowed = new Set(['off','reflect','pivot','actions','actions_reflect','outcomes','temp','think128']);
   const earlier = [...baselineMinutes.keys()].filter(n=>Number(n)<Number(id));
   if (!baselineMinutes.has(id) || playMinutes !== baselineMinutes.get(id) ||
@@ -29,10 +32,13 @@ export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, pri
 }
 export const baselineAttempt = checkBaselinePin(profile);
 export const studentSettings = Object.freeze(profile.settings);
-const baselines = new Map([[baselineAttempt,studentSettings]]);
-if (baselineAttempt === '20') baselines.set('20',Object.freeze({...studentSettings,...profile.baseline20}));
-for (const [attempt,arm] of Object.entries(profile.priorInterventions))
-  baselines.set(attempt,Object.freeze({...studentSettings,TRACE_LOOP_INTERVENTION:arm}));
+const baselines = new Map();
+const arms = {...profile.priorInterventions,[baselineAttempt]:studentSettings.TRACE_LOOP_INTERVENTION};
+for (const [attempt,arm] of Object.entries(arms)) {
+  const population = ['20','21'].includes(attempt) ? profile.baseline20 : {};
+  const timer = attempt === '21' ? profile.baseline21 : {};
+  baselines.set(attempt,Object.freeze({...studentSettings,TRACE_LOOP_INTERVENTION:arm,...population,...timer}));
+}
 
 // Prior worlds are for display only. Their deployment receipts remain authoritative.
 const previousStudent = Object.freeze(Object.fromEntries(
@@ -59,7 +65,7 @@ export function verifyStudent(settings, persona = false) {
   const expected = studentProfile(persona, attempt);
   if (profile.manualMealAttempts.includes(attempt) && settings.AUTO_FORAGE !== '0')
     throw Error('Student setting changed: AUTO_FORAGE');
-  for (const key of ['TRACE_LOOP_COMPRESSION','TRACE_LOOP_INTERVENTION'])
+  for (const key of ['TRACE_LOOP_COMPRESSION','TRACE_LOOP_INTERVENTION','OHOL_SETTING_mtsEmberShaftSeconds'])
     if (settings[key] !== expected[key]) throw Error('Student setting changed: '+key);
   for (const [key, value] of Object.entries(expected)) {
     if (settings[key] !== value) throw Error('Student setting changed: '+key);

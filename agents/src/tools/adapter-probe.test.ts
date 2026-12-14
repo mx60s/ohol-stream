@@ -68,7 +68,7 @@ test("resuming a run: refused when its settings.json recorded another control ad
   }
 });
 
-test("a resume keeps the recorded birth rule, compression and intervention, including runs predating these settings", () => {
+test("a resume keeps the ember timer, birth rule, compression and intervention, including runs predating these settings", () => {
   assert.ok(RESUME_FIELDS.includes("traceLoopCompression"));
   assert.ok(RESUME_FIELDS.includes("traceLoopIntervention"));
   const dir = mkdtempSync(path.join(tmpdir(), "resume-"));
@@ -80,6 +80,14 @@ test("a resume keeps the recorded birth rule, compression and intervention, incl
       writeFileSync(path.join(dir, "pilot-1", "settings.json"), JSON.stringify({ effective: { config } }));
     const problems = (traceLoopCompression: boolean, traceLoopIntervention: string) =>
       resumedSettingsProblems(dir, { traceLoopCompression, traceLoopIntervention }, false).problems;
+
+    record({});
+    const timerProblems = (emberShaftSeconds: number) => resumedSettingsProblems(dir, { emberShaftSeconds }, false).problems;
+    assert.deepEqual(timerProblems(10), []);
+    assert.match(timerProblems(16)[0], /emberShaftSeconds 10/);
+    record({ emberShaftSeconds: 16 });
+    assert.deepEqual(timerProblems(16), []);
+    assert.match(timerProblems(10)[0], /emberShaftSeconds 16/);
 
     record({});
     const birthProblems = (singleDaughterAge: number) => resumedSettingsProblems(dir, { singleDaughterAge }, false).problems;

@@ -233,6 +233,17 @@ test("baseline 20 allows only the first three recorded tiles with matching singl
     const e = effective([files.shared, files.control, path.join(study, "pilot.env"), path.join(study, "fly-pilot.env"),
       path.join(study, "pilot-repeat.env"), path.join(study, "teacher-matched.env"), overlay]) as any;
     assert.deepEqual(consistency(e), []);
+    assert.equal(e.config.emberShaftSeconds, 10);
+    assert.ok(RESUME_FIELDS.includes("emberShaftSeconds"));
+    const timer = path.join(dir, "baseline21.env");
+    writeFileSync(timer, "OHOL_SETTING_mtsEmberShaftSeconds=" + profile.baseline21.OHOL_SETTING_mtsEmberShaftSeconds + "\n");
+    const extended = effective([files.shared, files.control, path.join(study, "pilot.env"), path.join(study, "fly-pilot.env"),
+      path.join(study, "pilot-repeat.env"), path.join(study, "teacher-matched.env"), overlay, timer]) as any;
+    assert.deepEqual(consistency(extended), []);
+    assert.equal(extended.config.emberShaftSeconds, 16);
+    assert.equal(extended.server.mtsEmberShaftSeconds, "16");
+    assert.match(consistency({ ...extended, server: e.server }).join("\n"), /mtsEmberShaftSeconds/);
+    assert.match(consistency({ ...e, server: extended.server }).join("\n"), /mtsEmberShaftSeconds/);
     assert.equal(e.config.singleDaughterAge, 25);
     assert.ok(RESUME_FIELDS.includes("singleDaughterAge"));
     assert.equal(e.founderTiles, "-300,470;-295,470;-296,466");

@@ -176,8 +176,8 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   }
   const future={...profile,playMinutes:30,baselineAttempt:'13',priorInterventions:{11:'off',12:'actions'}};
   assert.equal(checkBaselinePin(future),'13');
-  assert.equal(baselineAttempt,'20');
-  assert.deepEqual(profile.priorInterventions,{'11':'actions','12':'actions','13':'actions','14':'actions','15':'actions','17':'actions'});
+  assert.equal(baselineAttempt,'21');
+  assert.deepEqual(profile.priorInterventions,{'11':'actions','12':'actions','13':'actions','14':'actions','15':'actions','17':'actions','20':'actions'});
   assert.equal(profile.settings.TRACE_LOOP_INTERVENTION,'actions');
   assert.equal(profile.playMinutes,90);
   for (const override of [{baselineAttempt:'9'},{baselineAttempt:14},{baselineAttempt:'15'},
@@ -189,8 +189,9 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   const prior=nightColony('sentence-student','7').profile;
   for (const [attempt,arm] of Object.entries({...profile.priorInterventions,[baselineAttempt]:profile.settings.TRACE_LOOP_INTERVENTION})) {
     const c=nightColony('sentence-student',attempt);
-    assert.equal(c.playMinutes,attempt==='20' ? 90 : attempt==='17' ? 530 : attempt==='15' ? 60 : 30);
-    assert.deepEqual(c.profile,{...prior,TRACE_LOOP_COMPRESSION:'0',TRACE_LOOP_INTERVENTION:arm,...(attempt==='20' ? profile.baseline20 : {})});
+    assert.equal(c.playMinutes,['20','21'].includes(attempt) ? 90 : attempt==='17' ? 530 : attempt==='15' ? 60 : 30);
+    assert.deepEqual(c.profile,{...prior,TRACE_LOOP_COMPRESSION:'0',TRACE_LOOP_INTERVENTION:arm,...(['20','21'].includes(attempt) ? profile.baseline20 : {}),
+      ...(attempt==='21' ? profile.baseline21 : {})});
     const settings=nightSettings(c);
     verifyStudent(settings);
     for (const value of [undefined,'1'])
@@ -205,7 +206,7 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   }
 });
 
-test('only baseline 20 has three founders and a single daughter per eligible mother', async () => {
+test('baselines 20 and 21 have three founders and a single daughter per eligible mother', async () => {
   const {checkBaselinePin,verifyStudent}=await import('../study/teacher-night-colony.mjs');
   const profile=JSON.parse(fs.readFileSync(new URL('../study/teacher-student-profile.json',import.meta.url)));
   const s=nightSettings(nightColony('sentence-student','20'));
@@ -219,7 +220,7 @@ test('only baseline 20 has three founders and a single daughter per eligible mot
     assert.throws(()=>verifyStudent({...s,[key]:undefined}),new RegExp(key));
     assert.throws(()=>checkBaselinePin({...profile,baseline20:{...profile.baseline20,[key]:'0'}}),/Invalid/);
   }
-  for (const [id,variant] of [['17','baseline'],['19','persona'],['20','persona'],['21','baseline']]) {
+  for (const [id,variant] of [['17','baseline'],['19','persona'],['20','persona'],['21','persona'],['22','baseline']]) {
     const prior=nightSettings(nightColony('sentence-student',id,variant));
     assert.equal(prior.MTS_SINGLE_DAUGHTER_AGE,undefined);
     assert.equal(prior.OHOL_SETTING_mtsFounderOffsets,undefined);
@@ -230,23 +231,45 @@ test('only baseline 20 has three founders and a single daughter per eligible mot
   assert.throws(()=>verifyStudent({...previous,MTS_SINGLE_DAUGHTER_AGE:'25',OHOL_SETTING_mtsSingleDaughterAge:'25'}),/birth settings/);
 });
 
-test('only the dedicated baseline machine may launch 20 with its exact public reader list', async () => {
+test('only 21 extends the Ember Shaft, retaining baseline 20 settings and the complete play window', async () => {
+  const {checkBaselinePin,verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  const profile=JSON.parse(fs.readFileSync(new URL('../study/teacher-student-profile.json',import.meta.url)));
+  const previous=nightColony('sentence-student','20'), main=nightColony('sentence-student','21');
+  const timer='OHOL_SETTING_mtsEmberShaftSeconds';
+  assert.equal(main.playMinutes,previous.playMinutes);
+  assert.equal(main.profile[timer],'16');
+  assert.deepEqual(main.profile,{...previous.profile,[timer]:'16'});
+  verifyStudent(nightSettings(main));
+  for (const baseline21 of [undefined,{}, {[timer]:'15'}, {[timer]:'16',AUTO_FORAGE:'1'}])
+    assert.throws(()=>checkBaselinePin({...profile,baseline21}),/ember timer/);
+  assert.throws(()=>checkBaselinePin({...profile,settings:{...profile.settings,[timer]:'16'}}),/shared ember timer/);
+  for (const value of [undefined,'10','15','17'])
+    assert.throws(()=>verifyStudent({...nightSettings(main),[timer]:value}),/mtsEmberShaftSeconds/);
+  for (const c of [previous,nightColony('sentence-student','17'),nightColony('sentence-student','19','persona'),
+                   nightColony('sentence-student','21','persona'),nightColony('sentence-student','22')]) {
+    const settings=nightSettings(c);
+    assert.equal(settings[timer],undefined);
+    assert.throws(()=>verifyStudent({...settings,[timer]:'16'},c.persona),/mtsEmberShaftSeconds/);
+  }
+});
+
+test('only the dedicated baseline machine may launch 21 with its exact public reader list', async () => {
   const {pilotHostMatches,minimumLaunchWindow,launchDeadline} = await import('../study/teacher-pilot.mjs');
   const env={FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398',
-    TEACHER_PUBLIC_COLONIES:'sentence-student-15,sentence-student-17,sentence-student-20'};
-  const main=nightColony('sentence-student','20');
-  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','99']) {
+    TEACHER_PUBLIC_COLONIES:'sentence-student-15,sentence-student-17,sentence-student-20,sentence-student-21'};
+  const main=nightColony('sentence-student','21');
+  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','99']) {
     for (const variant of ['baseline','persona']) {
       const c=nightColony('sentence-student',id,variant);
-      assert.equal(pilotHostMatches(env,c),id==='20' && variant==='baseline');
+      assert.equal(pilotHostMatches(env,c),id==='21' && variant==='baseline');
     }
   }
-  for (const wrong of [null, nightColony('sentence-teacher','20'),{...main,playMinutes:60},
+  for (const wrong of [null, nightColony('sentence-teacher','21'),{...main,playMinutes:60},
       {...main,persona:true},{...main,runId:'other'},{...main,root:'/data/other'}, {...main,profile:{...main.profile}}])
     assert.equal(pilotHostMatches(env,wrong),false);
   for (const bad of [{FLY_APP_NAME:'artificial-selection-persona'}, {FLY_MACHINE_ID:'1234567890abcd'},
       {EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd'},{TEACHER_PUBLIC_COLONIES:undefined},
-      {TEACHER_PUBLIC_COLONIES:'sentence-student-15,sentence-student-17'},{TEACHER_PUBLIC_COLONIES:env.TEACHER_PUBLIC_COLONIES+',sentence-student-14'}])
+      {TEACHER_PUBLIC_COLONIES:'sentence-student-15,sentence-student-17,sentence-student-20'},{TEACHER_PUBLIC_COLONIES:env.TEACHER_PUBLIC_COLONIES+',sentence-student-14'}])
     assert.equal(pilotHostMatches({...env,...bad},main),false);
   const minute=60_000, end=120*minute;
   assert.equal(minimumLaunchWindow(nightColony('sentence-student','15')),66*minute);
@@ -296,7 +319,7 @@ test('persona 15 onward changes only founder spread and the two inheritance weig
 
 test('matched and follow-up pilots require voluntary meals and preserve hunger cues and archived settings', async () => {
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
-  for (const [id,arm] of [['15','baseline'],['16','persona'],['17','baseline'],['18','persona'],['19','persona'],['20','baseline']]) {
+  for (const [id,arm] of [['15','baseline'],['16','persona'],['17','baseline'],['18','persona'],['19','persona'],['20','baseline'],['21','baseline']]) {
     const c=nightColony('sentence-student',id,arm);
     const s=nightSettings(c);
     assert.equal(s.AUTO_FORAGE,'0');
@@ -307,7 +330,7 @@ test('matched and follow-up pilots require voluntary meals and preserve hunger c
     assert.equal(nightSettings(nightColony('sentence-student',id,arm)).AUTO_FORAGE,undefined);
 });
 
-test('only persona 19 is launchable and uses the new spread while preserving 16 and 18', async () => {
+test('archived persona 19 preserves its spread and cannot launch from the 21 image', async () => {
   const {pilotHostMatches,checkCollectionTarget,minimumLaunchWindow}=await import('../study/teacher-pilot.mjs');
   const main=nightColony('sentence-student','19','persona'), prior=nightColony('sentence-student','18','persona');
   assert.equal(prior.playMinutes,75);
@@ -318,7 +341,7 @@ test('only persona 19 is launchable and uses the new spread while preserving 16 
   assert.deepEqual(main.profile,{...prior.profile,TRAIT_FOUNDER_SD:'0.30'});
   assert.equal(minimumLaunchWindow(main),27*60_000);
   assert.equal(checkCollectionTarget(main),true);
-  assert.equal(pilotHostMatches(env,main),true);
+  assert.equal(pilotHostMatches(env,main),false);
   for (const c of [prior,nightColony('sentence-student','17'),nightColony('sentence-student','19'),nightColony('sentence-student','20','persona')]) {
     assert.equal(pilotHostMatches(env,c),false);
     assert.equal(checkCollectionTarget(c),false);

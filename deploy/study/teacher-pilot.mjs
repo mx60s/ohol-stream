@@ -156,23 +156,11 @@ export function extinction(eventsDir, logDir, runId) {
 }
 export function pilotHostMatches(env, colony) {
   // Archive display is independent of authority to launch.
-  if (colony?.persona === true) {
-    const pin = nightColony('sentence-student','19','persona');
-    return env.FLY_APP_NAME === 'artificial-selection-persona'
-      && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
-      && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID && env.FLY_MACHINE_ID !== '83d492c7de0398'
-      && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16,sentence-student-18,sentence-student-19'
-      && colony.key === pin.key && colony.attempt === pin.attempt && colony.runId === pin.runId
-      && colony.root === pin.root && colony.playMinutes === 30 && colony.playMinutes === pin.playMinutes
-      && colony.profile === pin.profile && pin.profile.TRAIT_FOUNDER_SD === '0.30'
-      && nightSettings(pin).AUTO_FORAGE === '0' && pin.profile.TRACE_LOOP_INTERVENTION === 'actions'
-      && pin.profile.TRACE_LOOP_COMPRESSION === '0' && baselineAttempt === '20';
-  }
-  const pin = nightColony('sentence-student','20');
+  const pin = nightColony('sentence-student','21');
   return env.FLY_APP_NAME === 'artificial-selection-pilot' && env.FLY_MACHINE_ID === '83d492c7de0398'
     && env.EXPECTED_PERSONA_MACHINE_ID === undefined
-    && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15,sentence-student-17,sentence-student-20'
-    && baselineAttempt === '20' && colony?.key === pin.key && !colony.persona && colony.attempt === pin.attempt
+    && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15,sentence-student-17,sentence-student-20,sentence-student-21'
+    && baselineAttempt === '21' && colony?.key === pin.key && !colony.persona && colony.attempt === pin.attempt
     && colony.root === pin.root && colony.runId === pin.runId && colony.profile === pin.profile
     && pin.playMinutes === 90 && colony.playMinutes === pin.playMinutes && nightSettings(pin).AUTO_FORAGE === '0'
     && pin.profile.TRACE_LOOP_INTERVENTION === 'actions' && pin.profile.TRACE_LOOP_COMPRESSION === '0';

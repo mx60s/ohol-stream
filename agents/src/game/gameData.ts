@@ -6,7 +6,7 @@ import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type { ObjStack } from "../protocol/types.ts";
-import { OBS_LEGACY } from "../config.ts";
+import { config, OBS_LEGACY } from "../config.ts";
 
 export interface GameObject {
   id: number;
@@ -68,6 +68,14 @@ export class GameData {
       push(this.byPair, `${t.actor},${t.target}`, t);
       push(this.byActor, t.actor, t);
       push(this.byTarget, t.target, t);
+    }
+    // Match the native transition override without rewriting the shared data dump.
+    if (config.emberShaftSeconds !== 10) {
+      const ember = this.transition(-1, 75);
+      if (!ember || ember.newTarget !== 67 || ![10, config.emberShaftSeconds].includes(ember.autoDecaySeconds)) {
+        throw new Error("Expected Ember Shaft to cool into Long Straight Shaft");
+      }
+      ember.autoDecaySeconds = config.emberShaftSeconds;
     }
   }
 

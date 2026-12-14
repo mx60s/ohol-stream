@@ -1,0 +1,24 @@
+Adjust only the materialized Ember Shaft decay when selected for the study.
+The default leaves the pinned content (and its on-disk transition) untouched.
+
+diff --git a/server/server.cpp b/server/server.cpp
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -20174,3 +20174,17 @@
+     while( initTransBankStep() < 1.0 );
+     initTransBankFinish();
++    // Set the shared transition before the map, players or data dump read it.
++    int emberSeconds =
++        SettingsManager::getIntSetting( "mtsEmberShaftSeconds", 10 );
++    if( emberSeconds != 10 ) {
++        TransRecord *ember = getTrans( -1, 75 );
++        if( emberSeconds != 16 || ember == NULL ||
++            ember->newTarget != 67 || ember->autoDecaySeconds != 10 ) {
++            fprintf( stderr, "Invalid Ember Shaft timer or transition\n" );
++            return 1;
++            }
++        // 75 Ember Shaft cools into 67 Long Straight Shaft.
++        ember->autoDecaySeconds = emberSeconds;
++        }
++
+     

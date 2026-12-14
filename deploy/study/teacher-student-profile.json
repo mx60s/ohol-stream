@@ -1,13 +1,14 @@
 {
-  "baselineAttempt": "20",
-  "manualMealAttempts": ["15", "16", "17", "18", "19", "20"],
+  "baselineAttempt": "21",
+  "manualMealAttempts": ["15", "16", "17", "18", "19", "20", "21"],
   "priorInterventions": {
     "11": "actions",
     "12": "actions",
     "13": "actions",
     "14": "actions",
     "15": "actions",
-    "17": "actions"
+    "17": "actions",
+    "20": "actions"
   },
   "playMinutes": 90,
   "baseline20": {
@@ -23,6 +24,9 @@
     "OHOL_SETTING_mtsEarlyMaxGenerations": "1000",
     "MTS_SINGLE_DAUGHTER_AGE": "25",
     "OHOL_SETTING_mtsSingleDaughterAge": "25"
+  },
+  "baseline21": {
+    "OHOL_SETTING_mtsEmberShaftSeconds": "16"
   },
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",

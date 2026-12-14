@@ -2,18 +2,25 @@
 
 ## Deployment status
 
-Baseline 20 is a 90-minute population test with three founding women on
+This image can launch only baseline 21. It repeats the population and model
+settings of 20, with a 16-game-second Ember Shaft lifetime (10 in 20).
+The baseline21 overlay sets OHOL_SETTING_mtsEmberShaftSeconds for the
+server and agent. Tinder and all other timers retain their original lengths.
+The observation change after 20 can surface an urgent countdown in place
+of a duplicate ingredient timer.
+
+Both baselines use a 90-minute population test with three founding women on
 the first three recorded sites. Each woman is eligible for a single
 daughter from age 25 until normal fertility ends. Death, cooldowns and
 admission timing can prevent or delay a birth. Nursing retains the normal
 age range. The 24 agent slots allow overlapping generations. A dead line
 gets no replacement founder. The same p053 policy chooses its own meals.
 
-The baseline20 overlay is specific to this attempt. The agent setting
+The baseline20 overlay applies to both attempts. The agent setting
 MTS_SINGLE_DAUGHTER_AGE and the server setting mtsSingleDaughterAge must
 agree. Both default to zero, which leaves ordinary births unchanged.
-The owner can stop the current game. Public access to baseline 15, 17
-and 20 is read-only.
+The owner can stop the current game. Public access to baseline 15, 17,
+20 and 21 is read-only.
 
 ## Earlier pilots
 

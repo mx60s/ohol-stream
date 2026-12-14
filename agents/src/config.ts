@@ -37,6 +37,11 @@ const gameAdmissionTimes = {
 if (env.TURN_CLOCK === "1" && (Object.values(gameAdmissionTimes).some(n => !Number.isFinite(n) || n < 0) || gameAdmissionTimes.respawnDelayMaxMs < gameAdmissionTimes.respawnDelayMinMs)) {
   throw new Error("Lockstep admission durations must be finite, nonnegative game seconds and the minimum respawn delay must not exceed its maximum.");
 }
+// Use the native setting for both the game and the agent's displayed countdown.
+const emberShaftSeconds = env.OHOL_SETTING_mtsEmberShaftSeconds ?? "10";
+if (emberShaftSeconds !== "10" && emberShaftSeconds !== "16") {
+  throw new Error("OHOL_SETTING_mtsEmberShaftSeconds must be 10 or 16 game seconds");
+}
 const singleDaughterAge = num("MTS_SINGLE_DAUGHTER_AGE", 0);
 if (singleDaughterAge !== 0 && (singleDaughterAge !== 25 || env.EARLY_MAX_BABIES !== "1" || env.EARLY_MAX_GENERATIONS !== "1000")) {
   throw new Error("MTS_SINGLE_DAUGHTER_AGE=25 requires EARLY_MAX_BABIES=1 and EARLY_MAX_GENERATIONS=1000");
@@ -427,6 +432,7 @@ export const config = {
   earlyMaxGenerations: num("EARLY_MAX_GENERATIONS", 5),
   /** Earliest maternal age for one daughter per mother. 0 = normal births. */
   singleDaughterAge,
+  emberShaftSeconds: Number(emberShaftSeconds),
   /**
    * Founders' grace (FOUNDER_GRACE_YEARS, game years, default 3; 0 = off): after the starting Eves have appeared,
    * no login (no join, no respawn) until each living founder has lived this many game years since (logins.ts).
