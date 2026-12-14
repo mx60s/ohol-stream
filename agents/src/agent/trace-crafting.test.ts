@@ -96,3 +96,51 @@ test("the two shortest-lived recipe materials remain visible among unrelated clo
   assert.match(noRecipe, /Leaf in your hands/);
   assert.match(noRecipe, /Unripe Wheat at/);
 });
+
+function remaining(c: ViewCtx, x: number, seconds: number, exact = true) {
+  const cell = c.w.cell(x, 0)!;
+  const elapsed = gd.transition(-1, cell.obj.id)!.autoDecaySeconds - seconds;
+  cell.since = c.w.now() - elapsed * clock.timeScale * 1_000;
+  cell.sinceExact = exact;
+}
+
+test("an open Ember Leaf recipe keeps the first Leaf but leaves room for an earlier visible stage change", () => {
+  const { c, game } = scene("Leaf", [[1, 0, "Burning Tinder"], [2, 0, "Leaf"], [3, 0, "Leaf"]]);
+  remaining(c, 1, 7);
+  remaining(c, 2, 12);
+  remaining(c, 3, 21, false);
+  const stage = "Burning Tinder at (1, 0) becomes Spent Tinder in about 3 turns.";
+  assert.deepEqual(traceCraftingScene(c, search(gd, "Ember Leaf")).split("\n").slice(-2),
+    ["Leaf at (2, 0) gone in about 5 turns.", stage]);
+  assert.deepEqual(traceCraftingScene(c).split("\n").slice(-2), ["Leaf in your hands gone within 50 turns.", stage]);
+  assert.deepEqual(game.sent, []);
+});
+
+test("only a strictly earlier live timer can displace a duplicate ingredient, nearest first on ties", () => {
+  const { c } = scene(0, [[1, 0, "Leaf"], [2, 0, "Leaf"], [3, 0, "Burning Tinder"], [4, 0, "Burning Tinder"]]);
+  const recipe = search(gd, "Ember Leaf");
+  const second = () => traceCraftingScene(c, recipe).split("\n").at(-1)!;
+  remaining(c, 1, 4);
+  remaining(c, 2, 8);
+  remaining(c, 3, 8);
+  assert.match(second(), /^Leaf at \(2, 0\)/);
+  remaining(c, 3, 7);
+  remaining(c, 4, 6);
+  assert.match(second(), /^Burning Tinder at \(4, 0\)/);
+  remaining(c, 3, 6);
+  assert.match(second(), /^Burning Tinder at \(3, 0\)/);
+  remaining(c, 3, 0);
+  assert.match(second(), /^Burning Tinder at \(4, 0\)/);
+  // The same pair keeps its normal nearest-first order without a matching recipe.
+  for (const other of [undefined, search(gd, "Rope")]) {
+    assert.match(traceCraftingScene(c, other).split("\n").at(-1)!, /^Leaf at \(2, 0\)/);
+  }
+});
+
+test("two distinct recipe items still outrank a shorter visible timer", () => {
+  const { c } = scene(0, [[1, 0, "Smoldering Tinder"], [2, 0, "Leaf"], [3, 0, "Ember Shaft"]]);
+  const help = traceCraftingScene(c, search(gd, "Ember Leaf"));
+  assert.match(help, /^Ember Shaft at/m);
+  assert.match(help, /^Leaf at/m);
+  assert.doesNotMatch(help, /^Smoldering Tinder at/m);
+});

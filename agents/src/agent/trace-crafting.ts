@@ -2,7 +2,7 @@ import type { GameData, Transition } from "../game/gameData.ts";
 import { stepLine, walkBack, type SearchResult } from "../game/search.ts";
 import type { Since } from "../game/world.ts";
 import { decayTimer, useResult } from "./observe.ts";
-import { gameSecondsFor } from "./turns.ts";
+import { realMs } from "./turns.ts";
 import { thingsAround, type Thing, type ViewCtx } from "./traceview.ts";
 
 // Keep the immediately usable part of the old hint panel. Its off-screen
@@ -81,14 +81,14 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): st
     if (options.length) lines.push("Possible uses nearby:", ...options.slice(0, MAX_OPTIONS).map(x => x.line));
   }
   const parts = partsOf(gd, recipe);
-  const timers: { forRecipe: boolean; seconds: number; text: string }[] = [];
+  const timers: { base: number; forRecipe: boolean; leftMs: number; text: string }[] = [];
   function addTimer(id: number, where: string, since: Since | null) {
     if (!since) return;
     const timer = decayTimer(gd, id, since, now, clock);
     if (!timer) return;
-    const forRecipe = parts?.has(gd.base(id)) ?? false;
-    const seconds = forRecipe ? Math.max(0, gd.transition(-1, id)!.autoDecaySeconds - gameSecondsFor(now - since.t, clock)) : 0;
-    timers.push({ forRecipe, seconds, text: `${where} ${timer}.` });
+    const base = gd.base(id);
+    const leftMs = parts ? realMs(gd.transition(-1, id)!.autoDecaySeconds, clock) - Math.max(0, now - since.t) : 0;
+    timers.push({ base, forRecipe: parts?.has(base) ?? false, leftMs, text: `${where} ${timer}.` });
   }
   if (held > 0 && !gd.condition(held)) addTimer(held, `${gd.name(held)} in your hands`, w.heldSince);
   for (const t of things) {
@@ -97,6 +97,13 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): st
   }
   // A short-lived ingredient can be across the screen while the two nearest objects are unrelated.
   // Stable ties retain the held item, then the nearest things in the current view.
-  timers.sort((a, b) => Number(b.forRecipe) - Number(a.forRecipe) || a.seconds - b.seconds);
-  return [...lines, ...timers.slice(0, MAX_TIMERS).map((t) => t.text)].join("\n");
+  timers.sort((a, b) => Number(b.forRecipe) - Number(a.forRecipe) || (a.forRecipe ? a.leftMs - b.leftMs : 0));
+  const shown = timers.slice(0, MAX_TIMERS);
+  // Keep the first recipe timer. A duplicate can yield its slot to a different item changing sooner.
+  if (shown[0]?.forRecipe && shown[1]?.base === shown[0].base) {
+    for (const t of timers) {
+      if (t.base !== shown[0].base && t.leftMs < shown[1].leftMs) shown[1] = t;
+    }
+  }
+  return [...lines, ...shown.map((t) => t.text)].join("\n");
 }

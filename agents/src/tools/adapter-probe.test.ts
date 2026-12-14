@@ -68,7 +68,7 @@ test("resuming a run: refused when its settings.json recorded another control ad
   }
 });
 
-test("a resume keeps the recorded compression and intervention, including runs predating either setting", () => {
+test("a resume keeps the recorded birth rule, compression and intervention, including runs predating these settings", () => {
   assert.ok(RESUME_FIELDS.includes("traceLoopCompression"));
   assert.ok(RESUME_FIELDS.includes("traceLoopIntervention"));
   const dir = mkdtempSync(path.join(tmpdir(), "resume-"));
@@ -80,6 +80,14 @@ test("a resume keeps the recorded compression and intervention, including runs p
       writeFileSync(path.join(dir, "pilot-1", "settings.json"), JSON.stringify({ effective: { config } }));
     const problems = (traceLoopCompression: boolean, traceLoopIntervention: string) =>
       resumedSettingsProblems(dir, { traceLoopCompression, traceLoopIntervention }, false).problems;
+
+    record({});
+    const birthProblems = (singleDaughterAge: number) => resumedSettingsProblems(dir, { singleDaughterAge }, false).problems;
+    assert.deepEqual(birthProblems(0), []);
+    assert.match(birthProblems(25)[0], /singleDaughterAge 0/);
+    record({ singleDaughterAge: 25 });
+    assert.deepEqual(birthProblems(25), []);
+    assert.match(birthProblems(0)[0], /singleDaughterAge 25/);
 
     record({});
     assert.deepEqual(problems(false, "off"), []);
