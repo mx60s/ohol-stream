@@ -190,6 +190,12 @@ export function firstStepFirst<T extends { t: Transition; makes: number }>(gd: G
 export function search(gd: GameData, words: string, mode: SearchMode = "agent"): SearchResult {
   const query = words.trim().replace(/\s+/g, " ");
   const hits = matchObjects(gd, query);
+  // A visible debris variant is a valid agent lookup. Keep the client and generic lookup unchanged.
+  if (!hits.length && mode === "agent" && /^Milkweed Debris /i.test(query)) {
+    const label = query.toLowerCase().replace(/[()]/g, "");
+    for (const o of gd.objects.values())
+      if (o.name.startsWith("Milkweed Debris#") && gd.name(o.id).toLowerCase().replace(/[()]/g, "") === label) hits.push(o.id);
+  }
   const names = [...new Set(hits.map((id) => displayName(gd, id)))];
   if (!hits.length) return { kind: "none", query };
   if (hits.length > MAX_HITS) return { kind: "tooMany", query, count: hits.length, names: names.slice(0, TOO_MANY_SHOWN) };

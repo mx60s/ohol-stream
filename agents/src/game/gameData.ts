@@ -128,6 +128,9 @@ export class GameData {
    */
   private stageSuffix(o: GameObject): string {
     if (OBS_LEGACY || (o.parent && o.useIndex >= 0)) return "";
+    // Distinct sprites on the same stalk. Mashed pods look like plain debris.
+    if (o.name === "Milkweed Debris#Flowering") return " (with flowers)";
+    if (o.name === "Milkweed Debris#Fruit") return " (with pods)";
     const m = /^\s*(\d+(?:\.\d+)?)(?:\s|$)/.exec(o.name.split("#")[1] ?? "");
     if (!m) return "";
     if (!this.nameCounts) {

@@ -58,6 +58,26 @@ test("the walk mirrors the client: no last-use or dummy transitions, ingredients
   }
 });
 
+test("generic debris keeps the client recipe while the displayed stages can be looked up", () => {
+  assert.deepEqual(search(gd, "Milkweed Debris"), {
+    kind: "steps", query: "Milkweed Debris", goals: [53],
+    steps: ["- bare hands on Milkweed: you get Milkweed Stalk, it becomes Milkweed Debris"],
+  });
+  for (const id of [54, 55]) {
+    const label = gd.name(id);
+    for (const query of [label, label.replace(/[()]/g, "")]) {
+      const r = search(gd, query);
+      assert.equal(r.kind, "steps");
+      assert.deepEqual(r.goals, [id]);
+      assert.ok(r.steps.at(-1)?.endsWith("it becomes " + label));
+    }
+  }
+  assert.equal(search(gd, "Milkweed Debris (with seeds)").kind, "none");
+  const seeds = search(gd, "Milkweed Seed");
+  assert.equal(seeds.kind, "steps");
+  assert.equal(seeds.steps.at(-1), "- bare hands on Milkweed Debris (with pods): you get Milkweed Seed");
+});
+
 test("matching: whole words, case-insensitive; the shallowest matches; an exact full name wins", () => {
   // "skirt": of the whole-word matches only the shallowest (findObjectsMatchingWords), here just the Reed Skirt
   const skirt = search(gd, "skirt");

@@ -73,7 +73,7 @@ test("previews distinguish picking up, crafting with a tool, filling a bowl and 
     ["Clay", "Clay Pit (1/4 left)", "put Clay back (2/4), hands empty"],
     ["Stone", "Clay", "keep Stone, leave Wet Clay Bowl"],
     ["Gooseberry", "Clay Bowl", "hands empty, leave Bowl of Gooseberries (1/6 left)"],
-    ["nothing", "Fruiting Milkweed", "get Milkweed Stalk, leave Milkweed Debris"],
+    ["nothing", "Fruiting Milkweed", "get Milkweed Stalk, leave Milkweed Debris (with pods)"],
     ["nothing", "Juniper Tree", "get Juniper Tinder"],
   ]) {
     const { w, t } = setup(held, name);

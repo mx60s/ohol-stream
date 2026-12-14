@@ -742,7 +742,8 @@ export function namesCuedFood(target: string, name: string, where?: string): boo
 export function nameMatch(query: string, name: string): 0 | 1 | 2 {
   // The same tree is displayed as “with a branch” and stored as “(with branch)”.
   // Preserve an explicit request, but let either state match an unqualified tree name.
-  query = shownName(query);
+  // Keep an explicit visual qualifier when norm strips parentheses from generic names.
+  query = shownName(query).replace(/Milkweed Debris \(with (pods|flowers)\)$/i, "Milkweed Debris with $1");
   name = name.replace(/ Tree with a branch$/i, " Tree (with branch)");
   const q = norm(query), qf = normFull(query);
   if (!q) return 0;

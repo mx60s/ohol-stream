@@ -162,6 +162,42 @@ test("a call becomes an action: arguments checked, coordinates read, an unknown 
 
 const thing = (name: string, x: number, y: number): Thing => ({ name, x, y, id: 1, d: Math.max(Math.abs(x), Math.abs(y)) });
 
+test("debris keeps the nearest generic target and respects a visible qualifier", () => {
+  assert.deepEqual([53, 54, 55, 4934].map(id => gd.name(id)), [
+    "Milkweed Debris", "Milkweed Debris (with flowers)", "Milkweed Debris (with pods)", "Milkweed Debris",
+  ]);
+  const old = "use: tile (0,1) Fruiting Milkweed -> Milkweed Debris; holding nothing -> Milkweed Stalk";
+  assert.match(resultText("use", old, { action: { type: "use" } }), /It is now a Milkweed Debris\.$/);
+  const view = [53, 54, 55].map((id, i) => thing(gd.name(id), i + 1, 0));
+  for (const t of view) {
+    assert.equal(nameMatch("Milkweed Debris", t.name), 2);
+    assert.deepEqual(chooseThing("Milkweed Debris", [t, ...view]), { kind: "one", thing: t });
+    assert.deepEqual(chooseThing(t.name, view), { kind: "one", thing: t });
+  }
+  assert.deepEqual(chooseThing("Milkweed Debris with pods", view.slice(0, 2)), { kind: "none" });
+  assert.deepEqual(chooseThing("Milkweed Debris (with flowers)", [view[2]]), { kind: "none" });
+});
+
+test("harvest, look and named use agree about debris without a hidden timer", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }],
+    over: { traceCraftingHelp: true },
+    setup: g => {
+      g.setTile(1, 0, 52); // Fruiting Milkweed
+      g.setTile(0, 0, 53); // nearer bare debris
+      g.setTile(0, 1, 54);
+    },
+    decisions: [call("use", { target: "Fruiting Milkweed" }), call("drop"), call("look"),
+      call("use", { target: "Milkweed Debris (with pods)" }), call("look")],
+  });
+  await R.until(() => R.calls.length >= 5);
+  assert.match(R.world(1), /Milkweed Stalk from the Fruiting Milkweed\. It is now a Milkweed Debris \(with pods\)/);
+  assert.match(R.world(3), /Milkweed Debris \(with pods\)/);
+  assert.match(R.world(3), /Milkweed Debris \(with flowers\) at \(0, 1\) becomes Milkweed Stump/);
+  assert.doesNotMatch(R.world(3), /with pods\).*becomes Milkweed Stump|#Fruit|#Flowering|600 seconds/);
+  assert.equal(gd.name(R.game.world.self!.held.id), "Milkweed Seed");
+});
+
 test("a tree name matches both branch states equally, and a branch qualifier is never discarded", () => {
   for (const tree of ["Maple Tree", "Yew Tree", "Lombardy Poplar Tree"]) {
     const plain = thing(tree, 8, 0);
