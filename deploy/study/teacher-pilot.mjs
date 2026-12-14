@@ -156,14 +156,19 @@ export function extinction(eventsDir, logDir, runId) {
 }
 export function pilotHostMatches(env, colony) {
   // Archive display is independent of authority to launch.
-  const pin = nightColony('sentence-student','10','persona');
-  return env.FLY_APP_NAME === 'artificial-selection-persona'
-    && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
-    && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID && env.FLY_MACHINE_ID !== '83d492c7de0398'
-    && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10'
-    && colony?.key === pin.key && colony.persona === true && colony.attempt === pin.attempt
-    && colony.runId === pin.runId && colony.root === pin.root && colony.playMinutes === 30
-    && colony.profile === pin.profile && baselineAttempt === '14'
+  const persona = colony?.persona === true;
+  const pin = persona ? nightColony('sentence-student','16','persona') : nightColony('sentence-student','15');
+  const baseMachine = '83d492c7de0398';
+  const hostOK = persona
+    ? env.FLY_APP_NAME === 'artificial-selection-persona'
+      && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
+      && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID && env.FLY_MACHINE_ID !== baseMachine
+      && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16'
+    : env.FLY_APP_NAME === 'artificial-selection-pilot' && env.FLY_MACHINE_ID === baseMachine
+      && env.EXPECTED_PERSONA_MACHINE_ID === undefined && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15';
+  return hostOK && colony?.key === pin.key && colony.persona === pin.persona && colony.attempt === pin.attempt
+    && colony.runId === pin.runId && colony.root === pin.root && colony.playMinutes === 60
+    && colony.profile === pin.profile && baselineAttempt === '15'
     && pin.profile.TRACE_LOOP_INTERVENTION === 'actions' && pin.profile.TRACE_LOOP_COMPRESSION === '0';
 }
 function identity() {

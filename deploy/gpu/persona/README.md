@@ -2,13 +2,12 @@
 
 ## Deployment status
 
-This image can start only personality 10 on its dedicated machine. Preserve
-the existing baseline deployment and use the original receipts for historical
-comparisons. The controller must verify that 14 has closed and been reviewed
-before proceeding. Baseline 14 and personality 10 each run up to 30 minutes
-from ledger start with `TRACE_LOOP_INTERVENTION=actions` and compression off.
-Only qualifying stalled ordinary requests hide earlier action rationales.
-The public read-only list covers 6, 8 and 10. Owner Stop targets 10 alone.
+This image can start baseline 15 and personality 16 on their own machines.
+Each runs up to 60 minutes from ledger start with `TRACE_LOOP_INTERVENTION=actions`
+and compression off. Only qualifying stalled ordinary requests hide earlier
+action rationales. The public read-only lists cover 15 on the baseline site
+and 6, 8, 10 and 16 on the personality site. Each owner Stop is scoped to the
+current run on that site. Use the original receipts for historical comparisons.
 
 ## Model routes
 
@@ -66,7 +65,7 @@ and use a per-trait founder SD of 0.25. Each child inherits 97% of the mother's
 genotype plus 1% of the living adult mean. The remaining 2% pulls toward zero.
 Mutation SD stays 0.06 and each life adds independent noise with SD 0.02.
 The scaling recipe, per-trait bounds, combined cap and trace weights stay fixed.
-This is a profile change for a future deployment. Attempt 10's launch identity
+Attempt 16 uses this profile. Attempt 10's launch identity
 and the read-only archive still refer to the original configuration.
 
 For a neutral lineage near a centered adult mean, mutation alone balances a

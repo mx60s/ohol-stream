@@ -1,11 +1,12 @@
 {
-  "baselineAttempt": "14",
+  "baselineAttempt": "15",
   "priorInterventions": {
     "11": "actions",
     "12": "actions",
-    "13": "actions"
+    "13": "actions",
+    "14": "actions"
   },
-  "playMinutes": 30,
+  "playMinutes": 60,
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",
     "LLM_SIDE_MODEL": "base",
@@ -47,7 +48,7 @@
     "TRACE_LOOP_INTERVENTION": "actions"
   },
   "persona": {
-    "playMinutes": 30,
+    "playMinutes": 60,
     "settings": {
       "STUDY_ARM": "mixed",
       "TRAIT_FOUNDER_SD": "0.25",

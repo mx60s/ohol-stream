@@ -77,7 +77,7 @@ test('archived baseline 7 keeps its original duration and settings',async()=>{
     assert.equal(c.persona,undefined);
     assert.equal(s.TRACE_LOOP_COMPRESSION,undefined);
     assert.throws(()=>verifyStudent({...s,TRACE_LOOP_COMPRESSION:'1'}),/TRACE_LOOP_COMPRESSION/);
-    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,attempt==='99' ? 30 : 90);
+    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,attempt==='99' ? 60 : 90);
     assert.equal(nightColony('sentence-teacher',attempt).playMinutes,undefined);
     assert.ok(c.root.endsWith('-attempt-'+attempt));
     verifyStudent(s);
@@ -174,12 +174,12 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
     const settings={...profile.settings,TRACE_LOOP_INTERVENTION:arm};
     assert.equal(checkBaselinePin({...profile,settings}),baselineAttempt);
   }
-  const future={...profile,baselineAttempt:'13',priorInterventions:{11:'off',12:'actions'}};
+  const future={...profile,playMinutes:30,baselineAttempt:'13',priorInterventions:{11:'off',12:'actions'}};
   assert.equal(checkBaselinePin(future),'13');
-  assert.equal(baselineAttempt,'14');
-  assert.deepEqual(profile.priorInterventions,{'11':'actions','12':'actions','13':'actions'});
+  assert.equal(baselineAttempt,'15');
+  assert.deepEqual(profile.priorInterventions,{'11':'actions','12':'actions','13':'actions','14':'actions'});
   assert.equal(profile.settings.TRACE_LOOP_INTERVENTION,'actions');
-  assert.equal(profile.playMinutes,30);
+  assert.equal(profile.playMinutes,60);
   for (const override of [{baselineAttempt:'9'},{baselineAttempt:14},{baselineAttempt:'15'},
     {priorInterventions:{11:'off'}},{priorInterventions:{11:'off',13:'actions'}},
     {priorInterventions:{11:'off',12:'other'}},{playMinutes:60},
@@ -189,7 +189,7 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   const prior=nightColony('sentence-student','7').profile;
   for (const [attempt,arm] of Object.entries({...profile.priorInterventions,[baselineAttempt]:profile.settings.TRACE_LOOP_INTERVENTION})) {
     const c=nightColony('sentence-student',attempt);
-    assert.equal(c.playMinutes,30);
+    assert.equal(c.playMinutes,attempt==='15' ? 60 : 30);
     assert.deepEqual(c.profile,{...prior,TRACE_LOOP_COMPRESSION:'0',TRACE_LOOP_INTERVENTION:arm});
     const settings=nightSettings(c);
     verifyStudent(settings);
@@ -205,23 +205,29 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   }
 });
 
-test('only persona 10 can launch on its dedicated machine with the exact public reader list', async () => {
+test('only the matched 15 and 16 can launch on separate machines with their own read-only lists', async () => {
   const {pilotHostMatches} = await import('../study/teacher-pilot.mjs');
   const {baselineAttempt} = await import('../study/teacher-night-colony.mjs');
-  const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398'};
+  const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398',TEACHER_PUBLIC_COLONIES:'sentence-student-15'};
   const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd',
-    TEACHER_PUBLIC_COLONIES:'sentence-student-6,sentence-student-8,sentence-student-10'};
-  assert.equal(baselineAttempt,'14');
-  const main = nightColony('sentence-student','10','persona');
-  for (const id of ['6','7','8','9','10','11','12','13','14','15','19','99']) {
+    TEACHER_PUBLIC_COLONIES:'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16'};
+  assert.equal(baselineAttempt,'15');
+  const main = nightColony('sentence-student','16','persona');
+  const control = nightColony('sentence-student','15');
+  for (const bad of [{FLY_MACHINE_ID:persona.FLY_MACHINE_ID},{EXPECTED_PERSONA_MACHINE_ID:persona.FLY_MACHINE_ID},
+      {TEACHER_PUBLIC_COLONIES:undefined},{TEACHER_PUBLIC_COLONIES:'sentence-student-14,sentence-student-15'}])
+    assert.equal(pilotHostMatches({...baseline,...bad},control),false);
+  for (const wrong of [{playMinutes:30},{runId:'other'},{root:main.root},{profile:main.profile},{persona:true}])
+    assert.equal(pilotHostMatches(baseline,{...control,...wrong}),false);
+  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','19','99']) {
     for (const variant of ['baseline','persona']) {
       const c=nightColony('sentence-student',id,variant);
-      assert.equal(pilotHostMatches(baseline,c),false);
-      assert.equal(pilotHostMatches(persona,c),id==='10' && variant==='persona');
+      assert.equal(pilotHostMatches(baseline,c),id==='15' && variant==='baseline');
+      assert.equal(pilotHostMatches(persona,c),id==='16' && variant==='persona');
     }
   }
   for (const wrong of [null,nightColony('sentence-teacher',baselineAttempt),
-      {...main,playMinutes:60},{...main,runId:'other'},{...main,root:'/data/other'},
+      {...main,playMinutes:30},{...main,runId:'other'},{...main,root:'/data/other'},
       {...main,profile:{...main.profile,TRACE_LOOP_COMPRESSION:'1'}},
       {...main,profile:{...main.profile,TRACE_LOOP_INTERVENTION:'wrong'}}])
     assert.equal(pilotHostMatches(persona,wrong),false);
@@ -258,7 +264,7 @@ test('persona 15 onward changes only founder spread and the two inheritance weig
     for (const key of Object.keys(changes)) assert.equal(Object.hasOwn(c.profile,key),false);
   for (const id of ['15','16','99']) {
     const c=persona(id);
-    assert.equal(c.playMinutes,30);
+    assert.equal(c.playMinutes,60);
     assert.deepEqual(c.profile,{...prior.profile,...changes});
     const settings={...nightSettings(c),MIXER_SET:'raw',MIXED_ISOLATION_AUDIT:'1'};
     verifyStudent(settings,true);

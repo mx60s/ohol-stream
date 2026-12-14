@@ -6,7 +6,7 @@ const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json'
 // The paired baseline is an immutable reference. Launch authority is checked in teacher-pilot.
 export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior}) {
   const allowed = new Set(['off','reflect','pivot','actions','actions_reflect','outcomes','temp','think128']);
-  if (typeof id !== 'string' || !/^1[1-4]$/.test(id) || playMinutes !== 30 ||
+  if (typeof id !== 'string' || !/^1[1-5]$/.test(id) || playMinutes !== (id === '15' ? 60 : 30) ||
       settings?.TRACE_LOOP_COMPRESSION !== '0' || !allowed.has(settings.TRACE_LOOP_INTERVENTION) ||
       !prior || typeof prior !== 'object' || Array.isArray(prior) || Object.keys(prior).length !== Number(id)-11)
     throw Error('Invalid baseline intervention pin');
@@ -86,7 +86,7 @@ export function nightColony(key, attempt = '1', variant = 'baseline') {
       playMinutes:Number(attempt) >= 15 ? profile.persona.playMinutes : attempt === '10' ? 30 : 90,craftingHelp:true};
     return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentProfile(false,attempt),
       model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
-      playMinutes:baselines.has(attempt) ? profile.playMinutes : historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
+      playMinutes:attempt === baselineAttempt ? profile.playMinutes : baselines.has(attempt) ? 30 : historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
   }
   // Preserve historical identities for the phone archive.
   const timedStudent = key === 'sentence-student' && Number(attempt) >= 2;
