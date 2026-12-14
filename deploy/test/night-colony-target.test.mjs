@@ -77,7 +77,7 @@ test('archived baseline 7 keeps its original duration and settings',async()=>{
     assert.equal(c.persona,undefined);
     assert.equal(s.TRACE_LOOP_COMPRESSION,undefined);
     assert.throws(()=>verifyStudent({...s,TRACE_LOOP_COMPRESSION:'1'}),/TRACE_LOOP_COMPRESSION/);
-    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,attempt==='99' ? 60 : 90);
+    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,attempt==='99' ? 75 : 90);
     assert.equal(nightColony('sentence-teacher',attempt).playMinutes,undefined);
     assert.ok(c.root.endsWith('-attempt-'+attempt));
     verifyStudent(s);
@@ -176,10 +176,10 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   }
   const future={...profile,playMinutes:30,baselineAttempt:'13',priorInterventions:{11:'off',12:'actions'}};
   assert.equal(checkBaselinePin(future),'13');
-  assert.equal(baselineAttempt,'15');
-  assert.deepEqual(profile.priorInterventions,{'11':'actions','12':'actions','13':'actions','14':'actions'});
+  assert.equal(baselineAttempt,'17');
+  assert.deepEqual(profile.priorInterventions,{'11':'actions','12':'actions','13':'actions','14':'actions','15':'actions'});
   assert.equal(profile.settings.TRACE_LOOP_INTERVENTION,'actions');
-  assert.equal(profile.playMinutes,60);
+  assert.equal(profile.playMinutes,530);
   for (const override of [{baselineAttempt:'9'},{baselineAttempt:14},{baselineAttempt:'15'},
     {priorInterventions:{11:'off'}},{priorInterventions:{11:'off',13:'actions'}},
     {priorInterventions:{11:'off',12:'other'}},{playMinutes:60},
@@ -189,7 +189,7 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   const prior=nightColony('sentence-student','7').profile;
   for (const [attempt,arm] of Object.entries({...profile.priorInterventions,[baselineAttempt]:profile.settings.TRACE_LOOP_INTERVENTION})) {
     const c=nightColony('sentence-student',attempt);
-    assert.equal(c.playMinutes,attempt==='15' ? 60 : 30);
+    assert.equal(c.playMinutes,attempt==='17' ? 530 : attempt==='15' ? 60 : 30);
     assert.deepEqual(c.profile,{...prior,TRACE_LOOP_COMPRESSION:'0',TRACE_LOOP_INTERVENTION:arm});
     const settings=nightSettings(c);
     verifyStudent(settings);
@@ -205,37 +205,32 @@ test('the pin selects exactly one allowed treatment and preserves all earlier ch
   }
 });
 
-test('only the matched 15 and 16 can launch on separate machines with their own read-only lists', async () => {
-  const {pilotHostMatches} = await import('../study/teacher-pilot.mjs');
-  const {baselineAttempt} = await import('../study/teacher-night-colony.mjs');
-  const baseline = {FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398',TEACHER_PUBLIC_COLONIES:'sentence-student-15'};
-  const persona = {FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd',
-    TEACHER_PUBLIC_COLONIES:'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16'};
-  assert.equal(baselineAttempt,'15');
-  const main = nightColony('sentence-student','16','persona');
-  const control = nightColony('sentence-student','15');
-  for (const bad of [{FLY_MACHINE_ID:persona.FLY_MACHINE_ID},{EXPECTED_PERSONA_MACHINE_ID:persona.FLY_MACHINE_ID},
-      {TEACHER_PUBLIC_COLONIES:undefined},{TEACHER_PUBLIC_COLONIES:'sentence-student-14,sentence-student-15'}])
-    assert.equal(pilotHostMatches({...baseline,...bad},control),false);
-  for (const wrong of [{playMinutes:30},{runId:'other'},{root:main.root},{profile:main.profile},{persona:true}])
-    assert.equal(pilotHostMatches(baseline,{...control,...wrong}),false);
-  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','19','99']) {
+test('only the dedicated overnight base machine may launch 17 with its exact public reader list', async () => {
+  const {pilotHostMatches,minimumLaunchWindow,launchDeadline} = await import('../study/teacher-pilot.mjs');
+  const env={FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398',
+    TEACHER_PUBLIC_COLONIES:'sentence-student-15,sentence-student-17'};
+  const main=nightColony('sentence-student','17');
+  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','18','99']) {
     for (const variant of ['baseline','persona']) {
       const c=nightColony('sentence-student',id,variant);
-      assert.equal(pilotHostMatches(baseline,c),id==='15' && variant==='baseline');
-      assert.equal(pilotHostMatches(persona,c),id==='16' && variant==='persona');
+      assert.equal(pilotHostMatches(env,c),id==='17' && variant==='baseline');
     }
   }
-  for (const wrong of [null,nightColony('sentence-teacher',baselineAttempt),
-      {...main,playMinutes:30},{...main,runId:'other'},{...main,root:'/data/other'},
-      {...main,profile:{...main.profile,TRACE_LOOP_COMPRESSION:'1'}},
-      {...main,profile:{...main.profile,TRACE_LOOP_INTERVENTION:'wrong'}}])
-    assert.equal(pilotHostMatches(persona,wrong),false);
-  for (const bad of [{FLY_APP_NAME:'wrong'}, {FLY_MACHINE_ID:'00000000000000'}, {EXPECTED_PERSONA_MACHINE_ID:undefined},
-      {FLY_MACHINE_ID:'',EXPECTED_PERSONA_MACHINE_ID:''},
-      {FLY_MACHINE_ID:baseline.FLY_MACHINE_ID,EXPECTED_PERSONA_MACHINE_ID:baseline.FLY_MACHINE_ID},
-      {TEACHER_PUBLIC_COLONIES:undefined},{TEACHER_PUBLIC_COLONIES:persona.TEACHER_PUBLIC_COLONIES+',sentence-student-11'}])
-    assert.equal(pilotHostMatches({...persona,...bad},main),false);
+  for (const wrong of [null, nightColony('sentence-teacher','17'),{...main,playMinutes:60},
+      {...main,persona:true},{...main,runId:'other'},{...main,root:'/data/other'}, {...main,profile:{...main.profile}}])
+    assert.equal(pilotHostMatches(env,wrong),false);
+  for (const bad of [{FLY_APP_NAME:'artificial-selection-persona'}, {FLY_MACHINE_ID:'1234567890abcd'},
+      {EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd'},{TEACHER_PUBLIC_COLONIES:undefined},
+      {TEACHER_PUBLIC_COLONIES:'sentence-student-15'},{TEACHER_PUBLIC_COLONIES:env.TEACHER_PUBLIC_COLONIES+',sentence-student-14'}])
+    assert.equal(pilotHostMatches({...env,...bad},main),false);
+  const minute=60_000, end=540*minute;
+  assert.equal(minimumLaunchWindow(nightColony('sentence-student','15')),66*minute);
+  assert.equal(minimumLaunchWindow(main),516*minute);
+  const deadline=launchDeadline(21*minute,end,main.playMinutes);
+  assert.ok(deadline-21*minute>=minimumLaunchWindow(main));
+  assert.ok(deadline-23*minute<minimumLaunchWindow(main));
+  assert.equal(playDeadline(deadline,27*minute,main.playMinutes),end-165_000);
+  assert.equal(playDeadline(deadline,4*minute,main.playMinutes),534*minute);
 });
 
 test('pilot 10 keeps the founder simplex and adjusts only mutation and noise in the inheritance model', async () => {
@@ -262,7 +257,7 @@ test('persona 15 onward changes only founder spread and the two inheritance weig
   const changes={TRAIT_FOUNDER_SD:'0.25',TRAIT_W_MOTHER:'0.97',TRAIT_W_CIV:'0.01'};
   for (const c of [persona('6'),persona('8'),prior,persona('14'),nightColony('sentence-student','15')])
     for (const key of Object.keys(changes)) assert.equal(Object.hasOwn(c.profile,key),false);
-  for (const id of ['15','16','99']) {
+  for (const id of ['15','16','17']) {
     const c=persona(id);
     assert.equal(c.playMinutes,60);
     assert.deepEqual(c.profile,{...prior.profile,...changes});
@@ -273,9 +268,9 @@ test('persona 15 onward changes only founder spread and the two inheritance weig
   }
 });
 
-test('both pilots require voluntary meals and preserve hunger cues and archived settings', async () => {
+test('matched and follow-up pilots require voluntary meals and preserve hunger cues and archived settings', async () => {
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
-  for (const [id,arm] of [['15','baseline'],['16','persona']]) {
+  for (const [id,arm] of [['15','baseline'],['16','persona'],['17','baseline'],['18','persona']]) {
     const c=nightColony('sentence-student',id,arm);
     const s=nightSettings(c);
     assert.equal(s.AUTO_FORAGE,'0');
@@ -284,4 +279,26 @@ test('both pilots require voluntary meals and preserve hunger cues and archived 
   }
   for (const [id,arm] of [['14','baseline'],['10','persona']])
     assert.equal(nightSettings(nightColony('sentence-student',id,arm)).AUTO_FORAGE,undefined);
+});
+
+test('only persona 18 stops after founder turnover and uses the intermediate founder spread', async () => {
+  const {pilotHostMatches,checkCollectionTarget,minimumLaunchWindow}=await import('../study/teacher-pilot.mjs');
+  const main=nightColony('sentence-student','18','persona'), prior=nightColony('sentence-student','16','persona');
+  const env={FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd',
+    TEACHER_PUBLIC_COLONIES:'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16,sentence-student-18'};
+  assert.equal(main.playMinutes,75);
+  assert.deepEqual(main.profile,{...prior.profile,TRAIT_FOUNDER_SD:'0.275'});
+  assert.equal(minimumLaunchWindow(main),81*60_000);
+  assert.equal(checkCollectionTarget(main),true);
+  assert.equal(pilotHostMatches(env,main),true);
+  for (const c of [prior,nightColony('sentence-student','17'),nightColony('sentence-student','18'),nightColony('sentence-student','19','persona')]) {
+    assert.equal(pilotHostMatches(env,c),false);
+    assert.equal(checkCollectionTarget(c),false);
+  }
+  for (const bad of [{FLY_APP_NAME:'wrong'}, {FLY_MACHINE_ID:'00000000000000'}, {EXPECTED_PERSONA_MACHINE_ID:undefined},
+      {FLY_MACHINE_ID:'83d492c7de0398',EXPECTED_PERSONA_MACHINE_ID:'83d492c7de0398'},
+      {TEACHER_PUBLIC_COLONIES:undefined},{TEACHER_PUBLIC_COLONIES:env.TEACHER_PUBLIC_COLONIES+',sentence-student-17'}])
+    assert.equal(pilotHostMatches({...env,...bad},main),false);
+  for (const bad of [{profile:prior.profile},{runId:'other'},{root:prior.root},{playMinutes:60}])
+    assert.equal(pilotHostMatches(env,{...main,...bad}),false);
 });

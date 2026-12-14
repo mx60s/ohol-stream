@@ -2,7 +2,16 @@
 
 ## Deployment status
 
-This image can start baseline 15 and personality 16 on their own machines.
+Baseline 17 and personality 18 each have a dedicated machine. The nine-hour
+base lease includes startup and shutdown. It can continue after founder turnover.
+Personality 18 stops after all six founders die or after 75 minutes of play,
+whichever comes first. Its only change to personality from 16 is founder
+standard deviation 0.275 instead of 0.25. Both sites remain read-only for
+visitors. The signed-in owner can stop only the current run on that site.
+Extinction ends either run. Both require voluntary meals from age three with
+hunger warnings. Automatic infant nursing is unchanged.
+
+The previous image started baseline 15 and personality 16 on their own machines.
 Each runs up to 60 minutes from ledger start with `TRACE_LOOP_INTERVENTION=actions`
 and compression off. Only qualifying stalled ordinary requests hide earlier
 action rationales. The public read-only lists cover 15 on the baseline site

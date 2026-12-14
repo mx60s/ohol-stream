@@ -1,13 +1,14 @@
 {
-  "baselineAttempt": "15",
-  "manualMealAttempts": ["15", "16"],
+  "baselineAttempt": "17",
+  "manualMealAttempts": ["15", "16", "17", "18"],
   "priorInterventions": {
     "11": "actions",
     "12": "actions",
     "13": "actions",
-    "14": "actions"
+    "14": "actions",
+    "15": "actions"
   },
-  "playMinutes": 60,
+  "playMinutes": 530,
   "settings": {
     "LLM_MODEL": "qwen32b-night-adapter",
     "LLM_SIDE_MODEL": "base",
@@ -49,10 +50,10 @@
     "TRACE_LOOP_INTERVENTION": "actions"
   },
   "persona": {
-    "playMinutes": 60,
+    "playMinutes": 75,
     "settings": {
       "STUDY_ARM": "mixed",
-      "TRAIT_FOUNDER_SD": "0.25",
+      "TRAIT_FOUNDER_SD": "0.275",
       "TRAIT_W_MOTHER": "0.97",
       "TRAIT_W_CIV": "0.01",
       "TRAIT_NOISE_SD": "0.02",

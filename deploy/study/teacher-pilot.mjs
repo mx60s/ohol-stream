@@ -156,20 +156,36 @@ export function extinction(eventsDir, logDir, runId) {
 }
 export function pilotHostMatches(env, colony) {
   // Archive display is independent of authority to launch.
-  const persona = colony?.persona === true;
-  const pin = persona ? nightColony('sentence-student','16','persona') : nightColony('sentence-student','15');
-  const baseMachine = '83d492c7de0398';
-  const hostOK = persona
-    ? env.FLY_APP_NAME === 'artificial-selection-persona'
+  if (colony?.persona === true) {
+    const pin = nightColony('sentence-student','18','persona');
+    return env.FLY_APP_NAME === 'artificial-selection-persona'
       && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
-      && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID && env.FLY_MACHINE_ID !== baseMachine
-      && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16'
-    : env.FLY_APP_NAME === 'artificial-selection-pilot' && env.FLY_MACHINE_ID === baseMachine
-      && env.EXPECTED_PERSONA_MACHINE_ID === undefined && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15';
-  return hostOK && nightSettings(pin).AUTO_FORAGE === '0' && colony?.key === pin.key && colony.persona === pin.persona && colony.attempt === pin.attempt
-    && colony.runId === pin.runId && colony.root === pin.root && colony.playMinutes === 60
-    && colony.profile === pin.profile && baselineAttempt === '15'
+      && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID && env.FLY_MACHINE_ID !== '83d492c7de0398'
+      && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16,sentence-student-18'
+      && colony.key === pin.key && colony.attempt === pin.attempt && colony.runId === pin.runId
+      && colony.root === pin.root && colony.playMinutes === 75 && colony.playMinutes === pin.playMinutes
+      && colony.profile === pin.profile && pin.profile.TRAIT_FOUNDER_SD === '0.275'
+      && nightSettings(pin).AUTO_FORAGE === '0' && pin.profile.TRACE_LOOP_INTERVENTION === 'actions'
+      && pin.profile.TRACE_LOOP_COMPRESSION === '0' && baselineAttempt === '17';
+  }
+  const pin = nightColony('sentence-student','17');
+  return env.FLY_APP_NAME === 'artificial-selection-pilot' && env.FLY_MACHINE_ID === '83d492c7de0398'
+    && env.EXPECTED_PERSONA_MACHINE_ID === undefined
+    && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-15,sentence-student-17'
+    && baselineAttempt === '17' && colony?.key === pin.key && !colony.persona && colony.attempt === pin.attempt
+    && colony.root === pin.root && colony.runId === pin.runId && colony.profile === pin.profile
+    && pin.playMinutes === 530 && colony.playMinutes === pin.playMinutes && nightSettings(pin).AUTO_FORAGE === '0'
     && pin.profile.TRACE_LOOP_INTERVENTION === 'actions' && pin.profile.TRACE_LOOP_COMPRESSION === '0';
+}
+// The overnight lease includes model startup. Reserve six minutes for verification
+// and require at least 510 minutes to be available for play after that.
+export function minimumLaunchWindow(colony) {
+  if (!colony?.playMinutes) return 180_000;
+  const overnight = colony.key === 'sentence-student' && colony.attempt === '17' && !colony.persona;
+  return ((overnight ? 510 : colony.playMinutes) + 6) * 60_000;
+}
+export function checkCollectionTarget(colony) {
+  return !colony?.playMinutes || (colony.key === 'sentence-student' && colony.persona === true && colony.attempt === '18');
 }
 function identity() {
   const expectedRoot = night ? night.root : matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;
@@ -194,7 +210,7 @@ function start(id) {
   save('checking',{at:iso(started),commit:id.commit},true);
   let verified;
   try {
-    const minimumRun = night?.playMinutes ? night.playMinutes * 60_000 + 360_000 : 180_000;
+    const minimumRun = minimumLaunchWindow(night);
     if (!process.env.TEACHER_BASE_URL || !Number.isFinite(deadline) || deadline<started+minimumRun) throw Error('teacher route or sufficient remaining lease time is missing');
     if (!fs.readFileSync(settings.LLM_API_KEY_FILE, 'utf8').trim() || !fs.readFileSync(settings.CONTROL_TOKEN_FILE, 'utf8').trim())
       throw Error('teacher or game control key is empty');
@@ -329,7 +345,7 @@ async function main() {
             bookedUsd = bookedSpend(path.join(research, 'spend.jsonl'));
             nextSpendCheck = Date.now() + 4_000;
           }
-          if (!night?.playMinutes && rec && Date.now()>=nextTargetCheck) {
+          if (checkCollectionTarget(night) && rec && Date.now()>=nextTargetCheck) {
             const clock=path.join(settings.WORLD_DIR,'mtsClockGame.txt');
             if (fs.existsSync(clock)) target=collectionTarget(settings.LOG_DIR,rec.runId,Number(fs.readFileSync(clock,'utf8')), night?.key, Number(settings.INITIAL_EVES));
             if (target) save('collection-target',target);

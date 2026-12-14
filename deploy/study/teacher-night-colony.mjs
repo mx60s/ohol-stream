@@ -4,13 +4,16 @@ import path from 'node:path';
 // The final layer for new student runs. The same file is read by the GPU and archive tools.
 const profile = JSON.parse(readFileSync(new URL('./teacher-student-profile.json', import.meta.url),'utf8'));
 // The paired baseline is an immutable reference. Launch authority is checked in teacher-pilot.
+// Attempt 16 belongs to the personality arm. Exclude it from the baseline history.
+const baselineMinutes = new Map([['11',30],['12',30],['13',30],['14',30],['15',60],['17',530]]);
 export function checkBaselinePin({baselineAttempt:id, settings, playMinutes, priorInterventions:prior}) {
   const allowed = new Set(['off','reflect','pivot','actions','actions_reflect','outcomes','temp','think128']);
-  if (typeof id !== 'string' || !/^1[1-5]$/.test(id) || playMinutes !== (id === '15' ? 60 : 30) ||
+  const earlier = [...baselineMinutes.keys()].filter(n=>Number(n)<Number(id));
+  if (!baselineMinutes.has(id) || playMinutes !== baselineMinutes.get(id) ||
       settings?.TRACE_LOOP_COMPRESSION !== '0' || !allowed.has(settings.TRACE_LOOP_INTERVENTION) ||
-      !prior || typeof prior !== 'object' || Array.isArray(prior) || Object.keys(prior).length !== Number(id)-11)
+      !prior || typeof prior !== 'object' || Array.isArray(prior) || Object.keys(prior).length !== earlier.length)
     throw Error('Invalid baseline intervention pin');
-  for (let n=11; n<Number(id); n++)
+  for (const n of earlier)
     if (!Object.hasOwn(prior,n) || !allowed.has(prior[n])) throw Error('Invalid prior baseline intervention');
   return id;
 }
@@ -29,12 +32,13 @@ const personaSettings = Object.freeze({...studentSettings,...profile.persona.set
 // overrides absent from the historical profile and its settings digest.
 const priorPersonaOverrides = Object.fromEntries(Object.entries(profile.persona.settings)
   .filter(([key])=>!['TRAIT_FOUNDER_SD','TRAIT_W_MOTHER','TRAIT_W_CIV'].includes(key)));
+const persona16 = Object.freeze({...personaSettings,TRAIT_FOUNDER_SD:'0.25'});
 const persona10 = Object.freeze({...studentSettings,...priorPersonaOverrides});
 const previousPersona = Object.freeze({...previousStudent,...priorPersonaOverrides,
   MIXED_SCALING_VERSION:'v3-2026-12-05-x0.85',
   MIXED_SCALING_SHA256:'98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'});
 function studentProfile(persona, attempt) {
-  if (persona) return Number(attempt) >= 15 ? personaSettings : attempt === '10' ? persona10 : previousPersona;
+  if (persona) return Number(attempt) >= 18 ? personaSettings : Number(attempt) >= 15 ? persona16 : attempt === '10' ? persona10 : previousPersona;
   return attempt === '9' ? compressedStudent : baselines.get(attempt) ?? previousStudent;
 }
 export function verifyStudent(settings, persona = false) {
@@ -85,10 +89,10 @@ export function nightColony(key, attempt = '1', variant = 'baseline') {
     if (variant === 'persona') return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,persona:true,
       name:'32B student · personality',modelName:'Qwen3-32B with teacher-trace and personality adapters',
       model:personaSettings.LLM_MODEL,side:personaSettings.LLM_SIDE_MODEL,profile:studentProfile(true,attempt),
-      playMinutes:Number(attempt) >= 15 ? profile.persona.playMinutes : attempt === '10' ? 30 : 90,craftingHelp:true};
+      playMinutes:Number(attempt) >= 18 ? profile.persona.playMinutes : Number(attempt) >= 15 ? 60 : attempt === '10' ? 30 : 90,craftingHelp:true};
     return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentProfile(false,attempt),
       model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
-      playMinutes:attempt === baselineAttempt ? profile.playMinutes : baselines.has(attempt) ? 30 : historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
+      playMinutes:baselineMinutes.get(attempt) ?? historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
   }
   // Preserve historical identities for the phone archive.
   const timedStudent = key === 'sentence-student' && Number(attempt) >= 2;
