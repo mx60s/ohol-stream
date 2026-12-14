@@ -1,6 +1,6 @@
 {
   "baselineAttempt": "17",
-  "manualMealAttempts": ["15", "16", "17", "18"],
+  "manualMealAttempts": ["15", "16", "17", "18", "19"],
   "priorInterventions": {
     "11": "actions",
     "12": "actions",
@@ -50,10 +50,10 @@
     "TRACE_LOOP_INTERVENTION": "actions"
   },
   "persona": {
-    "playMinutes": 75,
+    "playMinutes": 30,
     "settings": {
       "STUDY_ARM": "mixed",
-      "TRAIT_FOUNDER_SD": "0.275",
+      "TRAIT_FOUNDER_SD": "0.30",
       "TRAIT_W_MOTHER": "0.97",
       "TRAIT_W_CIV": "0.01",
       "TRAIT_NOISE_SD": "0.02",

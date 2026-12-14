@@ -77,7 +77,7 @@ test('archived baseline 7 keeps its original duration and settings',async()=>{
     assert.equal(c.persona,undefined);
     assert.equal(s.TRACE_LOOP_COMPRESSION,undefined);
     assert.throws(()=>verifyStudent({...s,TRACE_LOOP_COMPRESSION:'1'}),/TRACE_LOOP_COMPRESSION/);
-    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,attempt==='99' ? 75 : 90);
+    assert.equal(nightColony('sentence-student',attempt,'persona').playMinutes,attempt==='99' ? 30 : 90);
     assert.equal(nightColony('sentence-teacher',attempt).playMinutes,undefined);
     assert.ok(c.root.endsWith('-attempt-'+attempt));
     verifyStudent(s);
@@ -210,7 +210,7 @@ test('only the dedicated overnight base machine may launch 17 with its exact pub
   const env={FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398',
     TEACHER_PUBLIC_COLONIES:'sentence-student-15,sentence-student-17'};
   const main=nightColony('sentence-student','17');
-  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','18','99']) {
+  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','18','19','99']) {
     for (const variant of ['baseline','persona']) {
       const c=nightColony('sentence-student',id,variant);
       assert.equal(pilotHostMatches(env,c),id==='17' && variant==='baseline');
@@ -270,7 +270,7 @@ test('persona 15 onward changes only founder spread and the two inheritance weig
 
 test('matched and follow-up pilots require voluntary meals and preserve hunger cues and archived settings', async () => {
   const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
-  for (const [id,arm] of [['15','baseline'],['16','persona'],['17','baseline'],['18','persona']]) {
+  for (const [id,arm] of [['15','baseline'],['16','persona'],['17','baseline'],['18','persona'],['19','persona']]) {
     const c=nightColony('sentence-student',id,arm);
     const s=nightSettings(c);
     assert.equal(s.AUTO_FORAGE,'0');
@@ -281,17 +281,19 @@ test('matched and follow-up pilots require voluntary meals and preserve hunger c
     assert.equal(nightSettings(nightColony('sentence-student',id,arm)).AUTO_FORAGE,undefined);
 });
 
-test('only persona 18 stops after founder turnover and uses the intermediate founder spread', async () => {
+test('only persona 19 is launchable and uses the new spread while preserving 16 and 18', async () => {
   const {pilotHostMatches,checkCollectionTarget,minimumLaunchWindow}=await import('../study/teacher-pilot.mjs');
-  const main=nightColony('sentence-student','18','persona'), prior=nightColony('sentence-student','16','persona');
+  const main=nightColony('sentence-student','19','persona'), prior=nightColony('sentence-student','18','persona');
+  assert.equal(prior.playMinutes,75);
+  assert.deepEqual(prior.profile,{...nightColony('sentence-student','16','persona').profile,TRAIT_FOUNDER_SD:'0.275'});
   const env={FLY_APP_NAME:'artificial-selection-persona', FLY_MACHINE_ID:'1234567890abcd', EXPECTED_PERSONA_MACHINE_ID:'1234567890abcd',
-    TEACHER_PUBLIC_COLONIES:'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16,sentence-student-18'};
-  assert.equal(main.playMinutes,75);
-  assert.deepEqual(main.profile,{...prior.profile,TRAIT_FOUNDER_SD:'0.275'});
-  assert.equal(minimumLaunchWindow(main),81*60_000);
+    TEACHER_PUBLIC_COLONIES:'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16,sentence-student-18,sentence-student-19'};
+  assert.equal(main.playMinutes,30);
+  assert.deepEqual(main.profile,{...prior.profile,TRAIT_FOUNDER_SD:'0.30'});
+  assert.equal(minimumLaunchWindow(main),27*60_000);
   assert.equal(checkCollectionTarget(main),true);
   assert.equal(pilotHostMatches(env,main),true);
-  for (const c of [prior,nightColony('sentence-student','17'),nightColony('sentence-student','18'),nightColony('sentence-student','19','persona')]) {
+  for (const c of [prior,nightColony('sentence-student','17'),nightColony('sentence-student','19'),nightColony('sentence-student','20','persona')]) {
     assert.equal(pilotHostMatches(env,c),false);
     assert.equal(checkCollectionTarget(c),false);
   }

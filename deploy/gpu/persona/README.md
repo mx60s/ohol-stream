@@ -2,6 +2,12 @@
 
 ## Deployment status
 
+Personality 19 uses the dedicated personality host after 18 closed at the
+owner's request. Its founder spread is 0.30. The adapter gain stays at
+0.60 with the same inheritance settings and manual meals. It ends at
+founder turnover, 30 minutes of play or the original lease cutoff,
+whichever comes first. The 50-minute lease includes model startup.
+
 Baseline 17 and personality 18 each have a dedicated machine. The nine-hour
 base lease includes startup and shutdown. It can continue after founder turnover.
 Personality 18 stops after all six founders die or after 75 minutes of play,

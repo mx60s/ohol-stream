@@ -157,14 +157,14 @@ export function extinction(eventsDir, logDir, runId) {
 export function pilotHostMatches(env, colony) {
   // Archive display is independent of authority to launch.
   if (colony?.persona === true) {
-    const pin = nightColony('sentence-student','18','persona');
+    const pin = nightColony('sentence-student','19','persona');
     return env.FLY_APP_NAME === 'artificial-selection-persona'
       && /^[0-9a-f]{14}$/.test(env.EXPECTED_PERSONA_MACHINE_ID ?? '')
       && env.FLY_MACHINE_ID === env.EXPECTED_PERSONA_MACHINE_ID && env.FLY_MACHINE_ID !== '83d492c7de0398'
-      && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16,sentence-student-18'
+      && env.TEACHER_PUBLIC_COLONIES === 'sentence-student-6,sentence-student-8,sentence-student-10,sentence-student-16,sentence-student-18,sentence-student-19'
       && colony.key === pin.key && colony.attempt === pin.attempt && colony.runId === pin.runId
-      && colony.root === pin.root && colony.playMinutes === 75 && colony.playMinutes === pin.playMinutes
-      && colony.profile === pin.profile && pin.profile.TRAIT_FOUNDER_SD === '0.275'
+      && colony.root === pin.root && colony.playMinutes === 30 && colony.playMinutes === pin.playMinutes
+      && colony.profile === pin.profile && pin.profile.TRAIT_FOUNDER_SD === '0.30'
       && nightSettings(pin).AUTO_FORAGE === '0' && pin.profile.TRACE_LOOP_INTERVENTION === 'actions'
       && pin.profile.TRACE_LOOP_COMPRESSION === '0' && baselineAttempt === '17';
   }
@@ -181,11 +181,13 @@ export function pilotHostMatches(env, colony) {
 // and require at least 510 minutes to be available for play after that.
 export function minimumLaunchWindow(colony) {
   if (!colony?.playMinutes) return 180_000;
+  // Keep room for model startup inside the short lease. The absolute stop still wins.
+  if (colony.key === 'sentence-student' && colony.attempt === '19' && colony.persona) return 27 * 60_000;
   const overnight = colony.key === 'sentence-student' && colony.attempt === '17' && !colony.persona;
   return ((overnight ? 510 : colony.playMinutes) + 6) * 60_000;
 }
 export function checkCollectionTarget(colony) {
-  return !colony?.playMinutes || (colony.key === 'sentence-student' && colony.persona === true && colony.attempt === '18');
+  return !colony?.playMinutes || (colony.key === 'sentence-student' && colony.persona === true && colony.attempt === '19');
 }
 function identity() {
   const expectedRoot = night ? night.root : matched ? '/data/pilot-qwen397b-teacher-matched-20261211' : continuation ? '/data/pilot-qwen397b-teacher-20261211-lineage' : archive;

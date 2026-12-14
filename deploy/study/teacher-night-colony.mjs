@@ -32,13 +32,14 @@ const personaSettings = Object.freeze({...studentSettings,...profile.persona.set
 // overrides absent from the historical profile and its settings digest.
 const priorPersonaOverrides = Object.fromEntries(Object.entries(profile.persona.settings)
   .filter(([key])=>!['TRAIT_FOUNDER_SD','TRAIT_W_MOTHER','TRAIT_W_CIV'].includes(key)));
+const persona18 = Object.freeze({...personaSettings,TRAIT_FOUNDER_SD:'0.275'});
 const persona16 = Object.freeze({...personaSettings,TRAIT_FOUNDER_SD:'0.25'});
 const persona10 = Object.freeze({...studentSettings,...priorPersonaOverrides});
 const previousPersona = Object.freeze({...previousStudent,...priorPersonaOverrides,
   MIXED_SCALING_VERSION:'v3-2026-12-05-x0.85',
   MIXED_SCALING_SHA256:'98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'});
 function studentProfile(persona, attempt) {
-  if (persona) return Number(attempt) >= 18 ? personaSettings : Number(attempt) >= 15 ? persona16 : attempt === '10' ? persona10 : previousPersona;
+  if (persona) return Number(attempt) >= 19 ? personaSettings : attempt === '18' ? persona18 : Number(attempt) >= 15 ? persona16 : attempt === '10' ? persona10 : previousPersona;
   return attempt === '9' ? compressedStudent : baselines.get(attempt) ?? previousStudent;
 }
 export function verifyStudent(settings, persona = false) {
@@ -89,7 +90,7 @@ export function nightColony(key, attempt = '1', variant = 'baseline') {
     if (variant === 'persona') return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,persona:true,
       name:'32B student · personality',modelName:'Qwen3-32B with teacher-trace and personality adapters',
       model:personaSettings.LLM_MODEL,side:personaSettings.LLM_SIDE_MODEL,profile:studentProfile(true,attempt),
-      playMinutes:Number(attempt) >= 18 ? profile.persona.playMinutes : Number(attempt) >= 15 ? 60 : attempt === '10' ? 30 : 90,craftingHelp:true};
+      playMinutes:Number(attempt) >= 19 ? profile.persona.playMinutes : attempt === '18' ? 75 : Number(attempt) >= 15 ? 60 : attempt === '10' ? 30 : 90,craftingHelp:true};
     return {...spec,key,attempt,runId,root:path.join('/data',runId),currentStudent:true,profile:studentProfile(false,attempt),
       model:studentSettings.LLM_MODEL,side:studentSettings.LLM_SIDE_MODEL,
       playMinutes:baselineMinutes.get(attempt) ?? historicalBaselineMinutes[attempt] ?? 120,craftingHelp:true};
