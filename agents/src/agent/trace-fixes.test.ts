@@ -336,6 +336,60 @@ test("a hungry player's bare plant name reaches the fruiting bush shown in this 
   assert.deepEqual(R.agent.trace!.turns[0].args, { target: "Wild Gooseberry Bush" });
 });
 
+// A map change reaches this client after the target resolves, by the time the walk finishes.
+function changeOnArrival(R: TraceRig, replacement?: number) {
+  const go = R.A.body.go.bind(R.A.body);
+  R.A.body.go = async (x: number, y: number, limit: number) => {
+    const reply = await go(x, y, limit);
+    if (replacement === undefined) R.game.world.cells.delete(`${x},${y}`);
+    else R.game.world.handle({ type: "MX", changes: [
+      { x, y, floor: 0, obj: { id: replacement, contained: [] }, responsibleId: 2 },
+    ] });
+    return reply;
+  };
+}
+
+test("arriving on a named object's old tile reports only what is visible now", async () => {
+  for (const [target, now, expected] of [
+    ["Dug Wild Carrot", 0, "where the Dug Wild Carrot was, at (2, 0). There is no object there now."],
+    ["Carrot", gd.idByName("Stone")!, "where the Dug Wild Carrot was, at (2, 0). The tile now holds a Stone."],
+    ["Dug Wild Carrot", gd.idByName("Dug Wild Carrot")!, "the Dug Wild Carrot at (2, 0)."],
+  ] as const) {
+    const R = traceRig({
+      gd, players: [{ id: 1, x: 0, y: 0, age: 22, female: true, held: 0 }],
+      tiles: [[2, 0, "Dug Wild Carrot"]], decisions: [call("go", { target }), call("look")],
+    });
+    changeOnArrival(R, now);
+    await R.until(() => R.calls.length >= 2);
+    assert.equal(body(R, 1).split("\n")[0], "You walked 2 tiles to " + expected);
+  }
+});
+
+test("a plant that disappears during a long food-guided walk is not reported as still there", async () => {
+  const R = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 22, female: true, held: 0 }],
+    setup: g => g.setTile(19, 0, 805), // Wild Onion (plant)
+    food: 3, over: { traceHungerAssist: true },
+    decisions: [call("go", { target: "Wild Onion" }), call("look")],
+  });
+  changeOnArrival(R, 0);
+  await R.until(() => R.calls.length >= 2);
+  assert.equal(body(R, 1).split("\n")[0], "You walked 19 tiles to where the Wild Onion (plant) was, at (19, 0). There is no object there now.");
+});
+
+test("food-guided arrivals distinguish changed stock, empty bushes and unknown cells", async () => {
+  for (const now of [berryBush(1), gd.idByName("Empty Wild Gooseberry Bush")!, 0, undefined]) {
+    const R = audrie({ target: "Wild Gooseberry Bush" });
+    changeOnArrival(R, now);
+    await R.until(() => R.calls.length >= 2);
+    const arrival = body(R, 1).split("\n")[0];
+    if (now === berryBush(1)) assert.equal(arrival, "You walked 15 tiles to the Wild Gooseberry Bush (1/6 left) at (-322, 443).");
+    else if (now === undefined) assert.equal(arrival, "You walked 15 tiles to where you saw the Wild Gooseberry Bush (5/6 left) at (-322, 443).");
+    else assert.equal(arrival, "You walked 15 tiles to where the Wild Gooseberry Bush (5/6 left) was, at (-322, 443). " +
+      (now ? "The tile now holds an Empty Wild Gooseberry Bush." : "There is no object there now."));
+  }
+});
+
 test("a cued walk checks the same tile when the act window opens, even if someone has picked fruit since the decision", async () => {
   for (const [id, available] of [[berryBush(4), true], [gd.idByName("Empty Wild Gooseberry Bush")!, false], [gd.idByName("Wild Onion")!, false], [0, false]] as const) {
     const R = audrie({ target: "Wild Gooseberry Bush (5/6 left) 15 south-west" });

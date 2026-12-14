@@ -660,6 +660,8 @@ export class Agent implements TurnAgent<TurnPlan> {
   private traceReached: string | null = null;
   /** TRACE_FORMAT: the person a go by name walks to (checked at arrival: they may have walked on) */
   private traceReachedId: number | null = null;
+  /** A currently visible object the walk resolved to, distinct from a remembered place. */
+  private traceReachedObject: number | null = null;
   /** TRACE_FORMAT: who the naming phrase just said named, for its result */
   private traceNamed: number[] | null = null;
   /** TRACE_FORMAT: her babies whose present hungry spell has already pulled her out of a wait or a think (once per spell) */
@@ -2400,9 +2402,14 @@ export class Agent implements TurnAgent<TurnPlan> {
       this.traceReached = go ? what : null;
       this.traceReachedId = go ? personId : null;
     };
+    const aimAt = (thing: typeof things[number]) => {
+      reach(`the ${thing.name}`);
+      this.traceReachedObject = go ? thing.id : null;
+      return set(thing.x, thing.y);
+    };
     // 1. the nearest thing in view with exactly that name
     const exact = things.find((t) => nameMatch(q, t.name) === 2);
-    if (exact) return reach(`the ${exact.name}`), set(exact.x, exact.y);
+    if (exact) return aimAt(exact);
     // 2. go: a person in view by the name she knows them by (never by a flower word: a thing of that name comes first)
     if (go) {
       const key = (x: string) => x.trim().replace(/\s+/g, " ").toUpperCase();
@@ -2419,7 +2426,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     }
     // 3. the nearest thing whose name holds the words, if they fit things of one name only
     const ch = chooseThing(q, things);
-    if (ch.kind === "one") return reach(`the ${ch.thing.name}`), set(ch.thing.x, ch.thing.y);
+    if (ch.kind === "one") return aimAt(ch.thing);
     if (ch.kind === "several") return `nothing happened ("${q}" could be ${ch.things.slice(0, 4).map((t) => `${t.name} ${thingWhere(pos, [t.x, t.y])}`).join(" or ")}; use the full name)`;
     // 4. a thing she has seen: go walks there; use and drop say where it was
     const mem = this.trace!.mem;
@@ -2508,8 +2515,10 @@ export class Agent implements TurnAgent<TurnPlan> {
             return `nothing happened (the ${this.gd.name(id)} you were shown at (${x}, ${y}) no longer offers that food there)`;
           }
           if (cuedWalk.kind === "remembered") this.traceReached = `where you saw ${withArticle(this.gd.name(id))}`;
-          else if (current !== undefined) this.traceReached = `the ${this.gd.name(current)}`;
-          else return `nothing happened (your map can no longer confirm the ${this.gd.name(id)} at (${x}, ${y}))`;
+          else if (current !== undefined) {
+            this.traceReached = `the ${this.gd.name(current)}`;
+            this.traceReachedObject = current;
+          } else return `nothing happened (your map can no longer confirm the ${this.gd.name(id)} at (${x}, ${y}))`;
           a.x = x;
           a.y = y;
           return null;
@@ -2892,6 +2901,21 @@ export class Agent implements TurnAgent<TurnPlan> {
             reached = `where ${reached} was`;
           }
         }
+        // Only check the tile actually reached. Unknown cells are not evidence of an empty tile.
+        if (reached && this.traceReachedObject != null && me && !carrier && action.type === "go" && result.startsWith("arrived")) {
+          const [x, y] = this.world!.posOf(me);
+          if (x !== action.x || y !== action.y || !this.world!.cell(x, y)) {
+            reached = `where you saw ${reached}`;
+          } else {
+            const now = thingsAround(vc, 0)[0];
+            if (now && (this.gd.base(now.id) === this.gd.base(this.traceReachedObject) || reached === `the ${now.name}`)) {
+              reached = `the ${now.name}`; // e.g. the same bush with fewer berries
+            } else {
+              reached = `where ${reached} was`;
+              reachedNow = now ? `The tile now holds ${withArticle(now.name)}.` : "There is no object there now.";
+            }
+          }
+        }
         this.traceStep = {
           action, from: before.from, to: me ? this.world!.posOf(me) : null, heldBefore: before.heldBefore, pronoun: baby ? (baby.female === false ? "he" : "she") : null, targetName: at > 0 ? this.gd.name(at) : action.target ?? null,
           carriedBy: carrier ? shortRef(vc, carrier.id) : null, reached, reachedNow,
@@ -2902,6 +2926,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         };
         this.traceReached = null;
         this.traceReachedId = null;
+        this.traceReachedObject = null;
         this.traceNamed = null;
       }
       const native = this.traceNative;
