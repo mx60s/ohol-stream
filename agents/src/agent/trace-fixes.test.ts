@@ -69,6 +69,42 @@ test("a mother is told when her baby becomes hungry, again every few rounds with
   assert.deepEqual(babyLines(c, told, { heard: [], seen: [], round: 10 }).lines, ["Your baby LENA III is crying with hunger, 3 tiles east. You cannot nurse her. Once she is on the ground, give her food or let a nursing woman pick her up."]);
 });
 
+test("her baby's first hunger alert during the pickup walk does not stop her from picking up that child", async () => {
+  const R = lena([call("pick_up_baby", { person: "my baby" }), call("look")], {
+    players: [{ id: 1, x: 0, y: 0, age: 23, held: 0, female: true }, { id: 3, x: 3, y: 0, age: 1, held: 0, female: true, motherId: 1 }],
+    names: [[1, "LENA KRETZSCHMER"]], tiles: [],
+    hooks: { foodOf: (id: number) => id === 3 ? { food: 2, cap: 5 } : null },
+  });
+  const w = R.game.world;
+  const stops: (string | null)[] = [];
+  R.A.body.interrupt = () => R.A.urgentSinceActionStart();
+  R.A.body.onWalk = () => {
+    // The observation already reports hunger. The first server update during the walk raises the keyed alert.
+    R.A.cryCheck(w, w.self);
+    stops.push(R.A.body.interruptReason());
+  };
+  await R.until(() => R.calls.length >= 2);
+  assert.match(body(R, 0), /crying with hunger, 3 tiles east/);
+  assert.deepEqual(stops, [null]);
+  assert.equal(w.self!.held.id, -3);
+});
+
+test("a sibling's cry or other urgent news still stops the pickup walk and a failed pickup leaves the child's alert pending", async () => {
+  for (const key of ["cry:30", "danger:wolf"]) {
+    const R = lena([], { hooks: { foodOf: (id: number) => id === 3 ? { food: 1, cap: 5 } : null } });
+    const w = R.game.world;
+    R.A.startAction();
+    R.A.body.pickUpBaby = async (id: number) => {
+      R.A.cryCheck(w, w.self);
+      R.agent.noteSalient({ key, reason: "other news", urgent: true, t: Date.now() });
+      return `couldn't reach ${id}: ${R.A.urgentSinceActionStart()}`;
+    };
+    assert.equal(await R.A.execute({ type: "pick_up_baby", who: "LENA III" }), "couldn't reach 3: other news");
+    assert.equal(R.A.pending[0].key, "cry:3");
+    assert.match(R.A.urgentSinceActionStart(), /crying with hunger/);
+  }
+});
+
 test("any sound a hungry baby makes is told as hungry crying, not quoted; other adults get a shorter line", () => {
   const food: Record<number, number> = { 3: 1, 5: 2 };
   const R = lena([], {

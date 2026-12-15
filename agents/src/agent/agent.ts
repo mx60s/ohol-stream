@@ -3915,7 +3915,17 @@ export class Agent implements TurnAgent<TurnPlan> {
           return await b.undress(Number(a.slot ?? 1));
         case "pick_up_baby": {
           const who = this.targetPerson(a, hasXY, x, y);
-          return typeof who === "string" ? who : await b.pickUpBaby(who);
+          if (typeof who === "string") return who;
+          // The pickup already answers this child's cry. Don't let it stop the walk, but keep it queued if pickup fails.
+          const key = `cry:${who}`;
+          const known = this.knownAtStart;
+          if (!this.cfg.traceFormat || known.has(key)) return await b.pickUpBaby(who);
+          known.set(key, null);
+          try {
+            return await b.pickUpBaby(who);
+          } finally {
+            known.delete(key);
+          }
         }
         case "give": {
           const who = this.targetPerson(a, hasXY, x, y);
