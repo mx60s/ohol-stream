@@ -17,7 +17,7 @@ import { ThinkGate } from "./thinkturn.ts";
 import { LlmHttpError, type ChatMessage, type ChatOptions, type Llm } from "./llm.ts";
 import type { EventLog } from "../events.ts";
 import { callText, commitTurn, cutWindow, emptyTrace, parseTraceReply, readTrace, spacedJson, traceAction, traceMessages, traceRequest, traceResponseFormat, traceTools, TRACE_SYSTEM, yearsText } from "./trace.ts";
-import { chooseThing, compass, nameMatch, rememberedPlace, NOTICE, refusal, resultText, thingWhere, personWhere, type Thing } from "./traceview.ts";
+import { chooseThing, compass, lookText, nameMatch, rememberedPlace, NOTICE, refusal, resultText, thingWhere, personWhere, type Thing } from "./traceview.ts";
 import { call, sleep, traceCfg, traceRig, type TraceRig } from "./trace-rig.ts";
 
 const gd = new GameData();
@@ -585,6 +585,71 @@ test("a scripted life: the opening, each result, the closing line on every messa
   assert.equal(R.agent.goal, "Make a Stone Hatchet.");
   assert.deepEqual(R.agent.kept.texts, ["Bare hands get the branch from a Maple Tree."]);
   assert.ok(R.events.some((e) => e.kind === "action" && e.text.startsWith('pick_up_baby "LENA III" -> picked up ')));
+});
+
+test("a baby's look shows the scene at her next decision, even after ten idle turns", async () => {
+  const R = traceRig({ gd, players: [
+    { id: 1, x: 0, y: 0, age: 0.5, held: 0, female: true, motherId: 2 },
+    { id: 2, x: -2, y: -12, age: 28, held: 0, female: true },
+  ], decisions: [call("look"), call("wait", { turns: 1 })], food: 4 });
+  const w = R.game.world;
+  const mother = w.players.get(2)!;
+  mother.name = "HARUKA YOSHITAKE";
+  w.names.set(2, mother.name);
+  R.A.acq.sync(w);
+  const apply = R.A.applyTrace.bind(R.agent);
+  R.A.applyTrace = async (d: unknown) => {
+    await apply(d);
+    if (R.calls.length !== 1) return;
+    R.A.trace = readTrace(JSON.parse(JSON.stringify(R.A.trace)));
+    mother.x = -7;
+    mother.y = -15;
+    w.food = 3;
+    w.handle({ type: "MX", changes: [{ x: 2, y: 0, floor: 0, obj: { id: gd.idByName("Stone")!, contained: [] }, responsibleId: -1 }] });
+  };
+  await R.until(() => R.calls.length >= 2, 12_000);
+  assert.deepEqual(R.calls.map(r => r.turn), [1, 11], "looking did not wake her early or add another model call");
+  assert.match(body(R, 0), /HARUKA .*12 tiles south/);
+  assert.match(body(R, 1), /People: nobody in view\.\nClose by: Stone 2 east\./);
+  assert.match(body(R, 1), /Hands: empty\. Food: 3 of/);
+  assert.doesNotMatch(body(R, 1), /HARUKA|Now in view|You looked around/);
+  const go = { type: "go", target: "HARUKA" };
+  assert.equal(R.A.traceTarget(go, "go"), null);
+  assert.deepEqual(go, { type: "go", target: "HARUKA", x: -2, y: -12 }, "only her last visible position is known");
+  assert.match(R.A.traceReached, /last saw HARUKA/);
+});
+
+test("a saved pending look refreshes on retry, but a refused or interrupted look never supplies a scene", () => {
+  const R = traceRig({ gd, players: [
+    { id: 1, x: 0, y: 0, age: 20, held: 0, female: true },
+    { id: 2, x: 1, y: 0, age: 24, held: 0, female: true },
+  ], decisions: [] });
+  const w = R.game.world;
+  const draft = () => R.A.traceDraft(w, [], null);
+  const opening = draft();
+  R.A.traceCommit(opening, { thought: "I will look.", name: "look", args: {} });
+  // Older saves stored the whole look at execution time.
+  const old = lookText(R.A.viewCtx(w));
+  R.A.trace.results = [old];
+  R.A.trace = readTrace(JSON.parse(JSON.stringify(R.A.trace)));
+  w.players.get(2)!.x = 4;
+  assert.match(draft().text, /People: .*4 tiles east/);
+  assert.deepEqual(R.A.trace.results, [old], "drafting alone does not consume or rewrite pending results");
+  w.players.get(2)!.x = -3;
+  const retry = draft();
+  assert.match(retry.text, /People: .*3 tiles west/);
+  assert.doesNotMatch(retry.text, /Now in view|4 tiles east/);
+  for (const message of ["Nothing happened: play was interrupted before your action ran.", "Nothing happened: your repeated action was skipped."]) {
+    R.A.trace.results = [message];
+    const text = draft().text;
+    assert.ok(text.startsWith(message));
+    assert.doesNotMatch(text, /People:|Close by:/);
+  }
+  R.A.trace.results = [old];
+  R.A.traceCommit(retry, { thought: "I will wait.", name: "wait", args: {} });
+  assert.equal(R.A.trace.turns[0].world, retry.text);
+  assert.deepEqual(R.A.trace.results, []);
+  assert.doesNotMatch(draft().text, /People:|Close by:/);
 });
 
 test("what is new in view is told once: what she walks to, what arrives, what others put down; speech and her children under Meanwhile", async () => {

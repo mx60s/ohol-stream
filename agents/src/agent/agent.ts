@@ -64,6 +64,8 @@ const PENDING_MAX = 12;
 export const TRACE_NUDGE_MIN_TURNS = 10;
 /** TRACE_FORMAT: rounds between two pointers to recall after a use that did nothing */
 export const RECALL_POINTER_EVERY = 5;
+/** Persist a completed look until the next decision, which may be many rounds later for infants. */
+const TRACE_PENDING_LOOK = "You looked around.";
 /** steps whose try-that-did-nothing others nearby see (go, say, search, wait, remember and the craft macro are not) */
 const TRACE_PHYSICAL = new Set(["go", "use", "drop", "give", "pick_up_baby", "eat", "jump"]);
 const RELAYED_TRIES = new Set(["use", "pick_up", "drop", "swap", "take_out", "give", "feed", "use_on_person"]);
@@ -1979,13 +1981,21 @@ export class Agent implements TurnAgent<TurnPlan> {
       if (years) L.push(years, "");
       L.push(identityText(c), ...(goalLine ? [goalLine] : []), lookText(c));
     }
+    // A successful look describes the same instant as food, timers and name resolution.
+    // Older saves kept the fully rendered scene. Leave interrupted and suppressed calls alone,
+    // and don't consume the pending result until the model answers.
+    const last = tr.turns.at(-1);
+    const look = last?.name.toLowerCase() === "look" && last.world == null
+      ? tr.results.findIndex(text => text === TRACE_PENDING_LOOK || (text.startsWith("You are at (") && text.includes("\nPeople: ") && text.includes("\nClose by: ")))
+      : -1;
+    const results = look < 0 ? tr.results : tr.results.map((text, i) => i === look ? lookText(c) : text);
     // a line the harness keeps for her recall says so ("You will remember this.")
-    L.push(...keptMarked(tr.results, notices, mem.speech));
-    const letters = speechLetters(tr.results);
-    const nv = first ? { text: null, kinds: kindsInView(c) } : newInView(c, mem.view, mem.kinds);
+    L.push(...keptMarked(results, notices, mem.speech));
+    const letters = speechLetters(results);
+    const nv = first || look >= 0 ? { text: null, kinds: kindsInView(c) } : newInView(c, mem.view, mem.kinds);
     if (nv.text) L.push(nv.text);
     const babies = babyLines(c, mem, { heard, seen, round: this.round() });
-    const mw = meanwhileText(c, { heard, seen: first ? [] : seen, alerts, othersActions: !!this.cfg.traceOthersActions, skip: due.skip, babies, told: tr.results.join("\n") });
+    const mw = meanwhileText(c, { heard, seen: first ? [] : seen, alerts, othersActions: !!this.cfg.traceOthersActions, skip: due.skip, babies, told: results.join("\n") });
     if (mw) L.push(mw);
     const craft = this.craftingScene(c);
     if (craft) L.push(craft);
@@ -2486,10 +2496,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     }
     switch (a.type) {
       case "look":
-        this.traceNative = lookText(c);
-        // the look showed everything: nothing in view now is new at her next message
-        tr.mem.view = viewKeys(c);
-        tr.mem.kinds = [...new Set([...tr.mem.kinds, ...kindsInView(c)])].slice(-400);
+        this.traceNative = TRACE_PENDING_LOOK;
         return "looked around";
       case "recall": {
         notePlaces(c, tr.mem.places, tr.mem.people);
