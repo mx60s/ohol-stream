@@ -527,6 +527,50 @@ test("trace repeat guard permits a look from a carried baby's new tile and start
   assert.match(body(off, 5), /You are at/);
 });
 
+test("a starving infant can send the fourth F that the hunger notice asks for", async () => {
+  const R = traceRig({ gd, players: [
+    { id: 1, x: 0, y: 0, age: 0, held: 0, female: true, motherId: 2 },
+    { id: 2, x: 2, y: 0, age: 25, held: 0, female: true },
+  ], food: 2, decisions: [...Array(4).fill(call("say", { text: "F" })), call("wait", { turns: 1 })],
+    over: { traceRepeatGuard: true, babyCryWhenNursed: false } });
+  const apply = R.A.applyTrace.bind(R.agent);
+  R.A.applyTrace = async (d: unknown) => {
+    await apply(d);
+    const w = R.game.world;
+    w.foodCapacity = R.calls.length < 2 ? 4 : 5;
+    if (R.calls.length === 2) w.food = 1;
+    if (R.calls.length === 3) w.food = 0;
+  };
+  await R.until(() => R.calls.length >= 5, 30_000);
+  assert.match(body(R, 3), /You are starving: 0 of 5\. Use say with "F"/);
+  assert.equal(R.game.sent.filter(s => s === "SAY 0 0 F").length, 4);
+  assert.match(body(R, 4), /You said "F" again/);
+  assert.ok(!R.events.some(e => e.data?.repeatSuppressed));
+});
+
+test("the repeat exception is only for a bare F from a hungry baby who is not nursing", async () => {
+  const fourth = async (age: number, food: number, text: string, carrier?: "nurse" | "other") => {
+    const R = traceRig({ gd, players: [
+      { id: 1, x: 0, y: 0, age, held: 0, female: true, motherId: 2 },
+      { id: 2, x: 0, y: 0, age: 25, held: carrier ? -1 : 0, female: carrier !== "other" },
+    ], food, decisions: [], over: { traceRepeatGuard: true } });
+    const turn = { name: "say", args: { text }, thought: "", world: null, snap: null };
+    R.agent.trace!.turns.push(turn);
+    R.agent.trace!.repeatGuard = { key: traceCallKey(turn), count: 3, stage: age < 3 ? 0 : 3, listeners: [2] };
+    let dispatched = false;
+    R.A.runSteps = async () => { dispatched = true; return false; };
+    await R.A.applyTrace({ kind: "reply", reply: { action: { type: "say", text } }, obsBuiltAt: Date.now() });
+    assert.equal(R.events.some(e => e.data?.repeatSuppressed), !dispatched);
+    return dispatched;
+  };
+  assert.equal(await fourth(2.99, 2, "f"), true);
+  assert.equal(await fourth(1, 1, "F", "other"), true);
+  assert.equal(await fourth(1, 1, "F", "nurse"), false);
+  assert.equal(await fourth(1, 3, "F"), false);
+  assert.equal(await fourth(3, 0, "F"), false);
+  for (const text of ["M", "FF", "F!"]) assert.equal(await fourth(2, 0, text), false, text);
+});
+
 test("trace repeat guard allows a new listener to hear the same words, then counts uneventful rebroadcasts", async () => {
   const R = lena([...Array(7).fill(call("say", { text: "Hello" })), call("wait")], { traceRepeatGuard: true });
   R.game.world.players.get(4)!.x = 30;

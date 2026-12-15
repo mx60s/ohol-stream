@@ -7,7 +7,7 @@ import { World, GraveBook, EMOTE_WORDS, homesickNotice, type FoodSighting, type 
 import { Body, foodAtSighting, rememberedFoodHint, sayLimit } from "../game/body.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
 import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
-import { fedSecondsLeft, nurses, trackBabyCare } from "./babycare.ts";
+import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
 import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError, Llm, LlmDeadlineError, LlmHttpError, LlmStreamError, llmLogFields, type ChatMessage, type ChatOptions, type LlmResult } from "./llm.ts";
@@ -2302,7 +2302,11 @@ export class Agent implements TurnAgent<TurnPlan> {
               d.consumed?.some((s) => s.addressed && /said your name|spoke to you/.test(s.reason))) guard.count = 0;
           guard.listeners = listeners;
         }
-        if (guard.count >= 3) {
+        // An infant can still need help after three cries to the same listeners.
+        // Only the notice's bare F bypasses this guard while nursing is needed.
+        const hungerCry = stage === 0 && action?.type === "say" && action.text?.toUpperCase() === "F" &&
+          w?.self && w.foodCapacity > 0 && w.food <= BABY_FEEDING_LEVEL && !nurses(w, w.carrierOf(w.self));
+        if (guard.count >= 3 && !hungerCry) {
           guard.count++;
           this.lastAction = reply.action ? describeAction(reply.action) : call.name;
           // A skipped choice still counts toward the configured reflection prompt.

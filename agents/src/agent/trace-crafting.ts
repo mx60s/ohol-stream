@@ -87,17 +87,18 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): st
     const timer = decayTimer(gd, id, since, now, clock);
     if (!timer) return;
     const base = gd.base(id);
-    const leftMs = parts ? realMs(gd.transition(-1, id)!.autoDecaySeconds, clock) - Math.max(0, now - since.t) : 0;
+    const leftMs = realMs(gd.transition(-1, id)!.autoDecaySeconds, clock) - Math.max(0, now - since.t);
     timers.push({ base, forRecipe: parts?.has(base) ?? false, leftMs, text: `${where} ${timer}.` });
   }
   if (held > 0 && !gd.condition(held)) addTimer(held, `${gd.name(held)} in your hands`, w.heldSince);
+  const heldTimer = timers[0];
   for (const t of things) {
-    if (!parts && timers.length >= MAX_TIMERS) break;
     addTimer(t.id, `${t.name} at (${t.x}, ${t.y})`, w.sinceAt(t.x, t.y));
   }
-  // A short-lived ingredient can be across the screen while the two nearest objects are unrelated.
-  // Stable ties retain the held item, then the nearest things in the current view.
-  timers.sort((a, b) => Number(b.forRecipe) - Number(a.forRecipe) || (a.forRecipe ? a.leftMs - b.leftMs : 0));
+  // Recipe materials have priority, then a held timer. Rank the whole view before
+  // truncating so a short-lived item farther away still appears. Stable ties keep nearest first.
+  const priority = (t: typeof timers[number]) => t.forRecipe ? 2 : t === heldTimer ? 1 : 0;
+  timers.sort((a, b) => priority(b) - priority(a) || a.leftMs - b.leftMs);
   const shown = timers.slice(0, MAX_TIMERS);
   // Keep the first recipe timer. A duplicate can yield its slot to a different item changing sooner.
   if (shown[0]?.forRecipe && shown[1]?.base === shown[0].base) {

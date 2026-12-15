@@ -94,7 +94,8 @@ test("the two shortest-lived recipe materials remain visible among unrelated clo
   assert.doesNotMatch(withRecipe, /Unripe Wheat at|Fresh Grave at|Leaf in your hands/);
   const noRecipe = traceCraftingScene(c);
   assert.match(noRecipe, /Leaf in your hands/);
-  assert.match(noRecipe, /Unripe Wheat at/);
+  assert.match(noRecipe, /^Burning Tinder at \(5, 0\)/m);
+  assert.doesNotMatch(noRecipe, /^Unripe Wheat at|^Fresh Grave at/m);
 });
 
 function remaining(c: ViewCtx, x: number, seconds: number, exact = true) {
@@ -131,9 +132,9 @@ test("only a strictly earlier live timer can displace a duplicate ingredient, ne
   assert.match(second(), /^Burning Tinder at \(3, 0\)/);
   remaining(c, 3, 0);
   assert.match(second(), /^Burning Tinder at \(4, 0\)/);
-  // The same pair keeps its normal nearest-first order without a matching recipe.
+  // Without matching ingredients, a shorter unrelated timer wins over the second Leaf.
   for (const other of [undefined, search(gd, "Rope")]) {
-    assert.match(traceCraftingScene(c, other).split("\n").at(-1)!, /^Leaf at \(2, 0\)/);
+    assert.match(traceCraftingScene(c, other).split("\n").at(-1)!, /^Burning Tinder at \(4, 0\)/);
   }
 });
 
@@ -143,4 +144,20 @@ test("two distinct recipe items still outrank a shorter visible timer", () => {
   assert.match(help, /^Ember Shaft at/m);
   assert.match(help, /^Leaf at/m);
   assert.doesNotMatch(help, /^Smoldering Tinder at/m);
+});
+
+test("the two earliest visible changes win regardless of distance or tile insertion order", () => {
+  const tiles: [number, number, string][] = [[1, 0, "Leaf"], [2, 0, "Leaf"], [3, 0, "Leaf"]];
+  for (const order of [tiles, [...tiles].reverse()]) {
+    const { c } = scene(0, order);
+    for (const [first, second, last] of [[3, 2, 1], [1, 3, 2], [2, 1, 3]]) {
+      remaining(c, first, 3);
+      remaining(c, second, 7, false);
+      remaining(c, last, 80);
+      assert.deepEqual(traceCraftingScene(c).split("\n").filter(line => line.startsWith("Leaf at ")), [
+        `Leaf at (${first}, 0) gone in 1 turn.`,
+        `Leaf at (${second}, 0) gone within 3 turns.`,
+      ]);
+    }
+  }
 });
