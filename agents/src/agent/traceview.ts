@@ -7,12 +7,12 @@ import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
 import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
 import { handFood, sayLimit } from "../game/body.ts";
 import { repeatsIngredient, walkBack, search, type SearchResult } from "../game/search.ts";
-import { BIOMES, conditionLine, thingName, THINKING_MARK } from "./observe.ts";
+import { BIOMES, conditionLine, thingName, THINKING_MARK, timedDecay } from "./observe.ts";
 import { heatWord, personAge } from "./compact.ts";
 import { sexWord, type PeopleView } from "./people.ts";
 import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses } from "./babycare.ts";
 import { isHungryBabyCry } from "./salience.ts";
-import { turnsTextWall, type TurnClock } from "./turns.ts";
+import { gameSecondsFor, turnsTextWall, type TurnClock } from "./turns.ts";
 import { MAX_PEOPLE, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
 import type { Action } from "./reply.ts";
@@ -81,6 +81,8 @@ export interface ViewCtx {
   gd: GameData;
   pv: PeopleView;
   clock: TurnClock;
+  /** Server game seconds, stable across reconnects and clock speed changes. */
+  gameS?: number;
   flowerOf?: (id: number) => string | null;
   thinking?: (id: number) => boolean;
   resultHints?: boolean;
@@ -791,7 +793,7 @@ export function nearbyNames(pos: Pos, things: readonly Thing[], n = 6): string {
 // --- what she has seen (for recall and for walking to places out of view)
 
 /** per thing name: its object id and the places she has seen one, latest first */
-export type Places = Record<string, { id: number; at: Pos[] }>;
+export type Places = Record<string, { id: number; at: Pos[]; until?: Record<string, number> }>;
 /** per person she has seen: the name she knows them by (null: none) and where she last saw them */
 export type PeopleSeen = Record<string, { name: string | null; x: number; y: number }>;
 
@@ -805,7 +807,11 @@ export function notePlaces(c: ViewCtx, places: Places, people: PeopleSeen): void
   const pos = c.w.posOf(me);
   // remembered things on tiles she can see now: gone or changed ones are dropped
   for (const [name, p] of Object.entries(places)) {
-    p.at = p.at.filter(([x, y]) => dist(pos, [x, y]) > VIEW_RADIUS || c.gd.name(c.w.objAt(x, y).id) === name);
+    p.at = p.at.filter(([x, y]) => {
+      if (dist(pos, [x, y]) > VIEW_RADIUS || c.gd.name(c.w.objAt(x, y).id) === name) return true;
+      if (p.until) delete p.until[`${x},${y}`];
+      return false;
+    });
     if (!p.at.length) delete places[name];
   }
   for (const t of thingsAround(c)) {
@@ -815,7 +821,19 @@ export function notePlaces(c: ViewCtx, places: Places, people: PeopleSeen): void
     const i = p.at.findIndex(([x, y]) => x === t.x && y === t.y);
     if (i >= 0) p.at.splice(i, 1);
     p.at.unshift([t.x, t.y]);
-    if (p.at.length > PLACES_PER_NAME) p.at.length = PLACES_PER_NAME;
+    if (p.at.length > PLACES_PER_NAME) {
+      const removed = p.at.pop()!;
+      if (p.until) delete p.until[String(removed)];
+    }
+    // Snapshot the estimate while in view. Never consult unseen map updates.
+    const decay = timedDecay(c.gd, t.id);
+    // A plant changing growth stages can still be harvested there. Warn only
+    // when the transition actually removes the object from its tile.
+    const since = decay?.newTarget === 0 && c.w.sinceAt(t.x, t.y);
+    if (since && c.gameS != null) {
+      const elapsed = gameSecondsFor(Math.max(0, c.w.now() - since.t), c.clock);
+      (p.until ??= {})[String(p.at[0])] = c.gameS + decay.autoDecaySeconds - elapsed;
+    } else if (p.until) delete p.until[String(p.at[0])];
   }
   const names = Object.keys(places);
   for (const k of names.slice(0, Math.max(0, names.length - PLACES_NAMES))) delete places[k];
@@ -825,13 +843,31 @@ export function notePlaces(c: ViewCtx, places: Places, people: PeopleSeen): void
   }
 }
 
-/** the nearest remembered place of a thing this name means (exact names first), or null */
-export function rememberedPlace(query: string, places: Places, pos: Pos): { name: string; at: Pos } | null {
+type Place = { name: string; at: Pos; stale: boolean };
+
+/** Prefer a sighting still within its estimated lifetime. Direct sight always wins over a timer. */
+function comparePlaces(pos: Pos, a: Place, b: Place): number {
+  return Number(a.stale) - Number(b.stale) || dist(pos, a.at) - dist(pos, b.at);
+}
+
+function nearestPlace(name: string, p: Places[string], pos: Pos, gameS?: number): Place | null {
+  let best: Place | null = null;
+  for (const at of p.at) {
+    const until = p.until?.[String(at)];
+    const stale = until != null && gameS != null && gameS >= until && dist(pos, at) > VIEW_RADIUS;
+    const next = { name, at, stale };
+    if (!best || comparePlaces(pos, next, best) < 0) best = next;
+  }
+  return best;
+}
+
+export function rememberedPlace(query: string, places: Places, pos: Pos, gameS?: number): Place | null {
   for (const level of [2, 1] as const) {
-    let best: { name: string; at: Pos } | null = null;
+    let best: Place | null = null;
     for (const [name, p] of Object.entries(places)) {
       if (nameMatch(query, name) !== level) continue;
-      for (const at of p.at) if (!best || dist(pos, at) < dist(pos, best.at)) best = { name, at };
+      const next = nearestPlace(name, p, pos, gameS);
+      if (next && (!best || comparePlaces(pos, next, best) < 0)) best = next;
     }
     if (best) return best;
   }
@@ -1392,12 +1428,14 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const kind = fireLocation ? "warmth" : placeWord ? KIND_WORDS[placeWord] : undefined;
   if (kind) {
     const k = PLACE_KINDS[kind];
-    const found: { name: string; at: Pos }[] = [];
-    for (const [name, p] of Object.entries(c.places)) if (k.test(c.gd, p.id)) for (const at of p.at) found.push({ name, at });
-    found.sort((x, y) => dist(pos, x.at) - dist(pos, y.at));
-    const seen = new Set<string>();
-    const near = found.filter((f) => (seen.has(f.name) ? false : (seen.add(f.name), true))).slice(0, 6);
-    L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
+    const found: Place[] = [];
+    for (const [name, p] of Object.entries(c.places)) if (k.test(c.gd, p.id)) {
+      const place = nearestPlace(name, p, pos, c.gameS);
+      if (place) found.push(place);
+    }
+    found.sort((x, y) => comparePlaces(pos, x, y));
+    const near = found.slice(0, 6);
+    L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
     if (!fireLocation || where) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
   }
   // a thing
@@ -1407,8 +1445,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   if (garments.length) L.push(`Things you can wear include ${garments.join(", ")}. Recall a name for its recipe.`);
   const r = garments.length ? search(c.gd, garments[0]) : recipeSearch(c.gd, t, wordsForRecipe);
   if (r.kind === "none") {
-    const place = rememberedPlace(t, c.places, pos);
-    if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}.`);
+    const place = rememberedPlace(t, c.places, pos, c.gameS);
+    if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}${place.stale ? " (may be gone)" : ""}.`);
     else L.push(`You know nothing called "${t}": no person you have met, no kind of place, and no thing.`);
     if (notesPart) L.push(notesPart);
     return L.join("\n");
@@ -1447,9 +1485,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const locations: string[] = [];
   for (const n of parts) {
     const p = c.places[n];
-    if (!p?.at.length) continue;
-    const nearest = [...p.at].sort((x, y) => dist(pos, x) - dist(pos, y))[0];
-    locations.push(`${shownName(n)} at (${nearest[0]}, ${nearest[1]})`);
+    const nearest = p && nearestPlace(n, p, pos, c.gameS);
+    if (!nearest) continue;
+    const { at, stale } = nearest;
+    locations.push(`${shownName(n)} at (${at[0]}, ${at[1]})${stale ? " (may be gone)" : ""}`);
     if (locations.length >= 10) break;
   }
   if (locations.length) L.push(`Where you have seen ${r.kind === "steps" ? "the parts" : "one"}: ${locations.join(". ")}.`);

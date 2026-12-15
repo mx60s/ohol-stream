@@ -1900,7 +1900,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** the character's world as the trace layer's view functions take it */
   private viewCtx(world: World): ViewCtx {
-    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf };
+    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, gameS: this.gameTimeNow(), flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf };
   }
 
   /** "Your earlier years:" for the opening (the blocks the page would show) or for recall (all of them) */
@@ -2430,12 +2430,15 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (ch.kind === "several") return `nothing happened ("${q}" could be ${ch.things.slice(0, 4).map((t) => `${t.name} ${thingWhere(pos, [t.x, t.y])}`).join(" or ")}; use the full name)`;
     // 4. a thing she has seen: go walks there; use and drop say where it was
     const mem = this.trace!.mem;
-    const place = rememberedPlace(q, mem.places, pos);
-    if (place && go) return reach(`where you saw ${/^[aeiou]/i.test(place.name) ? "an" : "a"} ${place.name}`), set(place.at[0], place.at[1]);
+    const place = rememberedPlace(q, mem.places, pos, c.gameS);
+    if (place && go) return reach(`where you saw ${/^[aeiou]/i.test(place.name) ? "an" : "a"} ${place.name}${place.stale ? " (it may be gone)" : ""}`), set(place.at[0], place.at[1]);
     // The target search excludes the item in hand. Do not deny seeing that very item.
     const held = me.held.id > 0 ? this.gd.name(me.held.id) : "";
     const carried = held && nameMatch(q, held) === 2 ? `; you are holding the ${held}` : "";
-    if (place) return `nothing happened (no ${place.name} is in view${carried ? " on the ground" : ""}${carried}; you last saw one ${placeWhere(pos, place.at)}; walk there with go)`;
+    if (place) {
+      const advice = place.stale ? ", but its timer has run out and it may be gone" : "; walk there with go";
+      return `nothing happened (no ${place.name} is in view${carried ? " on the ground" : ""}${carried}; you last saw one ${placeWhere(pos, place.at)}${advice})`;
+    }
     if (go) {
       // 5. a person in view by any other words (a flower, a description), 6. the place she last saw someone she knows
       const who = this.targetPerson({ type: "go", who: q }, false, 0, 0);

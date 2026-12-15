@@ -712,6 +712,14 @@ function resourceLines(w: World, gd: GameData, pos: [number, number], food: Food
   return out;
 }
 
+// Use the same set of visible countdowns for observations and remembered places.
+export function timedDecay(gd: GameData, id: number) {
+  const t = id > 0 ? gd.transition(-1, id) : undefined;
+  if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S) || t.move !== 0) return null;
+  if (t.newTarget > 0 && gd.name(t.newTarget) === gd.name(id)) return null;
+  return t;
+}
+
 /**
  * "becomes Hot Coals in about 7 turns" / "gone within 15 turns" for something
  * that changes on its own within TIMER_MAX_S game seconds (fire, coals,
@@ -723,9 +731,8 @@ function resourceLines(w: World, gd: GameData, pos: [number, number], food: Food
  * Moving animals and things that only cycle into themselves get no timer.
  */
 export function decayTimer(gd: GameData, id: number, since: Since, now: number, clock: TurnClock): string | null {
-  const t = id > 0 ? gd.transition(-1, id) : undefined;
-  if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S) || t.move !== 0) return null;
-  if (t.newTarget > 0 && gd.name(t.newTarget) === gd.name(id)) return null;
+  const t = timedDecay(gd, id);
+  if (!t) return null;
   // A client can lose track of the age of a moved item. Once the estimate
   // expires, a still-visible item is no longer evidence of an imminent change.
   const leftMs = realMs(t.autoDecaySeconds, clock) - Math.max(0, now - since.t);
