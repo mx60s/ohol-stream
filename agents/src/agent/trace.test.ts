@@ -71,7 +71,8 @@ test("the request: tools, tool_choice none, one call, and a structural tag that 
   assert.deepEqual(f.elements[0], { type: "regex", pattern: "([^<\\n]{1,300}\\n)?" });
   const tags = f.elements[1];
   assert.deepEqual([tags.type, tags.at_least_one, tags.stop_after_first, tags.tags.length], ["tags_with_separator", true, true, 14]);
-  assert.deepEqual(tags.tags[6], { type: "tag", begin: '<tool_call>\n{"name": "use", "arguments": ', content: { type: "json_schema", json_schema: tools[6].function.parameters }, end: "}\n</tool_call>" });
+  assert.equal(tags.tags[6].begin, '<tool_call>\n{"name": "use", "arguments": ');
+  assert.equal(tags.tags[6].end, "}\n</tool_call>");
   assert.deepEqual(traceResponseFormat(tools), req.response_format);
   assert.equal(traceRequest(tools, { toolChoice: "auto", thought: "text" }).tool_choice, "auto");
   // the fallback: the server's own guarantee, the thought as the first argument of every tool
@@ -87,6 +88,31 @@ test("the request: tools, tool_choice none, one call, and a structural tag that 
 });
 
 // --- the reply
+
+test("only go and use require a target or a complete coordinate pair during structural-tag generation", () => {
+  for (const age of [0, 5, 23]) {
+    const tools = traceTools({ age, thinkTurns: 6 });
+    const original = structuredClone(tools);
+    const req = traceResponseFormat(tools, true, undefined, true) as any;
+    const tags = req.format.elements[1].tags;
+    assert.deepEqual(tools, original, "the template and cached prompt stay identical");
+    for (const [i, { function: { name, parameters } }] of tools.entries()) {
+      const content = tags[i].content;
+      assert.equal(content.type, "json_schema");
+      if (name !== "go" && name !== "use") {
+        assert.deepEqual(content.json_schema, parameters, name);
+        continue;
+      }
+      assert.deepEqual(content.json_schema.anyOf, [
+        { type: "object", properties: { target: { type: "string" } }, required: ["target"], additionalProperties: false },
+        { ...parameters, required: ["x", "y"], additionalProperties: false },
+      ]);
+      for (const args of [{ target: "Stone" }, { target: "(3, -2)" }, { x: 0, y: -2 }, { target: "Stone", x: 0, y: -2 }]) {
+        assert.ok("action" in traceAction({ name, args, thought: "" }, [name]));
+      }
+    }
+  }
+});
 
 test("a reply is read: thought and call as text, the server's tool_calls, a bare call; nothing malformed is guessed", () => {
   const ok = (r: ReturnType<typeof parseTraceReply>) => {

@@ -117,13 +117,27 @@ const singleSentenceLine = new RegExp(`^${singleSentencePattern}`, "u");
 const tagEnd = "}\n</tool_call>";
 const tagBegin = (name: string) => `<tool_call>\n{"name": "${name}", "arguments": `;
 
-/** The same per-turn argument schema goes to the decoder and validates its reply. */
+/** Flat parameters shared by strict reply parsing and the decoder. */
 function traceParameters(tool: ToolDef, speechCap?: number): ToolDef["function"]["parameters"] {
   const schema = tool.function.parameters;
   if (tool.function.name !== "say" || speechCap === undefined) return schema;
   // The native client's composition field stops accepting letters at this age's limit.
   // Keep the model-visible tool description and the recorded conversation identical.
   return { ...schema, properties: { ...schema.properties, text: { ...schema.properties.text, maxLength: speechCap } } };
+}
+
+/** Only narrow generation. Keep the tool prompt and the reader of earlier replies unchanged. */
+function generationParameters(tool: ToolDef, speechCap?: number) {
+  const schema = traceParameters(tool, speechCap);
+  if (tool.function.name !== "go" && tool.function.name !== "use") return schema;
+  // XGrammar needs complete object alternatives. A named target alone is enough.
+  // The coordinate form also accepts a name, in the original target, x, y order.
+  return {
+    anyOf: [
+      { type: "object", properties: { target: schema.properties.target }, required: ["target"], additionalProperties: false },
+      { ...schema, required: ["x", "y"], additionalProperties: false },
+    ],
+  };
 }
 
 /**
@@ -147,7 +161,7 @@ export function traceResponseFormat(tools: ToolDef[], thoughtRequired = false, s
           tags: tools.map((t) => ({
             type: "tag",
             begin: tagBegin(t.function.name),
-            content: { type: "json_schema", json_schema: traceParameters(t, speechCap) },
+            content: { type: "json_schema", json_schema: generationParameters(t, speechCap) },
             end: tagEnd,
           })),
         },
