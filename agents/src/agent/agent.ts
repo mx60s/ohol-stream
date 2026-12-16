@@ -412,9 +412,10 @@ export function summaryCallOptions(cfg: Parameters<typeof capOptions>[0] & Parti
 /**
  * The model of a call beside the ordinary decision (LLM_SIDE_MODEL, THINK_MODEL): null = the life's own model (its
  * route, or LLM_MODEL). The p053 mixer keeps explicit thinking on the same life as ordinary play. Other profiles
- * use THINK_MODEL when it names a model, else LLM_SIDE_MODEL. Memory always follows LLM_SIDE_MODEL.
+ * use THINK_MODEL when it names a model, else LLM_SIDE_MODEL. STUDENT_LIFE_ROUTE keeps both writers on the life.
  */
-export function sideModel(cfg: Partial<Pick<Config, "thinkModel" | "llmSideModel" | "studyArm" | "mixedIdentity">>, call: "think" | "summary"): string | null {
+export function sideModel(cfg: Partial<Pick<Config, "thinkModel" | "llmSideModel" | "studyArm" | "mixedIdentity" | "studentLifeRoute">>, call: "think" | "summary"): string | null {
+  if (cfg.studentLifeRoute) return null;
   if (call === "think" && isMixedStudent(cfg)) return null;
   if (call === "think" && cfg.thinkModel && cfg.thinkModel !== "route") return cfg.thinkModel;
   return cfg.llmSideModel || null;
@@ -694,6 +695,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   }
   /** this life's model routing (STUDY_ARM, router.ts); null = none */
   private route: LifeRouteHandle | null = null;
+  private studentActions?: AbortController;
   /**
    * The agents' LLM for this life: every call carries the life's route (its adapter's model name and pod) and
    * the hard deadline (ms epoch) of the decision it belongs to, retries included (LLM_CALL_DEADLINE_S).
@@ -703,7 +705,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     return {
       chat: (m: ChatMessage[], o: ChatOptions = {}) => this.llm.chat(m, { ...o, ...(route ? { route } : {}), ...(deadline != null ? { deadline } : {}), ...(this.ownCauseCalls ? { ownCause: true } : {}) })
         .catch((e) => {
-          this.noteLostRoute(e, route);
+          if (!o.signal?.aborted) this.noteLostRoute(e, route);
           throw e;
         }),
     };
@@ -737,6 +739,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.thinkCooldown = new ThinkCooldown(cfg.thinkTurn && cfg.logDir && cfg.runId ? thinkCooldownPath(cfg.logDir, cfg.runId, id) : null);
     this.stateFile = cfg.logDir && cfg.runId ? resumeStatePath(cfg.logDir, cfg.runId, id) : null;
     const years = !!cfg.memoryYears && !cfg.memorySummary;
+    let writerRoute: LifeRoute | null = null;
     this.mem = new YearMemory({
       mode: years ? "years" : "notes",
       yearsFile: years && cfg.logDir && cfg.runId ? yearLinesPath(cfg.logDir, cfg.runId, id) : null,
@@ -745,29 +748,39 @@ export class Agent implements TurnAgent<TurnPlan> {
       lockstep: !!clock.lockstep,
       cycleMs: clock.cycleMs,
       visibleReply: cfg.llmVisibleMemoryReplies ?? cfg.llmVisibleSideReplies,
-      call: (messages) => {
+      call: (messages, signal) => {
         // the life's own model (its adapter in the mixed arm); never another model while it isn't ready
         const route = this.route ? this.route.route() : null;
+        writerRoute = route;
         if (this.route && !route) return Promise.reject(new Error("adapter not ready"));
+        const own = this.cfg.studentLifeRoute;
+        if (own && (!this.alive || this.traceContractHeld() || !this.validLifeRoute(route, "memory")))
+          return Promise.reject(new Error("student memory route unavailable"));
         // a life summary runs beside play and keeps a deadline and attempt timeout of its own
         const ms = Math.max(this.cfg.llmCallDeadlineMs ?? 0, SUMMARY_DEADLINE_MS);
         // its own health accounting (llm.ts SummaryHealth): a slow or failed summary never counts toward the outage clock
         // or the decisions' shared backoff
-        // LLM_SIDE_MODEL: the year lines and blocks go to that model on the life's pod, not to the life's own
         const side = sideModel(this.cfg, "summary");
-        if (side) return this.lifeLlm(null, Date.now() + ms).chat(messages, { ...summaryCallOptions(this.cfg, years), attemptTimeoutMs: ms, accounting: "summary", ...sideModelOptions(side, route) }).then((r) => {
-          if (!isMatchedStudent(this.cfg) || r.servedModel === "base") return r;
-          const reason = `expected base for memory, got ${r.servedModel ?? "no served model"}`;
+        // Pin the expected model at dispatch. A later registration cannot validate an old writer's result.
+        const expected = own ? route!.model : "base";
+        const reply = this.lifeLlm(side ? null : route, Date.now() + ms).chat(messages, {
+          ...summaryCallOptions(this.cfg, years), attemptTimeoutMs: ms, accounting: "summary",
+          ...(side ? sideModelOptions(side, route) : {}), ...(own ? { signal, noFallback: true } : {}),
+        });
+        if (!side && !own) return reply;
+        return reply.then((r) => {
+          if (own && signal?.aborted) throw new Error("memory call cancelled");
+          if (!isMatchedStudent(this.cfg) || r.servedModel === expected) return r;
+          const reason = `expected ${expected} for memory, got ${r.servedModel ?? "no served model"}`;
           this.failTraceContract(reason);
           // YearMemory rejects the envelope and retains the actual reply for the log.
           return { ...r, traceEnvelopeError: reason };
         });
-        return this.lifeLlm(route, Date.now() + ms).chat(messages, { ...summaryCallOptions(this.cfg, years), attemptTimeoutMs: ms, accounting: "summary" });
       },
       onDone: (r) =>
         this.log.write("llm.jsonl", {
           t: Date.now(), kind: r.block ? "yearblock" : years ? "yearline" : "summary", agentId: this.id, playerId: this.world?.selfId ?? null, lifeIndex: this.lifeIndex, input: r.input,
-          ...(r.ok ? { memory: r.memory } : { error: r.error, ...this.sideCallTags("summary", this.route?.route() ?? null) }),
+          ...(r.ok ? { memory: r.memory } : { error: r.error, ...this.sideCallTags("summary", this.cfg.studentLifeRoute ? writerRoute : this.route?.route() ?? null) }),
           ...(r.result ? { reply: r.result.text, ...llmLogFields(r.result, this.log.dir ?? null), finishReason:r.result.finishReason } : {}),
           ...(years ? { yearLineJsonRejects: this.mem.jsonRejects } : {}),
         }),
@@ -1314,6 +1327,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     // (without the turn clock a restore shifts the birth instant by the time since: sameBirthOf)
     if (this.lastBirth) this.lastBirth.seenAt = this.lastBirth.game ? this.lastBirth.seenAt : world.now() / 1000;
     this.dropThinking();
+    if (this.cfg.studentLifeRoute) {
+      // Invalidate queued dispatches and cancel in-flight requests before closeLife releases the adapter.
+      this.pendingTick = null;
+      this.mem.cancelPending();
+      this.studentActions?.abort();
+      this.studentActions = undefined;
+    }
     const lost = !world.dead && !this.stopped && world.selfId != null;
     if (lost) {
       // out of reach until we log back in: with the turn clock the world holds meanwhile (TurnStatus.away)
@@ -1703,7 +1723,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     // call, nothing consumed or shown to the agent (never the base model in its place)
     let route: LifeRoute | null = null;
     if (this.route) {
-      route = await this.route.wait(this.cfg.adapterWaitMs ?? 15_000);
+      const handle = this.route;
+      route = await handle.wait(this.cfg.adapterWaitMs ?? 15_000);
+      if (this.cfg.studentLifeRoute && (handle !== this.route || route !== handle.route())) return null;
       if (!route) {
         this.noneWhy = "adapter";
         this.problem = this.route?.problem?.() ?? "adapter not ready";
@@ -2075,8 +2097,14 @@ export class Agent implements TurnAgent<TurnPlan> {
     return true;
   }
 
-  /** A p053 life cannot fall back to plain base for either play or deliberate thinking. */
-  private validLifeRoute(route: LifeRoute | null, call: "action" | "think"): boolean {
+  /** A student using its own route must never fall back to plain base. */
+  private validLifeRoute(route: LifeRoute | null, call: "action" | "think" | "memory"): boolean {
+    if (this.cfg.studentLifeRoute && !isMixedStudent(this.cfg)) {
+      if (this.cfg.studyArm === "control" && this.cfg.llmModel === MATCHED_STUDENT_MODEL &&
+          route?.kind === "control" && route.model === MATCHED_STUDENT_MODEL) return true;
+      this.failTraceContract(`fixed student ${call} requires its registered control route`);
+      return false;
+    }
     if (!isMixedStudent(this.cfg) || (route?.kind === "mixer" && route.via === "dense" && route.model && route.model !== "base")) return true;
     this.failTraceContract(`p053 student ${call} requires a registered dense mixer route`);
     return false;
@@ -2130,6 +2158,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // TRACE_NATIVE_TOOL_CHOICE=required: the request requires a tool call, until the provider has refused that once
     const forced = native && this.cfg.traceNativeToolChoice === "required" && !this.traceForcedRefused;
     let base: ChatOptions = native ? { maxTokens: this.cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools, forced ? "required" : "auto") } : traceCallOptions(this.cfg, tools, age);
+    if (this.cfg.studentLifeRoute) base.signal = (this.studentActions ??= new AbortController()).signal;
     // Preserve the cached prefix whenever it fits. On overflow, try omitting
     // duplicate recipe rows on this request alone before cutting whole turns.
     let omitRows = false;
@@ -2181,6 +2210,7 @@ export class Agent implements TurnAgent<TurnPlan> {
           res = await this.lifeLlm(route, deadline).chat(messages, opts);
         }
       } catch (e0) {
+        if (base.signal?.aborted) return null;
         if (!contextLengthError(e0)) throw e0;
         // One context retry within the same deadline. Try dropping duplicate
         // recipe steps first, otherwise halve the window as usual.
@@ -2198,6 +2228,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         res = await this.lifeLlm(route, deadline).chat(messages, opts);
       }
     } catch (e) {
+      if (base.signal?.aborted) return null;
       // Some routers report "no endpoints support the requested parameters" as HTTP 404.
       const refusedFormat = this.cfg.traceStrictReply && !contextLengthError(e) && (requestOnlyError(e) ||
         (e instanceof LlmHttpError && e.status === 404 && /response.format|structural.tag|requested parameters/i.test(e.message)));
@@ -2212,6 +2243,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       this.timedOut = e instanceof LlmDeadlineError || (e instanceof LlmStreamError && e.kind === "stalled") || describeLlmError(e) === "timed out";
       return null;
     }
+    if (base.signal?.aborted) return null;
     // A calls-only prompt has a different token density. Teaching it to the
     // ordinary window estimator could evict history on the next full request.
     if (!callsOnly) this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
@@ -3273,7 +3305,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     // the life's own model, as its ordinary turns: wait a little for its adapter as a decision does (never another model)
     let route: LifeRoute | null = null;
     if (this.route) {
-      route = await this.route.wait(this.cfg.adapterWaitMs ?? 15_000);
+      const handle = this.route;
+      route = await handle.wait(this.cfg.adapterWaitMs ?? 15_000);
+      if (this.cfg.studentLifeRoute && (handle !== this.route || route !== handle.route())) return THINK_TEXT.refusedFull;
       if (!this.alive || !this.world?.self) return THINK_TEXT.refusedFull;
       if (!route) {
         this.hooks.thinkGate?.refusedAdapter();
@@ -3385,7 +3419,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       .then((r) => void (job.result = r), (e) => {
         job.error = e;
         // (a named side model is not the life's adapter: its 404 is no lost registration)
-        if (!model) this.noteLostRoute(e, route);
+        if (!model && !job.abort.signal.aborted) this.noteLostRoute(e, route);
       })
       .finally(() => void (job.done = true));
     this.thinkJob = job;

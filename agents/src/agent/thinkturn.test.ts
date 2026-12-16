@@ -776,6 +776,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   const was = { llmOrdinaryThinking: "on", thinkTurns: 3, thinkHintText: "", controlAdapter: null };
   writeFileSync(path.join(dir, "r1-a-1", "settings.json"), JSON.stringify({ effective: { config: was } }));
   assert.deepEqual(resumedSettingsProblems(dir, was, false).problems, []);
+  assert.ok(RESUME_FIELDS.includes("studentLifeRoute"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, studentLifeRoute: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, studentLifeRoute: true }, false).problems[0], /studentLifeRoute false/);
   assert.ok(RESUME_FIELDS.includes("exclusiveActions"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, exclusiveActions: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, exclusiveActions: true }, false).problems[0], /exclusiveActions false/);

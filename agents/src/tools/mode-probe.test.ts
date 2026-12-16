@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ordinaryProblems, summaryProblems, thinkingProblems } from "./mode-probe.ts";
+import { memoryProbeRoute, ordinaryProblems, summaryProblems, thinkingProblems } from "./mode-probe.ts";
 import { decisionQuestion } from "../agent/prompt.ts";
 import { YEAR_LINE_REPLY_TOKENS } from "../agent/memory.ts";
 
@@ -44,6 +44,22 @@ test("p053 thinking probe requires the registered model, fixed student keeps bas
   assert.match(thinkingProblems(reply("base"), mixed).join(), /registered life model/);
   assert.deepEqual(thinkingProblems(reply("base"), fixed), []);
   assert.match(thinkingProblems(reply(life), fixed, life).join(), /expected base/);
+});
+
+test("student life probes require the same gameplay model for both thinking and memory", () => {
+  const fixed = { ...cfg, studyArm: "control" as const, llmModel: "qwen32b-night-adapter", llmSideModel: "base" };
+  const mixed = { ...cfg, studyArm: "mixed" as const, llmModel: "base", llmSideModel: "base",
+    mixedIdentity: { set: "raw", p053BSha256: "a".repeat(64), a0Sha256: "", poles: {}, scalingVersion: "", scalingSha256: "", isolationAudit: true } };
+  for (const old of [fixed, mixed]) {
+    const life = old === fixed ? fixed.llmModel : "agent-persona-preflight-abcdef012345";
+    const on = { ...old, studentLifeRoute: true };
+    const reply = (servedModel: string) => res({ servedModel, text: '{"thought":"ok","goal":"eat"}', reasoningText: "hungry" });
+    assert.deepEqual(thinkingProblems(reply(life), on, life), []);
+    assert.match(thinkingProblems(reply("base"), on, life).join(), /expected/);
+    assert.deepEqual(memoryProbeRoute(old, life), { options: { model: "base" }, expected: "base" });
+    assert.deepEqual(memoryProbeRoute(on, life), { options: { model: life }, expected: life });
+    assert.throws(() => memoryProbeRoute(on, "base"), /requires its gameplay model/);
+  }
 });
 
 test("exclusive mode probes accept a goal and memory after thinking but reject extra actions", () => {

@@ -244,11 +244,12 @@ goal-tail ::= "\"" | [^\x00-\x1f"\\] goal-tail | "\\" ["\\/bfnrt] goal-tail | "\
   },
 };
 
-// The fixed student uses plain base for thinking and memory. The p053 mixer uses base only for memory.
+// Unless STUDENT_LIFE_ROUTE is enabled, the fixed student thinks on base and both profiles use base for memory.
 export const MATCHED_STUDENT_MODEL = "qwen32b-night-adapter";
 
 type StudentConfig = {
   llmModel?: string;
+  studentLifeRoute?: boolean;
   studyArm?: string | null;
   mixedIdentity?: { p053BSha256?: string | null } | null;
 };
@@ -272,7 +273,9 @@ export function readThinkingResult(r: LlmResult, cfg: StudentConfig & { llmVisib
     // Only a finished response can reach this parser. Interrupted streams have no final model/finish fields.
     const mixed = isMixedStudent(cfg);
     if (mixed && (!lifeModel || lifeModel === "base")) return { ok: false, contractViolation: true, reason: "p053 think requires a registered life model" };
-    const expected = mixed ? lifeModel : "base";
+    if (cfg.studentLifeRoute && !mixed && lifeModel !== MATCHED_STUDENT_MODEL)
+      return { ok: false, contractViolation: true, reason: "student think requires the fixed gameplay adapter" };
+    const expected = mixed || cfg.studentLifeRoute ? lifeModel : "base";
     if (r.servedModel !== expected) return { ok: false, contractViolation: true, reason: `expected ${expected} for think, got ${r.servedModel ?? "no served model"}` };
     if (r.finishReason !== "stop") return { ok: false, reason: `incomplete thinking reply (finish reason ${r.finishReason})` };
     if (cfg.llmVisibleSideReplies || !r.reasoningText?.trim()) return { ok: false, contractViolation: true, reason: "no reasoning text came back on a completed student think" };

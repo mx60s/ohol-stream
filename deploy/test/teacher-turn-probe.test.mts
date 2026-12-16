@@ -83,7 +83,10 @@ test('shared pilot renders student prompts and exact tags for babies and adults;
   assert.deepEqual(proof.renderedTokens.map(x=>x.count),[3,3]);assert.equal(reference.templateSha256,'a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8');
   for (const [age,cap] of [[1,2],[21,68]]) {
     const e=example(age);const say=(e.options.extra as any).response_format.format.elements[1].tags.find((t:any)=>t.begin.includes('"say"'));
-    assert.equal(say.content.json_schema.properties.text.maxLength,cap);
+    const grammar=new RegExp(say.content.json_schema.properties.text.pattern,'u');
+    assert.match('🍃'.repeat(cap),grammar);
+    assert.doesNotMatch('🍃'.repeat(cap+1),grammar);
+    assert.doesNotMatch('F\f',grammar);
   }
 });
 test('unsupported renderer is rejected without generation; a backend ignoring constraints or native postprocessing cannot pass',async()=>{
@@ -193,4 +196,37 @@ test('persona actions and thinking use the same mix, base renders and writes mem
     assert.equal(deleted,6);
     await assert.rejects(runTeacherProbe(okPost,okChat,()=>fixed),/expected registered/);
   } finally { Object.assign(config,initial); }
+});
+
+test('STUDENT_LIFE_ROUTE binds all generated replies to the same fixed or verified persona model',async()=>{
+  const initial={...config};
+  try {
+    for (const mixed of [false,true]) {
+      const registered=mixed ? 'agent-persona-preflight-abcdef123456' : undefined;
+      Object.assign(config,{studentLifeRoute:true,studyArm:mixed?'mixed':'control',
+        mixedIdentity:mixed ? {p053BSha256:'a'.repeat(64)} : null,
+        llmModel:mixed?'base':'qwen32b-night-adapter',llmSideModel:'base'});
+      const expected=registered ?? config.llmModel;
+      const probe=(bad?:string,wrong?:string)=>runTeacherProbe(async(u,b)=>{
+        assert.equal(b.model,config.llmModel);
+        return okPost(u,b);
+      },async(ms,opts)=>{
+        const kind=opts.stream ? 'think' : opts.extra?.response_format ? 'ordinary' : 'year';
+        assert.equal(opts.model ?? config.llmModel,expected);
+        if (mixed) assert.equal(opts.model,registered);
+        const result=await okChat(ms,opts);
+        return {...result,servedModel:kind===bad ? wrong : expected};
+      },()=>fixed,registered);
+      const proof=await probe();
+      assert.equal(proof.thinkModel,expected);
+      assert.equal(proof.memoryModel,expected);
+      assert.equal(proof.calls.length,6);
+      assert.ok(proof.calls.every(c=>c.servedModel===expected));
+      for (const kind of ['ordinary','think','year']) {
+        for (const wrong of ['base',undefined,'agent-other-abcdef012345']) {
+          await assert.rejects(probe(kind,wrong),/wrong served|thinking action violated/);
+        }
+      }
+    }
+  } finally {Object.assign(config,initial);}
 });

@@ -8,7 +8,7 @@ import { parseControlAdapter, parsePods, parseStudyArm } from "./agent/pods.ts";
 import { parseMixedIdentity } from "./agent/mixed-identity.ts";
 import { parseTesterGoals } from "./agent/tester.ts";
 import { thinkCutProblems } from "./agent/thinkcut.ts";
-import { ordinaryThinkingProblems, thinkTurnProblems } from "./agent/thinkturn.ts";
+import { MATCHED_STUDENT_MODEL, isMixedStudent, ordinaryThinkingProblems, thinkTurnProblems } from "./agent/thinkturn.ts";
 import { THINK_NUDGE_TEXT, thinkNudgeProblems } from "./agent/thinknudge.ts";
 import { backupSettings } from "./backup/settings.ts";
 import { loopSwitchProblems } from "./agent/layout.ts";
@@ -723,6 +723,8 @@ export const config = {
   thinkMaxConcurrent: Math.max(0, Math.floor(num("THINK_MAX_CONCURRENT", 0))),
   thinkDeadlineMs: Math.max(1, num("THINK_DEADLINE_S", 120)) * 1000,
   thinkModel: (env.THINK_MODEL ?? "").trim() || "route",
+  /** Matched student only. Use the registered gameplay route for explicit thinking and memory as well. */
+  studentLifeRoute: env.STUDENT_LIFE_ROUTE === "1",
   /**
    * LLM_SIDE_MODEL (empty by default: unchanged): the model name, on the life's own pod, for the calls beside the
    * ordinary decision: the year lines and year blocks (and the notes summary of the older memory mode), and the thinking
@@ -889,6 +891,17 @@ export type Config = typeof config;
 // thinking turns and ordinary turns without thinking: settings that don't fit together stop the start (agent/thinkturn.ts)
 {
   const problems = [...thinkTurnProblems(config), ...thinkNudgeProblems(config), ...ordinaryThinkingProblems({ ...config, llmThinkCutRaw: env.LLM_THINK_CUT })];
+  if (env.STUDENT_LIFE_ROUTE !== undefined && !["0", "1"].includes(env.STUDENT_LIFE_ROUTE))
+    problems.push("STUDENT_LIFE_ROUTE must be 0 or 1");
+  if (config.studentLifeRoute) {
+    const fixed = config.studyArm === "control" && config.llmModel === MATCHED_STUDENT_MODEL &&
+      (!config.controlAdapter || config.controlAdapter.name === MATCHED_STUDENT_MODEL);
+    if (!fixed && !isMixedStudent(config))
+      problems.push("STUDENT_LIFE_ROUTE=1 requires the fixed student control or pinned p053 mixed profile");
+    if (!config.traceStrictReply || !config.thinkTurn || config.thinkModel !== "route" || config.llmSideModel !== "base" ||
+        config.llmVisibleSideReplies || !config.llmVisibleMemoryReplies)
+      problems.push("STUDENT_LIFE_ROUTE=1 requires TRACE_STRICT_REPLY=1, THINK_TURN=1, THINK_MODEL=route, LLM_SIDE_MODEL=base, LLM_VISIBLE_SIDE_REPLIES=0 and LLM_VISIBLE_MEMORY_REPLIES=1");
+  }
   if (problems.length) throw new Error(`thinking turn settings: ${problems.join("; ")}`);
 }
 

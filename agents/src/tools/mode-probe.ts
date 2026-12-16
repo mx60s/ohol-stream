@@ -25,7 +25,7 @@ import { identityText, lookText, statusLine } from "../agent/traceview.ts";
 import { PeopleView } from "../agent/people.ts";
 import { parseReply, checkActions, parseExclusiveReply, checkExclusiveAction } from "../agent/reply.ts";
 import { decisionQuestion, systemPromptFor, thinkPromptOptions, thinkSuffix } from "../agent/prompt.ts";
-import { isMatchedStudent, isMixedStudent, readThinkingResult } from "../agent/thinkturn.ts";
+import { MATCHED_STUDENT_MODEL, isMatchedStudent, isMixedStudent, readThinkingResult } from "../agent/thinkturn.ts";
 import { buildObservation } from "../agent/observe.ts";
 import { trimObservation } from "../agent/trims.ts";
 import { Body } from "../game/body.ts";
@@ -71,6 +71,16 @@ export function thinkingProblems(r: LlmResult, c: Pick<Config, "thinkTokens" | "
   const t = readThinkingResult(r, c, lifeModel);
   if (!t.ok) out.push(`the reply is not a thinking reply (${t.reason}): ${JSON.stringify(r.text.slice(0, 160))}`);
   return out;
+}
+
+/** Probes have no LifeRoute. In the mixed arm their default client may still point to base. */
+export function memoryProbeRoute(cfg: Partial<Config>, model: string) {
+  if (cfg.studentLifeRoute) {
+    if (!isMatchedStudent(cfg) || !model || model === "base" || (!isMixedStudent(cfg) && model !== MATCHED_STUDENT_MODEL))
+      throw new Error("student memory probe requires its gameplay model");
+    return { options: { model }, expected: model };
+  }
+  return { options: sideModelOptions(sideModel(cfg, "summary"), null), expected: "base" };
 }
 
 /** the check on one life-summary reply; [] = fine */
@@ -272,7 +282,8 @@ async function main() {
       if (summaries) {
         const years = !!cfg.memoryYears && !cfg.memorySummary;
         const sum: ChatMessage[] = [{ role: "system", content: YEAR_LINE_SYSTEM }, { role: "user", content: yearLineInput(20, 21, SAMPLE_YEAR) }];
-        await run("life summary", (llm, deadline) => llm.chat(sum, { ...summaryCallOptions(cfg, years), deadline, ...sideModelOptions(sideModel(cfg, "summary"), null) }), (r) => summaryProblems(r, years && cfg.memoryYearThinking === false, cfg.llmVisibleMemoryReplies), "base");
+        const memory = memoryProbeRoute(cfg, model);
+        await run("life summary", (llm, deadline) => llm.chat(sum, { ...summaryCallOptions(cfg, years), deadline, ...memory.options }), (r) => summaryProblems(r, years && cfg.memoryYearThinking === false, cfg.llmVisibleMemoryReplies), memory.expected);
       }
     } finally {
       await release?.();

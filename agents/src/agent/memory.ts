@@ -264,7 +264,7 @@ export interface YearMemoryOptions {
   lockstep: boolean;
   cycleMs: number;
   /** the agent's own model writes a plain-text year line or rolling notes */
-  call: (messages: ChatMessage[]) => Promise<LlmResult>;
+  call: (messages: ChatMessage[], signal?: AbortSignal) => Promise<LlmResult>;
   /** Accept only complete, visible answers. Applies to both year lines and multi-year blocks. */
   visibleReply?: boolean;
   /** each finished attempt, for the log */
@@ -296,6 +296,7 @@ export class YearMemory {
   /** the year's transcript, oldest first, each line labelled (you:, saw:, game:, claim:) */
   private entries: string[] = [];
   private inFlight: Promise<void> | null = null;
+  private writer: AbortController | null = null;
   /** bumped by reset(): a summary from an earlier life is dropped */
   private gen = 0;
   private decisions = 0;
@@ -378,19 +379,26 @@ export class YearMemory {
     return this.asked.map((r) => r.text);
   }
 
+  /** End this connection's work. An uncommitted year remains queued for a same-life reconnect. */
+  cancelPending() {
+    this.gen++;
+    this.inFlight = null;
+    this.writer?.abort();
+    this.writer = null;
+  }
+
   /**
    * A new life: no memory, no entries, no remember items, no year lines; an in-flight summary is
    * discarded when it lands. With a player id (years mode) the empty list is saved for that life.
    */
   reset(playerId?: number | null) {
-    this.gen++;
+    this.cancelPending();
     this.memory = [];
     this.entries = [];
     this.asked = [];
     this.turns = 0;
     this.decisions = 0;
     this.lastAt = null;
-    this.inFlight = null;
     this.years = [];
     this.yearFrom = null;
     this.queue = [];
@@ -594,6 +602,7 @@ export class YearMemory {
   private run(messages: ChatMessage[], input: string, accept: (text: string) => string[], failed: () => void, block = false): Promise<void> {
     const tag = block ? { block: true } : {};
     const gen = this.gen;
+    const writer = this.writer = new AbortController();
     const timeoutMs = this.o.timeoutMs ?? SUMMARY_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, rej) => {
@@ -604,7 +613,8 @@ export class YearMemory {
       try {
         // the call is started on a later tick so a synchronous throw can't reach the caller
         await Promise.resolve();
-        result = await Promise.race([this.o.call(messages), timeout]);
+        if (gen !== this.gen) return;
+        result = await Promise.race([this.o.call(messages, writer.signal), timeout]);
         if (gen !== this.gen) return;
         const problem = this.o.visibleReply && visibleSideReplyProblem(result);
         if (problem) throw new Error(problem);
@@ -627,7 +637,11 @@ export class YearMemory {
         }
       } finally {
         clearTimeout(timer);
-        if (gen === this.gen) this.inFlight = null;
+        if (!result) writer.abort();
+        if (gen === this.gen) {
+          this.writer = null;
+          this.inFlight = null;
+        }
       }
     })();
     this.inFlight = p;

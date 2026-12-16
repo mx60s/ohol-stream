@@ -141,6 +141,7 @@ export function resumedSettingsProblems(logDir: string, want: Record<string, unk
     if (!("traceLoopIntervention" in got)) got.traceLoopIntervention = "off";
     // added after the pilot on a fine-tuned model: a run recorded before sent every call to the life's own model
     if (!("llmSideModel" in got)) got.llmSideModel = "";
+    if (!("studentLifeRoute" in got)) got.studentLifeRoute = false;
     // Older runs used the model's configured reasoning settings for annual memory lines.
     if (!("memoryYearThinking" in got)) got.memoryYearThinking = true;
     // STUDY_GAME_START_S was read only by server/run.sh: the run's recorded environment says what it was

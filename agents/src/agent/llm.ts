@@ -532,7 +532,10 @@ export class Llm {
           }
           throw new LlmHttpError(res.status, errorMessage(errText), retryAfterMs(res.headers.get("retry-after")));
         }
-        const { j, ttftMs, stopped } = stream ? await readStream(res, t0, opts.onReasoning, () => ctl.abort(), opts.streamIdleMs, opts.onProgress) : { j: (await res.json()) as any, ttftMs: null, stopped: false };
+        const { j, ttftMs, stopped } = stream
+          ? await readStream(res, t0, opts.onReasoning, () => ctl.abort(), opts.streamIdleMs, opts.onProgress,
+              this.cfg.studentLifeRoute ? model : undefined)
+          : { j: (await res.json()) as any, ttftMs: null, stopped: false };
         const traceEnvelopeError = opts.strictTraceEnvelope ? checkTraceEnvelope(j) : undefined;
         const message = j?.choices?.[0]?.message;
         const text: string = traceEnvelopeError && typeof message?.content !== "string" ? "" : (message?.content ?? "");
@@ -672,6 +675,7 @@ export async function readStream(
   abort?: () => void,
   idleMs?: number,
   onProgress?: ChatOptions["onProgress"],
+  expectedModel?: string,
 ): Promise<{ j: any; ttftMs: number | null; stopped: boolean }> {
   let stopped = false;
   // idleMs: after the first chunk, a gap longer than this aborts the read (a stalled proxy); the wait for the
@@ -712,7 +716,8 @@ export async function readStream(
       const code = Number(c.error.code);
       throw new LlmHttpError(Number.isFinite(code) && code >= 400 ? code : 502, String(c.error.message ?? "stream error").slice(0, 200));
     }
-    if (c.model) j.model = c.model;
+    // Preserve the first unexpected model for validation, even if the usage trailer names the right one.
+    if (c.model && (!expectedModel || !j.model || j.model === expectedModel)) j.model = c.model;
     if (typeof c.provider === "string") j.provider = c.provider;
     if (c.usage) j.usage = c.usage;
     const ch = c.choices?.[0];
