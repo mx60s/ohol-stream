@@ -32,11 +32,12 @@ export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(
 );
 
 const PREPARE_SUPPLIES = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
+const HOME_BASE = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share, and move on if food runs short.";
 
-/** The same life-long prompt for decisions and thinking. The optional sentence is independent of the current goal. */
-export function traceSystem(thought: string | undefined, prepareSupplies = false): string {
+/** Decisions and thinking share the same system prompt throughout a life. */
+export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false): string {
   const system = thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
-  return prepareSupplies ? `${system}\n\n${PREPARE_SUPPLIES}` : system;
+  return [system, prepareSupplies && PREPARE_SUPPLIES, homeBase && HOME_BASE].filter(Boolean).join("\n\n");
 }
 
 export interface ToolDef {

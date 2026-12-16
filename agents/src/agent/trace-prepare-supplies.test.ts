@@ -16,27 +16,33 @@ import { call, traceRig } from "./trace-rig.ts";
 
 const sentence = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
 const treatment = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + sentence;
+const paragraph = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share, and move on if food runs short.";
+const homeOnly = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + paragraph;
 const reply = { text: call("look", {}, "I will look."), model: "fake", finishReason: "stop",
   latencyMs: 0, promptTokens: 0, completionTokens: 0, costUsd: 0 };
 
-test("optional sentence appears once in the real ordinary and think prompts and hashes, with identical tools and observations", async () => {
+test("each optional prompt appears once in real ordinary and think requests, with identical tools and observations", async () => {
   const gd = new GameData();
   const lives = [];
-  for (const enabled of [false, true]) {
+  for (const [flags, system] of [
+    [{}, TRACE_SYSTEM_THOUGHT_REQUIRED],
+    [{ tracePrepareSupplies: true }, treatment],
+    [{ traceHomeBase: true }, homeOnly],
+  ] as const) {
     const r = traceRig({
       gd, players: [{ id: 1, x: 0, y: 0, age: 20, female: true, held: 0 }],
-      over: { thinkTurns: 2, traceStrictReply: true, traceSingleSentence: true, traceThought: "required",
-        ...(enabled ? { tracePrepareSupplies: true } : {}) },
+      over: { thinkTurns: 2, traceStrictReply: true, traceSingleSentence: true, traceThought: "required", ...flags },
       decisions: [call("think", {}, "I want time to think."), reply.text],
       thinks: ['{"goal":"Find someone to talk to."}'],
     });
     await r.until(() => r.calls.length >= 2);
     assert.equal(r.thinkCalls.length, 1);
-    const system = enabled ? treatment : TRACE_SYSTEM_THOUGHT_REQUIRED;
     const requests = [...r.calls.slice(0, 2), ...r.thinkCalls];
     for (const { messages } of requests) {
       assert.deepEqual(messages[0], { role: "system", content: system });
-      assert.equal(messages.map(m => m.content).join("\n").split(sentence).length - 1, Number(enabled));
+      const text = messages.map(m => m.content).join("\n");
+      assert.equal(text.split(sentence).length - 1, Number(system === treatment));
+      assert.equal(text.split(paragraph).length - 1, Number(system === homeOnly));
       const logged = replayFields({ ...reply, sentMessages: messages }, null);
       const sha = createHash("sha256").update(system).digest("hex");
       assert.equal(logged.systemSha, sha);
@@ -45,6 +51,7 @@ test("optional sentence appears once in the real ordinary and think prompts and 
     lives.push(requests.map(({ messages, opts }) => ({ conversation: messages.slice(1), extra: opts.extra })));
   }
   assert.deepEqual(lives[1], lives[0]);
+  assert.deepEqual(lives[2], lives[0]);
 });
 
 test("all trace thought formats preserve the control and sample-backed probes stay in their own condition", () => {
@@ -53,6 +60,8 @@ test("all trace thought formats preserve the control and sample-backed probes st
     const base = traceSystem(thought);
     assert.equal(traceSystem(thought, false), base);
     assert.equal(traceSystem(thought, true), base + "\n\n" + sentence);
+    assert.equal(traceSystem(thought, false, true), base + "\n\n" + paragraph);
+    assert.equal(traceSystem(thought, true, true), base + "\n\n" + sentence + "\n\n" + paragraph);
   }
   const sample = traceProbeRequest({ traceThought: "required" }).messages;
   const on = { traceThought: "required", tracePrepareSupplies: true };
@@ -60,6 +69,11 @@ test("all trace thought formats preserve the control and sample-backed probes st
   assert.equal(active[0].content, treatment);
   assert.equal(traceProbeRequest(on, active).messages, active);
   assert.equal(traceProbeRequest({ traceThought: "required" }, active).messages[0].content, TRACE_SYSTEM_THOUGHT_REQUIRED);
+  const home = { traceThought: "required", traceHomeBase: true };
+  const homeSample = traceProbeRequest(home, active).messages;
+  assert.equal(homeSample[0].content, homeOnly);
+  assert.equal(traceProbeRequest(home, homeSample).messages, homeSample);
+  assert.equal(traceProbeRequest(on, homeSample).messages[0].content, treatment);
 });
 
 test("teacher-matched overlays serialize the opt-in and preserve the strict grammar and both probe prompts", () => {
@@ -75,24 +89,32 @@ test("teacher-matched overlays serialize the opt-in and preserve the strict gram
     const control = effective(files);
     writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=1\n");
     const treated = effective([...files, flag]);
+    assert.throws(() => effective([flag]), /TRACE_PREPARE_SUPPLIES=1 requires TRACE_FORMAT=1/);
+    writeFileSync(flag, "TRACE_HOME_BASE=1\n");
+    const home = effective([...files, flag]);
+    assert.throws(() => effective([flag]), /TRACE_HOME_BASE=1 requires TRACE_FORMAT=1/);
     const off = control.config as Config, on = treated.config as Config;
     assert.equal(off.tracePrepareSupplies, false);
+    assert.equal(off.traceHomeBase, false);
     assert.deepEqual(on, { ...off, tracePrepareSupplies: true });
-    for (const state of [control, treated]) {
+    assert.deepEqual(home.config, { ...off, traceHomeBase: true });
+    for (const [state, expected] of [[control, TRACE_SYSTEM_THOUGHT_REQUIRED], [treated, treatment], [home, homeOnly]] as const) {
       assert.deepEqual(consistency(state), []);
       const cfg = state.config as Config;
-      const expected = cfg.tracePrepareSupplies ? treatment : TRACE_SYSTEM_THOUGHT_REQUIRED;
       const mode = traceProbe(cfg), probe = traceProbeRequest(cfg);
       assert.equal(mode.system, expected);
+      assert.equal(mode.first[0].content, expected);
+      assert.equal(mode.second[0].content, expected);
       assert.equal(probe.messages[0].content, expected);
       assert.equal(probe.opts.strictTraceEnvelope, true);
       assert.ok(probe.valid(reply));
       assert.deepEqual(probe.opts, traceProbeRequest(off).opts);
     }
-    assert.throws(() => effective([flag]), /TRACE_PREPARE_SUPPLIES=1 requires TRACE_FORMAT=1/);
     writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=yes\n");
     assert.throws(() => effective([flag]), /TRACE_PREPARE_SUPPLIES must be 0 or 1/);
-    writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=0\n");
+    writeFileSync(flag, "TRACE_HOME_BASE=yes\n");
+    assert.throws(() => effective([flag]), /TRACE_HOME_BASE must be 0 or 1/);
+    writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=0\nTRACE_HOME_BASE=0\n");
     assert.deepEqual(effective([...files, flag]).config, off);
   } finally {
     rmSync(dir, { recursive: true, force: true });

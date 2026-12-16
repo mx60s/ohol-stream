@@ -471,7 +471,7 @@ export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" |
  * `sample`, the latest real conversation in its canonical text, or a small one; sent as the agents send theirs, on
  * either wire; valid = one call to a tool of the trace format with arguments that fit.
  */
-export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence" | "tracePrepareSupplies" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
+export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence" | "tracePrepareSupplies" | "traceHomeBase" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
   const think = cfg.thinkTurn && cfg.turnClock ? cfg.thinkTurns ?? 6 : null;
   // A saved text sample does not carry its decision age. A strict probe uses the known adult fixture
   // with exactly that age's tools and speech capacity. Other profiles keep their existing sample-backed probe.
@@ -479,7 +479,7 @@ export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" 
   const adult = traceTools({ age, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" });
   const tools = cfg.traceStrictReply ? adult : [...adult, ...traceTools({ age: 1, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" }).filter((t) => !adult.some((a) => a.function.name === t.function.name))];
   // Only reuse a sample from the same prompt condition.
-  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies);
+  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase);
   const messages: ChatMessage[] = !cfg.traceStrictReply && sample?.[0]?.content === system ? sample : [
     { role: "system", content: system },
     { role: "user", content: "You are a woman, 20.\nYou are at (0, 0) on grassland.\nPeople: nobody in view.\nClose by: Wild Gooseberry Bush 2 north.\nWater: none in view.\n\nHands: empty. Food: 6 of 20. Heat: comfortable." },
@@ -2064,7 +2064,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
     const age = world.currentAge(world.self!);
     const tools = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
-    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
+    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
   }
 
   private traceContractHeld(): boolean {

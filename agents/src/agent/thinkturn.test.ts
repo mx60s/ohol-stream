@@ -794,6 +794,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.ok(RESUME_FIELDS.includes("tracePrepareSupplies"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, tracePrepareSupplies: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, tracePrepareSupplies: true }, false).problems[0], /tracePrepareSupplies false/);
+  assert.ok(RESUME_FIELDS.includes("traceHomeBase"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceHomeBase: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceHomeBase: true }, false).problems[0], /traceHomeBase false/);
   assert.ok(RESUME_FIELDS.includes("traceBookPosition"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceBookPosition: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceBookPosition: true }, false).problems[0], /traceBookPosition false/);
