@@ -128,7 +128,13 @@ function traceParameters(tool: ToolDef, speechCap?: number): ToolDef["function"]
 
 /** Only narrow generation. Keep the tool prompt and the reader of earlier replies unchanged. */
 function generationParameters(tool: ToolDef, speechCap?: number) {
-  const schema = traceParameters(tool, speechCap);
+  const schema = tool.function.parameters;
+  if (tool.function.name === "say" && speechCap !== undefined) {
+    // XGrammar's maxLength accepts raw JSON controls and is ignored alongside pattern.
+    // Bound the same literal, unescaped speech here that the strict reader accepts.
+    const pattern = String.raw`^[^"\\\x00-\x1f]{0,${speechCap}}$`;
+    return { ...schema, properties: { ...schema.properties, text: { ...schema.properties.text, pattern } } };
+  }
   if (tool.function.name !== "go" && tool.function.name !== "use") return schema;
   // XGrammar needs complete object alternatives. A named target alone is enough.
   // The coordinate form also accepts a name, in the original target, x, y order.

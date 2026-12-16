@@ -47,10 +47,18 @@ test("speech composition uses the current age and changes only the hidden say ar
     const bounded = traceCallOptions(cfg, tools, age);
     const tags = (bounded.extra as any).response_format.format.elements[1].tags;
     const speech = tags.find((t: {begin: string}) => t.begin.includes('"name": "say"')).content.json_schema;
-    assert.equal(speech.properties.text.maxLength, sayLimit(age));
-    delete speech.properties.text.maxLength;
+    const cap = sayLimit(age);
+    const pattern = new RegExp(speech.properties.text.pattern, "u");
+    assert.match("F", pattern);
+    assert.match("🍃".repeat(cap), pattern);
+    assert.doesNotMatch("x".repeat(cap + 1), pattern);
+    assert.doesNotMatch("🍃".repeat(cap + 1), pattern);
+    // A raw form feed passed XGrammar's maxLength and broke the strict JSON parser.
+    for (let i = 0; i < 32; i++) assert.doesNotMatch("x".repeat(cap - 1) + String.fromCharCode(i), pattern);
+    for (const c of ['"', "\\"]) assert.doesNotMatch(c, pattern);
+    delete speech.properties.text.pattern;
     assert.deepEqual(bounded, stock);
-    assert.ok(!JSON.stringify(tools).includes("maxLength"));
+    assert.deepEqual(tools, traceTools({ age, thinkTurns: 6 }));
   }
   const R = lena([call("say", { text: "HI" }, "I will say hello."), call("look", {}, "I will look around.")], cfg);
   await R.until(() => R.lines.some((line) => line.reply?.includes("HI")));
