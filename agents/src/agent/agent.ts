@@ -41,7 +41,7 @@ import { search, searchSection, searchSummary, walkBack, type SearchResult } fro
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { traceCraftingScene } from "./trace-crafting.ts";
+import { plantingResult, traceCraftingScene } from "./trace-crafting.ts";
 import { goalCue } from "./trace-goal-cue.ts";
 import { missingGo } from "./trace-missing-go.ts";
 import { traceFreeHands, traceMaterialLoop, traceStall } from "./trace-stall.ts";
@@ -1994,7 +1994,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const babies = babyLines(c, mem, { heard, seen, round: this.round() });
     // A new goal can get one optional lookup example. Like other notices this
     // is only marked told when the draft is answered, and never deferred.
-    if (this.cfg.traceCraftingHelp && this.goal && !tr.recipe && !hunger && !consumed.some(s => s.urgent) &&
+    if (this.cfg.traceCraftingHelp && this.goal && !hunger && !consumed.some(s => s.urgent) &&
         due.births === mem.births && !Object.keys(babies.cry).length) {
       const cue = goalCue(c, tr, this.goal);
       if (cue) notices.push(cue);
@@ -3904,6 +3904,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       const me = this.world?.self;
       if (said && cutAt && me) tellNotices(this.trace.mem, [{ key: "", text: NOTICE.speech(this.world!.currentAge(me), Number(cutAt[1])), learn: "speech" }]);
       this.trace.results.push(traceText ?? resultText(action, result, { ...(step ?? {}), numbersTold: told }));
+      const planted = this.cfg.traceCraftingHelp && plantingResult(this.gd, result);
+      if (planted) this.trace.results.push(planted);
     }
   }
 

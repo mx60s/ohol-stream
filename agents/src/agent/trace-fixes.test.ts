@@ -69,6 +69,24 @@ test("a mother is told when her baby becomes hungry, again every few rounds with
   assert.deepEqual(babyLines(c, told, { heard: [], seen: [], round: 10 }).lines, ["Your baby LENA III is crying with hunger, 3 tiles east. You cannot nurse her. Once she is on the ground, give her food or let a nursing woman pick her up."]);
 });
 
+test("weaning clears a child's hunger and ground notices even while another baby is still hungry", () => {
+  const R = lena([], { hooks: { foodOf: () => ({ food: 1, cap: 5 }) } });
+  const w = R.game.world, c = ctx(R);
+  w.players.get(2)!.age = 2.9;
+  const before = babyLines(c, { cry: {}, ground: { "2": 10, "3": 20 } }, { heard: [], seen: [], round: 10 });
+  assert.deepEqual(before.cry, { "2": 10, "3": 10 });
+  w.players.get(2)!.age = 3;
+  const after = babyLines(c, before, { heard: [], seen: [], round: 11 });
+  assert.deepEqual(after.cry, { "3": 10 });
+  assert.deepEqual(after.ground, { "3": 20 });
+  assert.deepEqual(after.lines, []);
+  assert.deepEqual(before.cry, { "2": 10, "3": 10 }, "drafting does not mutate prior memory");
+  w.players.delete(3);
+  const gone = babyLines(c, after, { heard: [], seen: [], round: 12 });
+  assert.deepEqual(gone.cry, {});
+  assert.deepEqual(gone.ground, {});
+});
+
 test("her baby's first hunger alert during the pickup walk does not stop her from picking up that child", async () => {
   const R = lena([call("pick_up_baby", { person: "my baby" }), call("look")], {
     players: [{ id: 1, x: 0, y: 0, age: 23, held: 0, female: true }, { id: 3, x: 3, y: 0, age: 1, held: 0, female: true, motherId: 1 }],
@@ -1214,4 +1232,22 @@ test("manual meals let a starving player choose a different action, then eat on 
   assert.match(body(R, 1), /Use eat with no target now/);
   assert.ok(R.game.food > 2);
   assert.equal(R.events.filter(e => e.data?.reflex).length, 0);
+});
+
+test("only a repeated own hungry cry with a safe, unique reference gets a pickup example", () => {
+  const R = lena([], { hooks: { foodOf: () => ({ food: 1, cap: 5 }) } });
+  const w = R.game.world, c = { ...ctx(R), resultHints: true };
+  const first = babyLines(c, { cry: {}, ground: {} }, { heard: [], seen: [], round: 1 });
+  assert.doesNotMatch(first.lines.join(" "), /call /);
+  const repeat = () => babyLines(c, first, { heard: [], seen: [], round: 5 }).lines.join(" ");
+  assert.match(repeat(), /call pick_up_baby with \{"person":"my baby"\}/);
+  w.self!.held.id = gd.idByName("Sharp Stone")!;
+  assert.match(repeat(), /call drop with \{\}/);
+  assert.doesNotMatch(repeat(), /call pick_up_baby/);
+  w.self!.held.id = gd.idByName("Hog Cut")!;
+  assert.doesNotMatch(repeat(), /call /);
+  w.self!.held.id = 0;
+  w.players.get(2)!.age = 1;
+  assert.doesNotMatch(repeat(), /call /);
+  assert.deepEqual(R.game.sent, []);
 });

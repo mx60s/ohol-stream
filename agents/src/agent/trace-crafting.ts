@@ -2,6 +2,7 @@ import type { GameData, Transition } from "../game/gameData.ts";
 import { stepLine, walkBack, type SearchResult } from "../game/search.ts";
 import type { Since } from "../game/world.ts";
 import { decayTimer, timedDecay, useResult } from "./observe.ts";
+import { stackFor, vesselHarvest } from "./recipe-substitutes.ts";
 import { recipeProgress } from "./recipe-progress.ts";
 import { realMs } from "./turns.ts";
 import { thingsAround, type Places, type Thing, type ViewCtx } from "./traceview.ts";
@@ -61,12 +62,13 @@ function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: Rea
   const target = gd.get(thing.id);
   // A container uses its own slot rules. Its contents are not loose items
   // on this tile. Property and people have additional interaction rules.
-  if (!target || target.numSlots || gd.isOwnable(thing.id) || gd.isPlaceholder(thing.id) || gd.isPerson(thing.id) || gd.condition(thing.id)) return;
+  if (!target || gd.isOwnable(thing.id) || gd.isPlaceholder(thing.id) || gd.isPerson(thing.id) || gd.condition(thing.id)) return;
   // An empty vessel can be used directly on a fixed source. Never suggest
   // treating it like a loose swap target or taking items out of it.
   if (gd.get(held)?.numSlots && !target.permanent) return;
   const where = `${thing.name} at (${thing.x}, ${thing.y})`;
   const t = visibleUse(gd, held, thing.id, age);
+  if (target.numSlots && (!t || !vesselHarvest(gd, t) || w.objAt(thing.x, thing.y).contained.length)) return;
   if (t) {
     const result = useResult(gd, t, held, thing.id);
     if (result === "something happens") return;
@@ -81,14 +83,6 @@ function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: Rea
   if (result === "something happens") return;
   const hand = gd.name(held);
   return { transition: reverse, swap: true, matched: recipe.has(stepLine(gd, reverse)), line: `Drop ${hand} on ${where} to swap. Then use ${thing.name} on ${hand}: ${result}.` };
-}
-
-// A reversible stack is storage. Unlike a recipe that spends two copies,
-// stacking alone is no reason to suggest creating a second item.
-function stackFor(gd: GameData, item: number): number | undefined {
-  const pair = item > 0 && gd.transition(item, item);
-  if (pair && pair.newTarget > 0 && gd.transition(0, pair.newTarget)?.newActor === item)
-    return gd.base(pair.newTarget);
 }
 
 // Filter unsolicited manufacturing hints only. A visible spare can cover
@@ -141,9 +135,9 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null, pla
     const options = [];
     for (const thing of nearby) {
       if (seen.has(thing.id)) continue;
-      seen.add(thing.id);
       const use = option(c, age, held, thing, recipeSteps);
       if (!use) continue;
+      seen.add(thing.id);
       // The player can have an unrelated recipe open (e.g. Basket after
       // loading it with soil). Do not hide how to unload the current item.
       const unload = thing.id === -1 && !parts?.has(gd.base(held));
@@ -183,4 +177,22 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null, pla
     }
   }
   return [...lines, ...shown.map((t) => t.text)].join("\n");
+}
+
+/** A planting action can succeed without starting any growth. Report the
+ * missing condition once on the actual result, even if a component was
+ * looked up. Never infer either planting or watering from a goal or speech. */
+export function plantingResult(gd: GameData, result: string): string | undefined {
+  const dry = /^use: tile \(-?\d+,\s*-?\d+\) [^;\n]+? -> (Dry Planted [^;\n]+)(?:; holding [^;\n]+ -> nothing)?$/.exec(result)?.[1];
+  if (!dry) return;
+  const id = gd.idByName(dry);
+  if (!id || gd.transition(-1, id)) return;
+  const wet = dry.replace(/^Dry /, "Wet ");
+  const use = gd.usesAsTarget(id).filter(t => t.actor > 0 && gd.name(t.newTarget) === wet &&
+    !t.move && !t.lastUseActor && !t.lastUseTarget && !gd.isPlaceholder(t.actor) &&
+    Number.isFinite(gd.depth(t.actor)) && gd.transition(t.actor, id) === t &&
+    (gd.transition(-1, t.newTarget)?.autoDecaySeconds ?? 0) > 0)
+    .sort((a, b) => gd.depth(a.actor) - gd.depth(b.actor))[0];
+  if (!use) return;
+  return `${dry} needs water to grow. ${gd.name(use.actor)} on it makes ${wet}. For the steps, call recall with ${JSON.stringify({ topic: wet })}.`;
 }

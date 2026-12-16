@@ -344,8 +344,13 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
   if (!me) return out;
   const myAge = w.currentAge(me);
   const pos = w.posOf(me);
-  for (const k of Object.keys(out.cry)) if (!w.players.has(Number(k))) delete out.cry[k];
-  for (const k of Object.keys(out.ground)) if (!w.players.has(Number(k))) delete out.ground[k];
+  // A child can wean in sight. A stale cry would keep deferring help long after the last infant grew up.
+  for (const notices of [out.cry, out.ground]) {
+    for (const key of Object.keys(notices)) {
+      const child = w.players.get(Number(key));
+      if (!child || w.currentAge(child) >= 3) delete notices[key];
+    }
+  }
   if (myAge < 3) return out;
   for (const p of w.players.values()) {
     if (p.id === me.id || w.currentAge(p) >= 3) continue;
@@ -407,7 +412,19 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
     const who = name ? `Your baby ${familyShort(c, name)}` : "Your baby";
     const first = `${who} is ${hears ? crying : "hungry"}, ${where}.`;
     const next = !nurses(w, me) ? `You cannot nurse ${her}. Once ${she.toLowerCase()} is on the ground, give ${her} food or let a nursing woman pick ${her} up.` : inArms ? "" : carrier ? `${she} is not fed there. Only a woman of 14 to 40 feeds ${her} by picking ${her} up.` : `Pick ${her} up to feed ${her}.`;
-    out.lines.push(next ? `${first} ${next}` : first);
+    // A second hunger notice can arrive during a long errand. Give the
+    // existing pickup syntax only if the visible reference is unambiguous.
+    // Calling it can include a walk. No action is taken here.
+    let how = "";
+    if (c.resultHints && last != null && i.round - last >= CRY_EVERY_MOTHER && !carrier && nurses(w, me) && me.held.id >= 0 &&
+        !c.gd.condition(me.held.id) && w.food > Math.max(3, Math.floor(w.foodCapacity / 4))) {
+      const own = kinTarget(c, "my baby", peopleAround(c));
+      if (own.kind === "one" && own.id === p.id) {
+        how = me.held.id ? " To free your hands for pickup, call drop with {}."
+          : ' For pickup, call pick_up_baby with {"person":"my baby"}.';
+      }
+    }
+    out.lines.push(next ? `${first} ${next}${how}` : first);
   }
   return out;
 }

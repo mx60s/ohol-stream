@@ -1,5 +1,6 @@
 import type { GameData, Transition } from "../game/gameData.ts";
 import { walkBack, type SearchResult } from "../game/search.ts";
+import { fromStack, stackFor, substitute, vesselHarvest } from "./recipe-substitutes.ts";
 import { depleted } from "./trace-missing-go.ts";
 import { errands, firstAction } from "./recipe-travel.ts";
 import { timedDecay } from "./observe.ts";
@@ -43,12 +44,13 @@ type Progress = { lines: string[]; direct?: Transition; done?: boolean };
 
 /** One open recipe. Show preparation separately from a run of quick timed
  * changes. Once a stage is visible, only its remaining inputs are relevant. */
-export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[], places?: Places): Progress | undefined {
+export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[], places?: Places, focus?: number): Progress | undefined {
   const { gd, w } = c;
   const me = w.self!;
   const graph = index(gd, recipe);
   if (!graph) return;
-  const { goal, steps, byProduct } = graph;
+  const { steps, byProduct } = graph;
+  const goal = focus ?? graph.goal;
   const name = (id: number) => id === -1 ? "empty ground" : gd.name(id);
   const hand = gd.base(me.held.id);
   const age = w.currentAge(me);
@@ -122,13 +124,30 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
     // been checked. Keep physical quantities and timer gates local.
     const n = (needed.get(makes) ?? 0) - count(makes) - (makes === goal ? 0 : leads(makes));
     if (n <= 0) continue;
+    const stack = stackFor(gd, makes);
     // Equivalent harvests (e.g. other growth stages, trees of another
     // species). Check the current transition, not the tile's display name.
     if (t.actor === 0 && t.newActor === makes && gd.isPermanent(t.target)) {
-      const other = things.find(p => ground.has(gd.base(p.id)) && gd.isPermanent(p.id) &&
-        !gd.get(p.id)?.numSlots && gd.depth(p.id) <= 2 && gd.transition(0, p.id)?.newActor === makes);
-      if (other) t = gd.transition(0, other.id)!;
+      const other = things.find(p => {
+        const use = gd.transition(0, p.id);
+        if (!use || use.move || use.lastUseTarget || use.newActor !== makes || gd.get(p.id)?.numSlots ||
+            gd.base(p.id) === stack || !ground.has(gd.base(p.id))) return false;
+        // Harvesting a loose source is safe when it stays intact, e.g.
+        // taking a seed from a harvested sheaf instead of a standing plant.
+        return (gd.isPermanent(p.id) && gd.depth(p.id) <= 2) || use.newTarget === p.id;
+      });
+      if (other) {
+        const harvest = gd.transition(0, other.id)!;
+        t = harvest.target === gd.base(other.id) ? harvest : { ...harvest, target: gd.base(other.id) };
+      }
     }
+    // Draw one missing intermediate at a time. Do not unpack a requested
+    // stack, a final product, or more material while a loose copy is here.
+    if (stack && !running && makes !== goal && !count(makes) && !byProduct.has(stack) && !needed.has(stack)) {
+      const pile = ground.get(stack)?.[0];
+      if (pile) t = fromStack(gd, makes, pile, age) ?? t;
+    }
+    if (!timed && n === 1) t = substitute(gd, t, makes, me.held.id, age, ground, work) ?? t;
     const forId = prep.has(makes) ? makes : branch.get(makes) ?? goal;
     work.push({ t, makes, n, forId });
     // Co-products share inputs. Supplying both takes the larger number of
@@ -160,8 +179,8 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
     !(durableMissing && !haveSites && !running && Number.isFinite(seconds(forId))));
   const choices = [];
   for (const { t, makes, forId, n } of pending) {
-    if ((gd.get(t.newActor)?.minPickupAge ?? 0) > age || gd.get(t.target)?.numSlots) continue;
-    if (gd.get(t.actor)?.numSlots && (!gd.isPermanent(t.target) || (hand && t.actor !== hand))) continue;
+    if ((gd.get(t.newActor)?.minPickupAge ?? 0) > age || (gd.get(t.target)?.numSlots && !vesselHarvest(gd, t))) continue;
+    if (gd.get(t.actor)?.numSlots && !gd.isPermanent(t.target)) continue;
     if (!running) {
       route.pair(t, makes);
       route.harvest(t, makes);
@@ -180,18 +199,54 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
     // Delay consuming the last reusable tool while another step can still
     // use it. Keep that option if there is no other pairing in view.
     const spendsTool = reusable.has(t.actor) && count(t.actor) === 1 && gd.base(use.newActor) !== t.actor;
-    const score = (running && (quick(t.actor) || quick(t.target)) ? 200 : 0) - (spendsTool ? 150 : 0)
+    // Keep the last durable input for a timed sequence when the new
+    // intermediate would just sit there. A ready partner can justify
+    // making the first copy, and the cut remains a fallback.
+    const spendsPrep = timed && !running && !quick(makes) && makes !== goal &&
+      [t.actor, t.target].some(id => prep.has(id) && route.portable(id) && count(id) <= prep.get(id)! &&
+        gd.base(use.newActor) !== id && gd.base(use.newTarget) !== id) &&
+      (count(makes) > 0 || !pending.some(({ t: next }) =>
+        (next.actor === makes && count(next.target)) || (next.target === makes && count(next.actor))));
+    // Prefer another pair over cutting. Don't discard the tool in hand
+    // just to harvest an unrelated raw material.
+    const penalty = spendsTool ? 150 : spendsPrep ? 120 : 0;
+    const score = (running && (quick(t.actor) || quick(t.target)) ? 200 : 0) - penalty
       + (t.actor > 0 && (holding || swap) ? 100 : 0) + (t.actor > 0 ? 30 : 0)
       // On a trip away from the assembled tools, prefer the source at
       // our feet over an unrelated higher-depth harvest across the view.
       + (haveSites && !t.actor ? -target.d : gd.depth(makes) - (actor?.d ?? 0) / 20 - target.d / 20);
-    choices.push({ score, holding, swap, actor, target, use, makes, forId, n });
+    choices.push({ score, holding, swap, actor, target, use, makes, forId, n, spendsPrep });
   }
   const choice = choices.sort((a, b) => b.score - a.score)[0];
+  // A long recipe may contain its own short-lived sequence, e.g. lighting
+  // a kiln while making a bowl. Use the same prep checks before starting
+  // its first timer, and keep an active countdown ahead of unrelated work.
+  // Refocus only inside the open graph, without opening a new recipe.
+  if (!timed && !focus) {
+    const active = work.find(({ t }) => [t.actor, t.target].some(id => byProduct.has(id) && quick(id) && count(id)));
+    let item = active?.makes ?? (choice && quick(choice.makes) ? choice.makes : undefined);
+    while (item != null && quick(item)) {
+      const next = work.find(({ t }) => t.actor === item || t.target === item)?.makes;
+      item = next && gd.depth(next) > gd.depth(item) ? next : undefined;
+    }
+    if (item && item !== goal && !count(item)) {
+      const inner = recipeProgress(c, recipe, things, places, item);
+      if (inner) return { ...inner, lines: [`For ${name(goal)}, the ${name(item)} step has a timer.`, ...inner.lines] };
+    }
+  }
   const trip = route.trips.sort((a, b) => b.score - a.score)[0];
+  // Before leaving a sole prepared part at a remote harvest, put it with
+  // another durable part. Do this on arrival too, before walking back out.
+  // Don't interrupt a usable pairing or a trip to a known partner.
+  if (timed && !running && durableMissing && !haveSites && prep.has(hand) && route.portable(hand) &&
+      !ground.has(hand) && !leads(hand) && (!choice || (!choice.actor && !choice.holding)) && (!trip || trip.score < 0)) {
+    const collect = route.gather(parts);
+    if (collect) return { lines: [...lines, collect] };
+  }
   // A visible, usable pair and an active clock take precedence. Otherwise
   // a known complement can beat starting again on a lower branch.
-  if (trip && (!choice || (!choice.holding && !choice.swap && trip.score > gd.depth(choice.makes) * 10 + 4))) {
+  if (trip && (!choice || (choice.spendsPrep && trip.score > 0) ||
+      (!choice.holding && !choice.swap && trip.score > gd.depth(choice.makes) * 10 + 4))) {
     if (timed && trip.score < 0 && prep.has(hand) && !durableMissing)
       return { lines: [...lines, `Before fetching another ingredient, call drop with {} to leave ${name(hand)} here.`] };
     return { lines: [...lines, trip.text] };
@@ -222,16 +277,18 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
         // A bare tree can be used successfully forever without yielding
         // the requested branch. Name the difference even on a successful
         // harvest and keep the location of a prepared item in the message.
-        if (t.actor === 0 && absent.includes(t.target) && !running) {
-          const bare = depleted(c, name(t.target), things).trim();
+        if (absent.includes(t.target) && !running) {
+          const bare = !t.actor && depleted(c, name(t.target), things).trim();
           if (bare) lines.push(bare);
-          if (timed && t.newActor === makes && ![...w.players.values()].some(p =>
+          const unknownSource = t.actor > 0 && hand === t.actor && !quick(hand) && gd.isPermanent(t.target) &&
+            (gd.get(t.target)?.mapChance ?? 0) > 0 && !places?.[name(t.target)]?.at.length;
+          if (((!t.actor && timed && t.newActor === makes) || unknownSource) && ![...w.players.values()].some(p =>
               p.ancestors[0] === me.id && w.currentAge(p) < 3)) {
             const station = parts.filter(id => route.portable(id) && (ground.has(id) || leads(id)))
               .sort((a, b) => gd.depth(b) - gd.depth(a))[0];
             const p = ground.get(station)?.[0];
             const site = p ? [p.x, p.y] : station ? route.seen(station)[0] : undefined;
-            const back = site ? ` Bring ${name(makes)} back to where you saw ${name(station)} at (${site.join(", ")}).` : "";
+            const back = !t.actor && site ? ` Bring ${name(makes)} back to where you saw ${name(station)} at (${site.join(", ")}).` : "";
             lines.push(`To explore, use go with a distance and a new compass direction.${back}`);
           }
         }
@@ -249,12 +306,12 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
   }
   if (swap && actor) {
     lines.push(`${prefix}: drop ${name(hand)} on ${actor.name} ${where(actor)} to swap. Then use ${actor.name} on ${name(hand)} to make ${name(makes)}.`);
-    lines.push(firstAction(actor, hand));
+    lines.push(firstAction(gd, actor, hand));
     return { lines };
   }
   const source = actor ? `${actor.name} ${where(actor)}` : "bare hands";
   lines.push(`${prefix}: ${source} on ${target.name} ${where(target)} makes ${name(makes)}${countText ? " (" + countText + ")" : ""}.`);
   if (!actor) lines.push(`Bare hands require putting down ${name(hand)} first. Call drop with {}.`);
-  else lines.push(firstAction(actor, hand));
+  else lines.push(firstAction(gd, actor, hand));
   return { lines };
 }

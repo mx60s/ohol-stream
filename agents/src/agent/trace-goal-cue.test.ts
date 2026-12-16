@@ -137,3 +137,19 @@ test("real set_goal and think results can both prompt, but only once in a life a
     assert.equal(r.A.trace.mem.told.filter((k: string) => k === "goalRecipe").length, 1);
   }));
 });
+
+test("an explicitly named larger project can get one lookup hint after working on a component", () => {
+  const { tr, draft, c } = fresh({}, "Use the Ember Leaf to start a fire at the pond.");
+  tr.recipe = { title: "Ember Leaf", steps: ["..."] };
+  tr.mem.told.push("goalRecipe");
+  assert.match(draft().text, /Ember Leaf is part of the Fire recipe.*recall with \{"topic":"Fire"\}/);
+  assert.doesNotMatch(draft(true).text, /whole recipe/);
+  assert.equal(tr.recipe.title, "Ember Leaf");
+  for (const other of ["Make a Basket.", "Light a fire or eat nearby.", "Avoid starting a fire.", "Make an Ember Leaf."])
+    assert.equal(goalCue(c, tr, other), undefined);
+  tr.mem.told.push("largerRecipe");
+  assert.doesNotMatch(draft().text, /whole recipe/);
+  const other = fresh({}, "Make a Stone Hatchet.");
+  other.tr.recipe = { title: "Tied Short Shaft", steps: ["..."] };
+  assert.match(other.draft().text, /Tied Short Shaft is part of the Stone Hatchet recipe/);
+});

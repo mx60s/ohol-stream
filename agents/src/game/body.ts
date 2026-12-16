@@ -434,14 +434,16 @@ export class Body {
   }
 
   /** Get orthogonally adjacent to (or onto, if walkable) a target tile. */
-  async approach(x: number, y: number, maxTiles = Infinity): Promise<string> {
+  async approach(x: number, y: number, maxTiles = Infinity, preferBeside = false): Promise<string> {
     const carried = this.carriedNoWalk();
     if (carried) return carried;
     const p = this.pos;
     if (!p) return "no body";
-    if (isAdj4(p, [x, y]) || (p[0] === x && p[1] === y)) return "arrived";
+    if (isAdj4(p, [x, y]) || (!preferBeside && p[0] === x && p[1] === y)) return "arrived";
     const goals: Pos[] = DIRS4.map(([dx, dy]) => [x + dx, y + dy] as Pos).filter(([gx, gy]) => this.world.walkable(gx, gy));
-    if (this.world.walkable(x, y)) goals.push([x, y]);
+    // Keep the existing approach if there is no alternative. Some
+    // blocking products (e.g. stacks) can still be made underfoot.
+    if ((!preferBeside || !goals.length) && this.world.walkable(x, y)) goals.push([x, y]);
     if (!goals.length) return "target is surrounded, can't reach it";
     const r = await this.walkTo(goals, 8, [x, y], maxTiles);
     const q = this.pos!;
@@ -581,7 +583,16 @@ export class Body {
       // "use: tile ... -> ..." like any use (inventions.ts and director.ts read products from it)
       return this.summarize("use", x, y, r);
     }
-    const a = await this.approach(x, y);
+    // server.cpp rejects a wall (blocksWalking && floorHugging) when
+    // someone is standing still on the target. Approach new solid structures
+    // from beside the site, including after a separate go onto the stakes.
+    // The client table has blocksWalking but not floorHugging. Prefer an
+    // adjacent tile rather than rejecting other potentially legal uses.
+    const input = this.world.objAt(x, y).id;
+    const before = this.world.self?.held.id ?? 0;
+    const makes = before > 0 && input > 0 ? this.gd.transition(before, input)?.newTarget : undefined;
+    const solid = !!makes && this.gd.isPermanent(makes) && this.gd.blocksWalking(makes) && !this.gd.blocksWalking(input);
+    const a = await this.approach(x, y, Infinity, solid);
     if (a !== "arrived") return `couldn't reach (${x},${y}): ${a}`;
     const heldId = this.world.self?.held.id ?? 0;
     const blocked = this.conditionBlock();
@@ -617,6 +628,13 @@ export class Body {
     }
     if (/nothing happened$/.test(out) && held === 0 && o && o.permanent && !(o.numSlots > 0) && !this.gd.transition(0, target))
       return `${out} (bare hands do nothing on ${withArticle(this.gd.name(target))}; it's fixed in place and can't be carried${this.worksOn(target, 0)})`;
+    if (this.resultHints && solid && /nothing happened$/.test(out) && !r.cellChanged && heldId === before && target === input &&
+        [...this.world.players.values()].some(p => {
+          const pos = this.world.posOf(p);
+          return pos[0] === x && pos[1] === y;
+        })) {
+      return out + " (someone is on the site and may be blocking construction; walls need a clear tile)";
+    }
     return /nothing happened$/.test(out) ? out + this.tileNow(x, y, r.cellChanged) : out;
   }
 

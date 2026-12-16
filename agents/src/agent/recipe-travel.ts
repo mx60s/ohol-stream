@@ -7,9 +7,20 @@ const args = ([x, y]: Spot) => JSON.stringify({ x, y });
 const at = (p: Thing): Spot => [p.x, p.y];
 const dist = (a: Spot, b: Spot) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]));
 
-export function firstAction(item: Thing, hand: number): string {
+export function firstAction(gd: GameData, item: Thing, hand: number): string {
+  if (hand && gd.get(item.id)?.numSlots) return 'To pick up ' + item.name + ', first call drop with {} to free your hands.';
   return hand ? `To swap, call drop with ${args(at(item))}. An untargeted drop leaves your hands empty.`
     : `To pick up ${item.name}, call use with ${args(at(item))}. Walking alone leaves hands empty.`;
+}
+
+// Showing a distant coordinate before pickup encouraged repeated walks
+// between two known sites. Keep the local action specific. The route is
+// recomputed from the next observation, once the item is actually held.
+function beforeTravel(gd: GameData, item: Thing, hand: number): string {
+  const take = hand && !gd.get(item.id)?.numSlots
+    ? `To swap for ${item.name}, call drop with ${args(at(item))}.`
+    : firstAction(gd, item, hand);
+  return `Walking now leaves ${item.name} behind. ${take}`;
 }
 
 /** Short errands within a familiar area. Work from the player's sightings alone.
@@ -29,7 +40,9 @@ export function errands(gd: GameData, places: Places | undefined, pos: Spot, age
     return nearby.get(id)!;
   }
   function portable(id: number) {
-    return id > 0 && !gd.isPermanent(id) && !gd.get(id)?.numSlots && !gd.transition(0, id)
+    // A vessel is usable only when actually seen empty. Sightings alone
+    // never tell us whether an offscreen vessel still has free space.
+    return id > 0 && !gd.isPermanent(id) && (!gd.get(id)?.numSlots || hand === id || ground.has(id)) && !gd.transition(0, id)
       && !gd.transition(-1, id) && (gd.get(id)?.minPickupAge ?? 0) <= age;
   }
   const line = (id: number, a: Spot) => `${gd.name(id)} last seen ${placeWhere(pos, a)} (may be gone).`;
@@ -58,10 +71,12 @@ export function errands(gd: GameData, places: Places | undefined, pos: Spot, age
       if ((!holding && !item) || !portable(here)) continue;
       const to = seen(there)[0];
       if (!to || (ground.get(there)?.length ?? 0) + Number(hand === there) > Number(here === there)) continue;
-      const action = holding ? `Carry ${gd.name(here)} there. ${walk(to)}` : firstAction(item!, hand);
+      const action = holding
+        ? `${line(there, to)} Carry ${gd.name(here)} there. ${walk(to)}`
+        : `${gd.name(there)} was last seen elsewhere and may be gone. ${beforeTravel(gd, item!, hand)}`;
       const combine = `${gd.name(t.actor)} on ${t.actor === t.target ? "another " : ""}${gd.name(t.target)} makes ${gd.name(makes)}.`;
       const score = gd.depth(makes) * 10 + (holding ? 50 : 0) - dist(to, pos) / 2;
-      trips.push({ score, text: `${combine} ${line(there, to)} ${action}` });
+      trips.push({ score, text: `${combine} ${action}` });
     }
   }
   function harvest(t: Transition, makes: number) {
@@ -106,7 +121,7 @@ export function errands(gd: GameData, places: Places | undefined, pos: Spot, age
     }
     for (const part of locations) {
       if (dist(part.site, site) <= VIEW_RADIUS) continue;
-      if (part.item) return `${lead}Bring ${part.item.name} to ${item ? gd.name(id) : "that site"}. ${firstAction(part.item, hand)}`;
+      if (part.item) return `Bring the timed ingredients together. ${beforeTravel(gd, part.item, hand)}`;
       return `Bring the timed ingredients together. ${line(part.id, part.site)} ${walk(part.site)}`;
     }
     // The durable items are together. Allow an errand for an expiring
