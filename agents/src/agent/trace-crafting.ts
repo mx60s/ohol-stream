@@ -43,7 +43,8 @@ function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: Rea
   if (t) {
     const result = useResult(gd, t, held, thing.id);
     if (result === "something happens") return;
-    return { matched: recipe.has(stepLine(gd, t)), line: `Use ${held ? gd.name(held) : "bare hands"} on ${where}: ${result}.` };
+    const direct = stepLine(gd, t);
+    return { matched: recipe.has(direct), direct, line: `Use ${held ? gd.name(held) : "bare hands"} on ${where}: ${result}.` };
   }
   if (!held || target.permanent || age < target.minPickupAge) return;
   // The trace's existing drop(x,y) swaps two loose things. Swapping changes
@@ -58,15 +59,20 @@ function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: Rea
 
 /** Only the current hand and visible ground. Rendering never acts or changes the world. */
 export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): string {
+  return traceCraftingPanel(c, recipe).text;
+}
+
+/** A fresh look and its future cut snapshot share a single reading of the timers. */
+export function traceCraftingPanel(c: ViewCtx, recipe?: SearchResult | null, printed?: readonly string[]): { text: string; timers: string } {
   const { w, gd, clock } = c;
   const me = w.self;
-  if (!me) return "";
+  if (!me) return { text: "", timers: "" };
   const now = w.now();
   const things = thingsAround(c);
   const held = me.held.id;
   const age = w.currentAge(me);
   const lines: string[] = [];
-  if (age >= 3 && held >= 0 && !w.carrierOf(me) && !gd.condition(held) && !gd.isOwnable(held) && !me.held.contained.length && !gd.get(held)?.numSlots) {
+  if ((!printed || printed.length) && age >= 3 && held >= 0 && !w.carrierOf(me) && !gd.condition(held) && !gd.isOwnable(held) && !me.held.contained.length && !gd.get(held)?.numSlots) {
     const recipeSteps = new Set(recipe?.kind === "steps" ? recipe.steps : []);
     const seen = new Set<number>();
     const options = [];
@@ -78,7 +84,12 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): st
     }
     // Otherwise retain nearest-first order, including when there is no lookup.
     options.sort((a, b) => Number(b.matched) - Number(a.matched));
-    if (options.length) lines.push("Possible uses nearby:", ...options.slice(0, MAX_OPTIONS).map(x => x.line));
+    // Start with exactly the old menu. Never promote a fourth option.
+    // An ordinary turn may repeat a previously printed direct use. Extra
+    // uses and multi-action swaps require a deliberate look.
+    const kept = options.slice(0, MAX_OPTIONS).filter(o => !printed ||
+      (o.matched && o.direct !== undefined && printed.includes(o.direct)));
+    if (kept.length) lines.push("Possible uses nearby:", ...kept.map(x => x.line));
   }
   const parts = partsOf(gd, recipe);
   const timers: { base: number; forRecipe: boolean; leftMs: number; text: string }[] = [];
@@ -106,5 +117,6 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null): st
       if (t.base !== shown[0].base && t.leftMs < shown[1].leftMs) shown[1] = t;
     }
   }
-  return [...lines, ...shown.map((t) => t.text)].join("\n");
+  const timerLines = shown.map((t) => t.text);
+  return { text: [...lines, ...timerLines].join("\n"), timers: timerLines.join("\n") };
 }

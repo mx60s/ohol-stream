@@ -637,7 +637,8 @@ function compactPairs(opening: string, turns: TraceTurn[], draft: string) {
 }
 
 // Keep a complete transcript around conversation, reflection and care alerts.
-const keepThoughts = /\b(?:said|cried|says) "|\b(?:read aloud|you are thinking|you thought for|baby|babies|birth|crying|nurs(?:e|ing)|hungry|starving|wound(?:ed)?|bleeding|died)\b/i;
+const careOrReflection = /\b(?:you are thinking|you thought for|baby|babies|birth|crying|nurs(?:e|ing)|hungry|starving|wound(?:ed)?|bleeding|died)\b/i;
+const keepThoughts = (text: string) => careOrReflection.test(text) || /\b(?:said|cried|says) "|\bread aloud\b/i.test(text);
 
 /**
  * Only repeated *text* in the current window. Require three complete, consecutive
@@ -647,14 +648,14 @@ const keepThoughts = /\b(?:said|cried|says) "|\b(?:read aloud|you are thinking|y
  */
 function duplicateThoughtStart(t: TraceSaved, draft: string): number {
   const n = t.turns.length;
-  if (n < 3 || keepThoughts.test(draft) || keepThoughts.test(t.turns[n - 1]!.world ?? "")) return n;
+  if (n < 3 || keepThoughts(draft) || keepThoughts(t.turns[n - 1]!.world ?? "")) return n;
   const reverse: string[] = [];
   let firstUse = Infinity;
   for (let i = n - 1; i >= 0; i--) {
     const turn = t.turns[i]!;
     if (!["use", "drop", "go", "look"].includes(turn.name) || !turn.thought || turn.recipe !== undefined || "thought" in turn.args) break;
     const before = i ? t.turns[i - 1]!.world : t.opening;
-    if (!before || keepThoughts.test(before) || keepThoughts.test(turn.thought)) break;
+    if (!before || keepThoughts(before) || keepThoughts(turn.thought)) break;
     if (turn.name === "use" && firstUse === Infinity) firstUse = n - i;
     reverse.push(traceCallKey(turn) + "\n" + turn.thought);
   }
@@ -667,19 +668,58 @@ function duplicateThoughtStart(t: TraceSaved, draft: string): number {
 }
 
 /**
+ * Find the shortest exact tool-call period ending at the last turn. Speech
+ * and lookups can recur inside it but retain their complete text. Each slot
+ * keeps every distinct rationale once, even if two slots use the same tool
+ * and arguments. The result is local to this rendering of the visible window.
+ */
+function duplicateLapThoughts(t: TraceSaved, draft: string): Set<number> | undefined {
+  const n = t.turns.length;
+  if (n < 9 || careOrReflection.test(draft) || careOrReflection.test(t.turns[n - 1]!.world ?? "")) return;
+  const reverse: string[] = [];
+  let firstUse = Infinity;
+  for (let i = n - 1; i >= 0; i--) {
+    const turn = t.turns[i]!;
+    if (!["use", "go", "look", "drop", "say", "recall"].includes(turn.name) || "thought" in turn.args) break;
+    const before = i ? t.turns[i - 1]!.world : t.opening;
+    if (!before || careOrReflection.test(before)) break;
+    if (turn.name === "use" && firstUse === Infinity) firstUse = n - i;
+    reverse.push(traceCallKey(turn));
+  }
+  for (let p = firstUse; p <= 16 && 3 * p <= reverse.length; p++) {
+    let size = p;
+    while (size < reverse.length && reverse[size] === reverse[size - p]) size++;
+    if (size < Math.max(9, 3 * p)) continue;
+    const seen = Array.from({ length: p }, () => new Set<string>());
+    const omit = new Set<number>();
+    for (let i = n - size; i < n; i++) {
+      const turn = t.turns[i]!;
+      if (turn.name === "say" || turn.name === "recall" || !turn.thought || keepThoughts(turn.thought)) continue;
+      if (typeof turn.args.target === "string" && careOrReflection.test(turn.args.target)) continue;
+      const slot = seen[i % p]!;
+      if (slot.has(turn.thought)) omit.add(i);
+      else slot.add(turn.thought);
+    }
+    return omit;
+  }
+}
+
+/**
  * The messages of one request: the system prompt, the opening, then each call and its result, then `draft`, the world
  * message being answered now. toolResponse: results go inside <tool_response> tags in a user turn, exactly what
  * Qwen3's template writes for a tool message (the opening is a plain user message either way).
  */
-export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean; compactThoughts?: boolean }): ChatMessage[] {
+export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean; compactThoughts?: boolean; compactLaps?: boolean }): ChatMessage[] {
   const result = (s: string) => (o.toolResponse ? `<tool_response>\n${s}\n</tool_response>` : s);
   const out: ChatMessage[] = [{ role: "system", content: system }];
   if (t.opening == null) return [...out, { role: "user", content: draft }];
   const { opening, turns } = o.loopCompression ? compactPairs(t.opening, t.turns, draft) : t;
   out.push({ role: "user", content: opening! });
-  const omitFrom = o.compactThoughts && !o.thoughtArg && !o.loopCompression && !o.callsOnly ? duplicateThoughtStart(t, draft) : turns.length;
+  const textOnly = !o.thoughtArg && !o.loopCompression && !o.callsOnly;
+  const omitFrom = textOnly && o.compactThoughts && !o.compactLaps ? duplicateThoughtStart(t, draft) : turns.length;
+  const duplicateLaps = textOnly && o.compactLaps ? duplicateLapThoughts(t, draft) : undefined;
   for (const [i, turn] of turns.entries()) {
-    out.push({ role: "assistant", content: callText(o.callsOnly || i >= omitFrom ? { ...turn, thought: "" } : turn, o.thoughtArg) });
+    out.push({ role: "assistant", content: callText(o.callsOnly || i >= omitFrom || duplicateLaps?.has(i) ? { ...turn, thought: "" } : turn, o.thoughtArg) });
     out.push({ role: "user", content: result(turn.world ?? draft) });
   }
   return out;

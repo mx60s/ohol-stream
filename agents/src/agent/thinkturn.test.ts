@@ -788,6 +788,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.ok(RESUME_FIELDS.includes("traceCraftingHelp"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: true }, false).problems[0], /traceCraftingHelp false/);
+  assert.ok(RESUME_FIELDS.includes("traceMenuOnLook"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceMenuOnLook: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceMenuOnLook: true }, false).problems[0], /traceMenuOnLook false/);
   assert.ok(RESUME_FIELDS.includes("memoryYearThinking"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, memoryYearThinking: true }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, memoryYearThinking: false }, false).problems[0], /memoryYearThinking true; the settings now say false/);

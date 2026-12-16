@@ -43,7 +43,7 @@ import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
 import { rememberLookup } from "./recipe-memory.ts";
 import { recentPlaces, withSightings } from "./recent-places.ts";
-import { traceCraftingScene } from "./trace-crafting.ts";
+import { traceCraftingPanel } from "./trace-crafting.ts";
 import { traceStall } from "./trace-stall.ts";
 import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, keepFarPlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type FarSight, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
@@ -2001,20 +2001,23 @@ export class Agent implements TurnAgent<TurnPlan> {
     const babies = babyLines(c, mem, { heard, seen, round: this.round() });
     const mw = meanwhileText(c, { heard, seen: first ? [] : seen, alerts, othersActions: !!this.cfg.traceOthersActions, skip: due.skip, babies, told: results.join("\n") });
     if (mw) L.push(mw);
-    const craft = this.craftingScene(c);
-    if (craft) L.push(craft);
+    const craft = this.craftingScene(c, !first && look >= 0);
+    if (craft.text) L.push(craft.text);
+    // The answered look stays in the transcript. A future cut opening is not a new look.
+    const snapCraft = this.cfg.traceMenuOnLook ? craft.timers : craft.text;
     if (hint) L.push(hint);
     if (hunger) L.push(hunger.text);
     const body = L.join("\n");
-    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [craft, hunger?.text].filter(Boolean).join("\n")), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters, far };
+    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [snapCraft, hunger?.text].filter(Boolean).join("\n")), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters, far };
   }
 
-  private craftingScene(c: ViewCtx): string {
-    if (!this.cfg.traceCraftingHelp) return "";
+  private craftingScene(c: ViewCtx, looked = false) {
+    if (!this.cfg.traceCraftingHelp) return { text: "", timers: "" };
     const recipe = this.trace?.recipe;
     if (!recipe) this.craftingRecipe = null;
     else if (this.craftingRecipe?.query !== recipe.title) this.craftingRecipe = search(this.gd, recipe.title);
-    return traceCraftingScene(c, this.craftingRecipe);
+    const filter = this.cfg.traceMenuOnLook && !looked ? recipe?.steps ?? [] : undefined;
+    return traceCraftingPanel(c, this.craftingRecipe, filter);
   }
 
   /** "Your goal, set at 22: ..." for an opening message (the goal is not shown each turn); null without a goal */
@@ -2106,12 +2109,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     const current = this.traceDraft(world, consumed, hint);
     // Query existing memory for this request only. The next decision can
     // see a different map. Never replay an old retrieval as a current one.
-    const compactThoughts = !!this.cfg.traceWorkingMemory && !child && !this.obsUrgent;
+    const memory = !!this.cfg.traceWorkingMemory && !child && !this.obsUrgent;
     const ownCry = Object.keys(current.babies.cry).some(id => {
       const baby = world.players.get(Number(id));
       return baby?.ancestors[0] === me.id && world.currentAge(baby) < BABY_AGE;
     });
-    const places = compactThoughts && !ownCry && !this.traceHungerAdvice(world)
+    const calm = memory && !ownCry && !this.traceHungerAdvice(world);
+    const places = calm
       ? recentPlaces(this.viewCtx(world), tr.mem, tr.recipe) : "";
     const draft = places ? { ...current, text: withSightings(current.text, places) } : current;
     const obsBuiltAt = Date.now();
@@ -2141,7 +2145,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     // Single failures already have a repeat guard. After a think turn, give the model
     // its full history to act on the result, even if the preceding lap still matches.
     const callsOnly = period > 1 && tr.turns.at(-1)?.name !== "think";
-    const render = () => traceMessages(system, view(), draft.text, { ...wire, callsOnly, compactThoughts });
+    const render = () => {
+      const history = view();
+      // Short windows allow only identical repetitions. On long windows
+      // retain speech and lookups in place when a whole sequence recurs.
+      const replay = calm && history.turns.length >= 9;
+      return traceMessages(system, history, draft.text, { ...wire, callsOnly, compactThoughts: calm && !replay, compactLaps: replay });
+    };
     let messages = render();
     let res: LlmResult;
     let trimmedFor: string | null = null;
@@ -3281,7 +3291,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       // she remembers, one look, and the question. It is not kept; the conclusion is (finishThinking)
       const c = this.viewCtx(w);
       const { tools, system, wire } = this.traceSetup(w);
-      const scene = this.craftingScene(c);
+      const scene = this.craftingScene(c).text;
       const positions = this.cfg.traceWorkingMemory && !this.traceHungerAdvice(w) ? recentPlaces(c, this.trace.mem, this.trace.recipe, true) : "";
       const craft = [scene, positions].filter(Boolean).join("\n");
       observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c, far)}\n\n${craft ? craft + "\n\n" : ""}${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
