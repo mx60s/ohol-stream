@@ -37,16 +37,16 @@ import { stepFailed, stepLabel, seenSnapshot, staleness, tileStaleness, type See
 import { dangerKeysNear, snapshot, bodyEvents, speechEvent, deathEvent, birthEvent, dangerEvents, posseEvent, fightNoticeEvent, othersWoundEvents, type DangerAlerts, type Salient, type BodySnapshot } from "./salience.ts";
 import { turnClock, realMs, turnsAgo } from "./turns.ts";
 import { CraftPlanner, craftBudgetMs, runCraft } from "../game/craft.ts";
-import { search, searchSection, searchSummary, walkBack, type SearchResult } from "../game/search.ts";
+import { search, searchSection, searchSummary, type SearchResult } from "../game/search.ts";
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { plantingResult, traceCraftingScene } from "./trace-crafting.ts";
-import { goalCue } from "./trace-goal-cue.ts";
-import { missingGo } from "./trace-missing-go.ts";
-import { traceFreeHands, traceMaterialLoop, traceStall } from "./trace-stall.ts";
+import { rememberLookup } from "./recipe-memory.ts";
+import { recentPlaces, withSightings } from "./recent-places.ts";
+import { traceCraftingScene } from "./trace-crafting.ts";
+import { traceStall } from "./trace-stall.ts";
 import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
-import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
+import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, keepFarPlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type FarSight, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
 import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, saveResumeState, shiftResumeTimes, type ResumeState } from "./resumestate.ts";
@@ -278,6 +278,7 @@ interface ThinkJob {
   startActs: number;
   startHeld: number;
   thinkWindow?: { limit: number; trimmedTurns: number; retried: boolean };
+  far?: FarSight[];
   observation: string;
   obsWorldT: number;
   route: LifeRoute | null;
@@ -1904,7 +1905,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** the character's world as the trace layer's view functions take it */
   private viewCtx(world: World): ViewCtx {
-    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, gameS: this.gameTimeNow(), flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf };
+    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, gameS: this.gameTimeNow(), flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf, traceWorkingMemory: !!this.cfg.traceWorkingMemory };
   }
 
   /** "Your earlier years:" for the opening (the blocks the page would show) or for recall (all of them) */
@@ -1978,10 +1979,11 @@ export class Agent implements TurnAgent<TurnPlan> {
     const notices = [...this.traceNotices, ...due.notices];
     const L: string[] = [];
     const goalLine = this.traceGoalLine(world);
+    const far: FarSight[] | undefined = c.traceWorkingMemory ? [] : undefined;
     if (first) {
       const years = this.traceYears();
       if (years) L.push(years, "");
-      L.push(identityText(c), ...(goalLine ? [goalLine] : []), lookText(c));
+      L.push(identityText(c), ...(goalLine ? [goalLine] : []), lookText(c, far));
     }
     // A successful look describes the same instant as food, timers and name resolution.
     // Older saves kept the fully rendered scene. Leave interrupted and suppressed calls alone,
@@ -1990,57 +1992,29 @@ export class Agent implements TurnAgent<TurnPlan> {
     const look = last?.name.toLowerCase() === "look" && last.world == null
       ? tr.results.findIndex(text => text === TRACE_PENDING_LOOK || (text.startsWith("You are at (") && text.includes("\nPeople: ") && text.includes("\nClose by: ")))
       : -1;
-    const results = look < 0 ? tr.results : tr.results.map((text, i) => i === look ? lookText(c) : text);
-    const babies = babyLines(c, mem, { heard, seen, round: this.round() });
-    // A new goal can get one optional lookup example. Like other notices this
-    // is only marked told when the draft is answered, and never deferred.
-    if (this.cfg.traceCraftingHelp && this.goal && !hunger && !consumed.some(s => s.urgent) &&
-        due.births === mem.births && !Object.keys(babies.cry).length) {
-      const cue = goalCue(c, tr, this.goal);
-      if (cue) notices.push(cue);
-    }
+    const results = look < 0 ? tr.results : tr.results.map((text, i) => i === look ? lookText(c, far) : text);
     // a line the harness keeps for her recall says so ("You will remember this.")
     L.push(...keptMarked(results, notices, mem.speech));
     const letters = speechLetters(results);
     const nv = first || look >= 0 ? { text: null, kinds: kindsInView(c) } : newInView(c, mem.view, mem.kinds);
     if (nv.text) L.push(nv.text);
+    const babies = babyLines(c, mem, { heard, seen, round: this.round() });
     const mw = meanwhileText(c, { heard, seen: first ? [] : seen, alerts, othersActions: !!this.cfg.traceOthersActions, skip: due.skip, babies, told: results.join("\n") });
     if (mw) L.push(mw);
-    // Do not bury an urgent hunger cue under a new list of possible jobs.
-    // Keep decay clocks visible and the recipe open throughout the interruption.
-    const craft = this.craftingScene(c, !!hunger, babies.cry);
+    const craft = this.craftingScene(c);
     if (craft) L.push(craft);
     if (hint) L.push(hint);
     if (hunger) L.push(hunger.text);
     const body = L.join("\n");
-    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [craft, hunger?.text].filter(Boolean).join("\n")), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters };
+    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [craft, hunger?.text].filter(Boolean).join("\n")), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters, far };
   }
 
-  private craftingScene(c: ViewCtx, hungry?: boolean, cries = this.trace?.mem.cry): string {
+  private craftingScene(c: ViewCtx): string {
     if (!this.cfg.traceCraftingHelp) return "";
-    const me = c.w.self!;
-    const ownCry = Object.keys(cries ?? {}).some(id => {
-      const child = c.w.players.get(Number(id));
-      return child?.ancestors[0] === me.id && c.w.currentAge(child) < BABY_AGE;
-    });
-    const timersOnly = ownCry || (hungry ?? !!this.traceHungerAdvice(c.w));
     const recipe = this.trace?.recipe;
-    const project = recipe?.parent ?? recipe?.title;
-    if (!project) this.craftingRecipe = null;
-    else if (this.craftingRecipe?.query !== project) this.craftingRecipe = search(this.gd, project);
-    const scene = traceCraftingScene(c, this.craftingRecipe, this.trace?.mem.places, timersOnly);
-    return !timersOnly && recipe?.parent && scene && c.w.currentAge(me) >= BABY_AGE && !c.w.carrierOf(me)
-      ? `Your earlier ${recipe.parent} recipe includes ${recipe.title}.\n${scene}` : scene;
-  }
-
-  /** A component lookup keeps the original working context without opening a second full recipe.
-   * Only explicit lookups count. Changing projects or closing the recipe drops the link. */
-  private recipeParent(title: string): string | undefined {
-    const project = this.craftingRecipe;
-    if (project?.kind !== "steps" || project.query === title) return;
-    const used = walkBack(this.gd, project.goals, "agent").some(({ t }) =>
-      [t.actor, t.target].some(id => id > 0 && this.gd.name(id) === title));
-    return used ? project.query : undefined;
+    if (!recipe) this.craftingRecipe = null;
+    else if (this.craftingRecipe?.query !== recipe.title) this.craftingRecipe = search(this.gd, recipe.title);
+    return traceCraftingScene(c, this.craftingRecipe);
   }
 
   /** "Your goal, set at 22: ..." for an opening message (the goal is not shown each turn); null without a goal */
@@ -2056,6 +2030,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   private traceCommit(d: ReturnType<Agent["traceDraft"]>, call: TraceCall): number {
     const tr = this.trace!;
     const cut = commitTurn(tr, d.text, d.snap, call, { max: this.cfg.traceTurnsMax ?? 75, keep: this.cfg.traceTurnsKeep ?? 50, years: this.traceYears() });
+    if (d.far?.length) keepFarPlaces(this.world!, tr.mem.places, d.far);
     if (d.foodShown?.kind === "nearby") {
       const { x, y, id, seenAt } = d.foodShown;
       this.world!.foodShown.set(`${x},${y}`, { x, y, id, seenAt });
@@ -2066,7 +2041,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // the year-line writer's transcript has what she was told
     for (const n of d.notices) this.mem.notice(n.text);
     this.traceNotices = [];
-    Object.assign(tr.mem, { view: d.keys, age: d.due.age, cap: d.due.cap, heat: d.due.heat, births: d.due.births, kids: d.due.kids, food: d.due.food, nursing: d.due.nursing, cry: d.babies.cry, ground: d.babies.ground, babyDistance: d.babies.babyDistance });
+    Object.assign(tr.mem, { view: d.keys, age: d.due.age, cap: d.due.cap, heat: d.due.heat, births: d.due.births, kids: d.due.kids, food: d.due.food, nursing: d.due.nursing, cry: d.babies.cry, ground: d.babies.ground });
     // the kinds of thing she has now been told of; after a cut (for the turn cap or for the token budget) the window
     // starts again from its opening's look
     tr.mem.kinds = cut || this.traceBudgetCut ? d.kinds : [...new Set([...tr.mem.kinds, ...d.kinds])].slice(-400);
@@ -2128,7 +2103,17 @@ export class Agent implements TurnAgent<TurnPlan> {
     const child = world.currentAge(me) < BABY_AGE;
     this.goalNudgeShown = false;
     const thinkContext = this.thinkOn && !child ? (this.nudgeShown ? "scheduled" : this.repeatShown ? "repeat" : hint ? "hint" : this.thinkAvailable() ? "open" : "blocked") : undefined;
-    const draft = this.traceDraft(world, consumed, hint);
+    const current = this.traceDraft(world, consumed, hint);
+    // Query existing memory for this request only. The next decision can
+    // see a different map. Never replay an old retrieval as a current one.
+    const compactThoughts = !!this.cfg.traceWorkingMemory && !child && !this.obsUrgent;
+    const ownCry = Object.keys(current.babies.cry).some(id => {
+      const baby = world.players.get(Number(id));
+      return baby?.ancestors[0] === me.id && world.currentAge(baby) < BABY_AGE;
+    });
+    const places = compactThoughts && !ownCry && !this.traceHungerAdvice(world)
+      ? recentPlaces(this.viewCtx(world), tr.mem, tr.recipe) : "";
+    const draft = places ? { ...current, text: withSightings(current.text, places) } : current;
     const obsBuiltAt = Date.now();
     this.seen = seenSnapshot(world, world.now());
     const { age, tools, system, wire } = this.traceSetup(world);
@@ -2149,30 +2134,14 @@ export class Agent implements TurnAgent<TurnPlan> {
     // context (LLM_MAX_MODEL_LEN), so the server never has to refuse it or cut the reply short
     if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: this.cfg.llmReplyMaxTokens ?? 400, years: this.traceYears(), beforeCut, estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, view(), draft.text, wire), tools)) })) this.traceBudgetCut = true;
     let opts = withWire();
-    // Fit the normal history first. A hand blocked during care needs feedback
-    // even on urgent turns. Use only cries already heard, including the short
-    // gap between reminders. A wound or a child in arms is never a loose item.
-    const enabled = this.cfg.traceLoopIntervention === "actions" && age >= BABY_AGE;
-    const freeHands = enabled && me.held.id > 0 && !this.gd.condition(me.held.id)
-      ? traceFreeHands(tr.turns, draft.text, Object.values(draft.babies.cry).some(round => this.round() - round <= 2))
-      : null;
-    const checkLoop = enabled && !freeHands && !this.obsUrgent;
-    const material = checkLoop ? traceMaterialLoop(tr.turns, draft.text) : null;
-    const period = material?.period ?? (checkLoop ? traceStall(tr.turns, draft.text) : 0);
+    // Fit the normal history first. Only this ordinary request sees past calls without
+    // their action rationales. Observations (including think results) and saved turns stay intact.
+    const period = this.cfg.traceLoopIntervention === "actions" && !this.obsUrgent && age >= BABY_AGE
+      ? traceStall(tr.turns, draft.text) : 0;
     // Single failures already have a repeat guard. After a think turn, give the model
     // its full history to act on the result, even if the preceding lap still matches.
-    const callsOnly = !!freeHands || (period > 1 && tr.turns.at(-1)?.name !== "think");
-    // The reminder is part of this request and its replay, never a receipt in
-    // saved memory. Attach hand feedback directly to the result, before any
-    // live alerts, so food, care and timer information stays in place.
-    let observation = draft.text;
-    if (freeHands) {
-      const swap = freeHands === "blocked" ? "" : "That was a swap. Swapping back leaves your hands full. ";
-      observation = draft.text.replace("\n", "\n" + swap + "To free your hands, call drop with {} (no target or coordinates) to find an empty tile.\n");
-    } else if (material?.note) {
-      observation = draft.text.replace(/\n\nHands: [^\n]+$/, status => "\n" + material.note + status);
-    }
-    const render = () => traceMessages(system, view(), observation, { ...wire, callsOnly });
+    const callsOnly = period > 1 && tr.turns.at(-1)?.name !== "think";
+    const render = () => traceMessages(system, view(), draft.text, { ...wire, callsOnly, compactThoughts });
     let messages = render();
     let res: LlmResult;
     let trimmedFor: string | null = null;
@@ -2257,8 +2226,8 @@ export class Agent implements TurnAgent<TurnPlan> {
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
-      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(callsOnly ? { loopIntervention: "actions", ...(freeHands ? { freeHands } : { loopPeriod: period }), ...(material ? { materialLaps: material.laps } : {}) } : {}), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
-      observation, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
+      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
+      observation: draft.text, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),
       // TRACE_WIRE=native: `messages` above is the native wire form; these are the same request and reply in the
@@ -2281,7 +2250,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
       return { kind: "unparseable", reason: parsed.reason, cut: res.finishReason === "length" };
     }
-    this.traceCommit(draft, parsed.call);
+    this.traceCommit(current, parsed.call);
     if (this.cfg.traceStrictReply) this.log.write('trace-decisions.jsonl', {t:Date.now(),agentId:this.id,playerId:world.selfId,...this.roundField()});
     const action = acted && "action" in acted ? acted.action : null;
     const reply: Record<string, any> = { thought: parsed.call.thought, ...(action ? { action } : { invalid: (acted as { error: string }).error }), ...(parsed.extra ? { extraCalls: parsed.extra } : {}) };
@@ -2293,9 +2262,9 @@ export class Agent implements TurnAgent<TurnPlan> {
   }
 
   /** llm.jsonl: where the conversation stands (turns in the window, turns dropped so far, times it was cut) */
-  private traceField(): { turns: number; dropped: number; cuts: number; openRecipe?: string; parentRecipe?: string } {
+  private traceField(): { turns: number; dropped: number; cuts: number; openRecipe?: string } {
     const tr = this.trace;
-    return { turns: tr?.turns.length ?? 0, dropped: tr?.dropped ?? 0, cuts: tr?.cuts ?? 0, ...(tr?.recipe && this.cfg.traceCraftingHelp ? { openRecipe: tr.recipe.title, ...(tr.recipe.parent ? { parentRecipe: tr.recipe.parent } : {}) } : {}) };
+    return { turns: tr?.turns.length ?? 0, dropped: tr?.dropped ?? 0, cuts: tr?.cuts ?? 0, ...(tr?.recipe && this.cfg.traceCraftingHelp ? { openRecipe: tr.recipe.title } : {}) };
   }
 
   /** Apply a trace decision: the thought, then the one call (goal and memory calls need no body step). */
@@ -2445,7 +2414,7 @@ export class Agent implements TurnAgent<TurnPlan> {
    * person by any other words (a flower), then where she last saw someone she knows. Otherwise the result says what is
    * near instead. Nothing is guessed. A go that resolves notes what it reached (traceReached) for its result.
    */
-  private traceTarget(a: Action, kind: "go" | "use" | "drop", xyDropped = false): string | null {
+  private traceTarget(a: Action, kind: "go" | "use" | "drop"): string | null {
     const w = this.world!, me = w.self!;
     const c = this.viewCtx(w);
     const pos = w.posOf(me);
@@ -2511,10 +2480,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       if (known) return `nothing happened (${known.name} is not in view, and you have not seen where they went)`;
     }
     const near = nearbyNames(pos, things);
-    const hint = go && this.cfg.traceCraftingHelp && !xyDropped && !carried && !this.obsUrgent && !Object.keys(mem.cry).length
-      ? missingGo(c, q, things, this.trace!.turns) : undefined;
-    const scope = carried || hint?.held ? `on the ground here${go ? " and remember no location for one" : ""}` : `here${go ? " and remember none" : ""}`;
-    return `nothing happened (you see nothing called "${q}" ${scope}${carried}${near ? `; close by: ${near}` : ""}${hint ? ". " + hint.text : ""})`;
+    const scope = carried ? `on the ground here${go ? " and remember no location for one" : ""}` : `here${go ? " and remember none" : ""}`;
+    return `nothing happened (you see nothing called "${q}" ${scope}${carried}${near ? `; close by: ${near}` : ""})`;
   }
 
   /**
@@ -2553,10 +2520,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       case "recall": {
         notePlaces(c, tr.mem.places, tr.mem.people);
         const rc = this.recallCtx(c);
-        const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[]) => {
-          const parent = this.recipeParent(title);
-          return selectTraceRecipe(tr, { title, steps, ...(parent ? { parent } : {}) });
-        } : undefined;
+        const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[]) =>
+          selectTraceRecipe(tr, this.cfg.traceWorkingMemory ? rememberLookup(this.gd, tr.recipe, { title, steps }) : { title, steps }) : undefined;
         let text: string;
         if (keep && a.what?.trim().toLowerCase() === "clear recipe") {
           text = tr.recipe ? `You closed the ${tr.recipe.title} recipe.` : "You have no recipe open.";
@@ -2588,7 +2553,7 @@ export class Agent implements TurnAgent<TurnPlan> {
           a.y = y;
           return null;
         }
-        const r = this.traceTarget(a, "go", xyDropped);
+        const r = this.traceTarget(a, "go");
         // the name fitted nothing and the coordinates sent with it were not used: said, so she knows which of the two counted
         return r && xyDropped && /^nothing happened \(you see nothing called /.test(r) ? `${r.slice(0, -1)}; the x and y sent with the name were not used: to walk to a place, give x and y alone)` : r;
       }
@@ -3310,13 +3275,16 @@ export class Agent implements TurnAgent<TurnPlan> {
     let traceExtra: Record<string, unknown> = {};
     let traceRetry: ((error: unknown) => ChatMessage[] | null) | null = null;
     let thinkWindow: ThinkJob["thinkWindow"];
+    const far: FarSight[] | undefined = this.cfg.traceFormat && this.cfg.traceWorkingMemory ? [] : undefined;
     if (this.cfg.traceFormat && this.trace) {
       // TRACE_FORMAT: the thinking call continues the conversation. Its message is the think tool's result so far: all
       // she remembers, one look, and the question. It is not kept; the conclusion is (finishThinking)
       const c = this.viewCtx(w);
       const { tools, system, wire } = this.traceSetup(w);
-      const craft = this.craftingScene(c);
-      observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c)}\n\n${craft ? craft + "\n\n" : ""}${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
+      const scene = this.craftingScene(c);
+      const positions = this.cfg.traceWorkingMemory && !this.traceHungerAdvice(w) ? recentPlaces(c, this.trace.mem, this.trace.recipe, true) : "";
+      const craft = [scene, positions].filter(Boolean).join("\n");
+      observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c, far)}\n\n${craft ? craft + "\n\n" : ""}${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
       // the token budget: a thinking turn needs room for its whole thought and answer
       // fitWindow and cutWindow splice turns and rewrite the opening. Reserve space for reasoning
       // on a private window so even a failed request cannot evict ordinary history or its recipe.
@@ -3363,7 +3331,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const now = Date.now();
     const job: ThinkJob = {
       life: this.lifeSeq, playerId: me.id, startRound: turns.n?.() ?? 0, startActs: turns.acts?.() ?? 0, startHeld: turns.heldTurns?.() ?? 0,
-      observation, obsWorldT: w.now(), route, thinkWindow,
+      observation, obsWorldT: w.now(), route, thinkWindow, far,
       abort: new AbortController(), release: slot.release, callStartedAt: now, deadline: now + this.cfg.thinkDeadlineMs,
       promise: Promise.resolve(), done: false, ended: false, partial: "", partialTokens: 0, partialReply: "",
       ...(this.goalNudgeShown ? { trigger: "goal" as const } : this.cfg.thinkNudge || (this.cfg.thinkNudgeOnRepeat ?? 0) > 0 ? { trigger: repeat ? "repeat" as const : this.nudgeShown ? "nudge" as const : "voluntary" as const } : {}),
@@ -3572,6 +3540,11 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** The thinking turn's records: llm.jsonl kind "think", an action event, the world's counts; frees its slot. */
   private endThinking(job: ThinkJob, outcome: ThinkOutcome, text: string | null, extra: Record<string, unknown>) {
+    // A partial reply can contribute a thought, but it didn't answer the look.
+    if (job.far?.length && job.life === this.lifeSeq && this.world?.selfId === job.playerId && this.trace &&
+        (outcome === "kept" || (outcome === "interrupted-kept" && extra.replyBack))) {
+      keepFarPlaces(this.world, this.trace.mem.places, job.far);
+    }
     job.ended = true;
     job.release();
     if (this.thinkJob === job) this.thinkJob = null;
@@ -3904,8 +3877,6 @@ export class Agent implements TurnAgent<TurnPlan> {
       const me = this.world?.self;
       if (said && cutAt && me) tellNotices(this.trace.mem, [{ key: "", text: NOTICE.speech(this.world!.currentAge(me), Number(cutAt[1])), learn: "speech" }]);
       this.trace.results.push(traceText ?? resultText(action, result, { ...(step ?? {}), numbersTold: told }));
-      const planted = this.cfg.traceCraftingHelp && plantingResult(this.gd, result);
-      if (planted) this.trace.results.push(planted);
     }
   }
 

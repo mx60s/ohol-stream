@@ -86,6 +86,7 @@ export interface ViewCtx {
   flowerOf?: (id: number) => string | null;
   thinking?: (id: number) => boolean;
   resultHints?: boolean;
+  traceWorkingMemory?: boolean;
   /**
    * the food of another character whose mind runs in this same process, as its own client was told it (null: not one
    * of ours, or not known). Used only to say that a baby is hungry: the game shows nobody another's food.
@@ -322,8 +323,6 @@ export interface BabyTold {
   cry: Record<string, number>;
   /** baby id -> the moment (World.now) it was set down for which "will be getting hungry" was told */
   ground: Record<string, number>;
-  /** When this baby was set down before the most recent distance reminder. */
-  babyDistance?: Record<string, number>;
 }
 
 /** rounds between two tellings of the same hungry baby: to its mother, and to another adult */
@@ -336,19 +335,19 @@ export const CRY_EVERY_OTHER = 5;
  * rounds while it stays hungry within hearing; any other adult within hearing gets a shorter line every CRY_EVERY_OTHER
  * rounds. A sound a hungry baby makes (a word, a face) is heard as that crying, at once, and is not quoted. When her
  * estimate of how long her baby stays full on the ground runs out she is told once. Nothing is marked here: the caller
- * keeps `cry`, `ground` and `babyDistance` once the message is answered.
+ * keeps `cry` and `ground` once the message is answered.
  */
-export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard[]; seen: readonly SeenEvent[]; round: number }): { lines: string[]; heard: Set<Heard>; seen: Set<SeenEvent>; cry: Record<string, number>; ground: Record<string, number>; babyDistance: Record<string, number> } {
+export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard[]; seen: readonly SeenEvent[]; round: number }): { lines: string[]; heard: Set<Heard>; seen: Set<SeenEvent>; cry: Record<string, number>; ground: Record<string, number> } {
   const w = c.w, me = w.self;
-  const out = { lines: [] as string[], heard: new Set<Heard>(), seen: new Set<SeenEvent>(), cry: { ...told.cry }, ground: { ...told.ground }, babyDistance: {} as Record<string, number> };
+  const out = { lines: [] as string[], heard: new Set<Heard>(), seen: new Set<SeenEvent>(), cry: { ...told.cry }, ground: { ...told.ground } };
   if (!me) return out;
   const myAge = w.currentAge(me);
   const pos = w.posOf(me);
-  // A child can wean in sight. A stale cry would keep deferring help long after the last infant grew up.
+  // A child can wean in sight. Don't carry an old hunger alert past that birthday.
   for (const notices of [out.cry, out.ground]) {
     for (const key of Object.keys(notices)) {
       const child = w.players.get(Number(key));
-      if (!child || w.currentAge(child) >= 3) delete notices[key];
+      if (!child || (c.traceWorkingMemory && w.currentAge(child) >= 3)) delete notices[key];
     }
   }
   if (myAge < 3) return out;
@@ -375,16 +374,6 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
       // her own baby on the ground: her estimate of how long it stays full has run out (told once per time set down)
       const rec = w.babyCare.get(p.id);
       const left = fedSecondsLeft(w, p.id);
-      // Still in sight, but an adult moving away can lose both the child
-      // and subsequent hunger cues. Give one bearing per time set down.
-      // The estimate is from her last pickup, never an offscreen reading.
-      if (c.resultHints && mine && !carrier && rec?.downAt != null && left != null && left > 0 && nurses(w, me)) {
-        if (told.babyDistance?.[key] === rec.downAt) out.babyDistance[key] = rec.downAt;
-        else if (d >= Math.max(5, PEOPLE_RADIUS - 2) && d <= PEOPLE_RADIUS) {
-          out.babyDistance[key] = rec.downAt;
-          out.lines.push(`Your baby is on the ground ${placeWhere(pos, at)}, near the edge of sight. ${she} may need feeding in ${turnsTextWall(left, c.clock)}.`);
-        }
-      }
       if (mine && rec?.downAt != null && left != null && left <= 0 && out.ground[key] !== rec.downAt && nurses(w, me)) {
         out.ground[key] = rec.downAt;
         out.lines.push(`${cap(childRef(c, p))} has been on the ground for ${turnsTextWall((w.now() - rec.downAt) / 1000, c.clock)} and will be getting hungry.`);
@@ -412,19 +401,7 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
     const who = name ? `Your baby ${familyShort(c, name)}` : "Your baby";
     const first = `${who} is ${hears ? crying : "hungry"}, ${where}.`;
     const next = !nurses(w, me) ? `You cannot nurse ${her}. Once ${she.toLowerCase()} is on the ground, give ${her} food or let a nursing woman pick ${her} up.` : inArms ? "" : carrier ? `${she} is not fed there. Only a woman of 14 to 40 feeds ${her} by picking ${her} up.` : `Pick ${her} up to feed ${her}.`;
-    // A second hunger notice can arrive during a long errand. Give the
-    // existing pickup syntax only if the visible reference is unambiguous.
-    // Calling it can include a walk. No action is taken here.
-    let how = "";
-    if (c.resultHints && last != null && i.round - last >= CRY_EVERY_MOTHER && !carrier && nurses(w, me) && me.held.id >= 0 &&
-        !c.gd.condition(me.held.id) && w.food > Math.max(3, Math.floor(w.foodCapacity / 4))) {
-      const own = kinTarget(c, "my baby", peopleAround(c));
-      if (own.kind === "one" && own.id === p.id) {
-        how = me.held.id ? " To free your hands for pickup, call drop with {}."
-          : ' For pickup, call pick_up_baby with {"person":"my baby"}.';
-      }
-    }
-    out.lines.push(next ? `${first} ${next}${how}` : first);
+    out.lines.push(next ? `${first} ${next}` : first);
   }
   return out;
 }
@@ -456,7 +433,7 @@ export const LOOK_NEAR_KINDS = 8;
  * The look: where she is, the people, the things close by, the nearest water and fire (docs/trace-format.md section 3).
  * It is the whole of the `look` tool's result and part of the opening message.
  */
-export function lookText(c: ViewCtx): string {
+export function lookText(c: ViewCtx, far?: FarSight[]): string {
   const w = c.w, me = w.self;
   if (!me) return "You have no body yet.";
   const pos = w.posOf(me);
@@ -487,6 +464,13 @@ export function lookText(c: ViewCtx): string {
   }
   L.push(water ? `Water: ${c.gd.name(water.id)} ${thingWhere(pos, [water.x, water.y])}.` : "Water: none in view.");
   if (fire) L.push(`Warmth: ${c.gd.name(fire.id)} ${thingWhere(pos, [fire.x, fire.y])}.`);
+  // Capture only the two results actually printed. Rendering a snapshot
+  // or building a prompt that never gets answered does not change memory.
+  if (c.traceWorkingMemory && far) for (const t of [water, fire]) {
+    if (!t || t.d <= VIEW_RADIUS) continue;
+    const cell = w.cell(t.x, t.y);
+    if (cell?.obj.id === t.id) far.push({ ...sighting(c, t), seenAt: cell.t });
+  }
   return L.join("\n");
 }
 
@@ -829,6 +813,62 @@ export type PeopleSeen = Record<string, { name: string | null; x: number; y: num
 const PLACES_PER_NAME = 6;
 const PLACES_NAMES = 400;
 
+type Sighting = { name: string; id: number; x: number; y: number; until?: number };
+export type FarSight = Sighting & { seenAt: number };
+
+function sighting(c: ViewCtx, t: Thing): Sighting {
+  const { x, y, id } = t;
+  const item: Sighting = { name: c.gd.name(id), x, y, id };
+  // Estimate once at sighting. A plant changing stages can still be harvested
+  // there, so warn only about transitions that empty the tile.
+  const decay = timedDecay(c.gd, id);
+  const since = decay?.newTarget === 0 && c.w.sinceAt(x, y);
+  if (since && c.gameS != null) {
+    const elapsed = gameSecondsFor(Math.max(0, c.w.now() - since.t), c.clock);
+    item.until = c.gameS + decay.autoDecaySeconds - elapsed;
+  }
+  return item;
+}
+
+function rememberPlace(places: Places, { name, id, x, y, until }: Sighting): void {
+  const p = (places[name] ??= { id, at: [] });
+  p.id = id;
+  const i = p.at.findIndex(at => at[0] === x && at[1] === y);
+  if (i >= 0) p.at.splice(i, 1);
+  p.at.unshift([x, y]);
+  if (p.at.length > PLACES_PER_NAME) {
+    const removed = p.at.pop()!;
+    if (p.until) delete p.until[String(removed)];
+  }
+  if (until != null) (p.until ??= {})[String(p.at[0])] = until;
+  else if (p.until) delete p.until[String(p.at[0])];
+}
+
+function trimPlaces(places: Places): void {
+  const names = Object.keys(places);
+  for (const k of names.slice(0, Math.max(0, names.length - PLACES_NAMES))) delete places[k];
+}
+
+/** Accept the reported last sighting only. A later map update must never
+ * substitute an unreported item at the same coordinates. */
+export function keepFarPlaces(w: World, places: Places, far: readonly FarSight[]): void {
+  if (!far.length) return;
+  for (const s of far) {
+    const cell = w.cell(s.x, s.y);
+    if (cell?.t !== s.seenAt || cell.obj.id !== s.id) continue;
+    for (const [name, p] of Object.entries(places)) {
+      if (name === s.name) continue;
+      const i = p.at.findIndex(([x, y]) => x === s.x && y === s.y);
+      if (i < 0) continue;
+      p.at.splice(i, 1);
+      if (p.until) delete p.until[`${s.x},${s.y}`];
+      if (!p.at.length) delete places[name];
+    }
+    rememberPlace(places, s);
+  }
+  trimPlaces(places);
+}
+
 /** Note everything in view: things by name and tile (a remembered thing that is no longer on its tile is forgotten), people by where they are. */
 export function notePlaces(c: ViewCtx, places: Places, people: PeopleSeen): void {
   const me = c.w.self;
@@ -843,29 +883,11 @@ export function notePlaces(c: ViewCtx, places: Places, people: PeopleSeen): void
     });
     if (!p.at.length) delete places[name];
   }
-  for (const t of thingsAround(c)) {
-    const name = c.gd.name(t.id);
-    const p = (places[name] ??= { id: t.id, at: [] });
-    p.id = t.id;
-    const i = p.at.findIndex(([x, y]) => x === t.x && y === t.y);
-    if (i >= 0) p.at.splice(i, 1);
-    p.at.unshift([t.x, t.y]);
-    if (p.at.length > PLACES_PER_NAME) {
-      const removed = p.at.pop()!;
-      if (p.until) delete p.until[String(removed)];
-    }
-    // Snapshot the estimate while in view. Never consult unseen map updates.
-    const decay = timedDecay(c.gd, t.id);
-    // A plant changing growth stages can still be harvested there. Warn only
-    // when the transition actually removes the object from its tile.
-    const since = decay?.newTarget === 0 && c.w.sinceAt(t.x, t.y);
-    if (since && c.gameS != null) {
-      const elapsed = gameSecondsFor(Math.max(0, c.w.now() - since.t), c.clock);
-      (p.until ??= {})[String(p.at[0])] = c.gameS + decay.autoDecaySeconds - elapsed;
-    } else if (p.until) delete p.until[String(p.at[0])];
-  }
-  const names = Object.keys(places);
-  for (const k of names.slice(0, Math.max(0, names.length - PLACES_NAMES))) delete places[k];
+  // New entries go to the front. Insert nearest last to retain them at the cap.
+  const visible = thingsAround(c);
+  if (c.traceWorkingMemory) visible.reverse();
+  for (const t of visible) rememberPlace(places, sighting(c, t));
+  trimPlaces(places);
   for (const p of peopleAround(c)) {
     const [x, y] = c.w.posOf(p);
     people[String(p.id)] = { name: c.pv.knownName(p), x, y };
@@ -1356,55 +1378,6 @@ function clothingExamples(gd: GameData, slots: string): string[] {
   return [...simplest.values()].sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name)).map((x) => x.name);
 }
 
-/** Translate a requested activity into real catalog entries. Broad topics are
- * a menu, not a selected goal. A named seed or crop can open its own recipe. */
-function activityRecipes(c: RecallCtx, words: string): { intro: string; title?: string } | undefined {
-  const gd = c.gd;
-  const query = single(words).replace(/^(?:how (?:to|can i|do i) |construct )/, "").replace(/^(?:an? |the )/, "");
-  if (/^(?:stable |basic |simple )?(?:shelter|house|hut|housing)(?: framework| structure| construction)?$/.test(query)) {
-    const walls = new Set<string>();
-    for (const o of gd.objects.values()) {
-      if (!o.parent && !o.person && !gd.isPlaceholder(o.id) && gd.isPermanent(o.id) && gd.depth(o.id) > 0 && gd.depth(o.id) <= 15) {
-        const name = cleanName(o.name);
-        if (/^[A-Za-z]+ Wall$/.test(name)) walls.add(name);
-      }
-    }
-    const names = [...walls].filter(name => search(gd, name).kind === "steps").sort().slice(0, 4);
-    if (names.length) return { intro: `Shelter can be built in pieces. Wall recipes include ${names.join(", ")}. Recall a name for its steps.` };
-    return;
-  }
-  const action = /^(plant|planting|grow|growing|sow|sowing|water|watering)(?: (.+))?$/.exec(query);
-  const object = /^(.+) (planting|growing|watering)$/.exec(query);
-  const broad = /^(?:farm|farming|agriculture|crop|garden|gardening)$/.test(query);
-  if (!action && !object && !broad) return;
-  const wet = (action?.[1] ?? object?.[2] ?? "").startsWith("water");
-  const requested = (action?.[2] ?? object?.[1] ?? "").replace(/^(?:the |a |my )/, "");
-  const general = !requested || /^(?:seed|method|crop|food|(?:seed )?in (?:fertile |tilled )?soil(?: deposit| pit| pile)?)$/.test(requested);
-  const prefix = wet ? "Wet Planted " : "Dry Planted ";
-  const entries = new Map<string, { title: string; length: number; inHand: boolean; seen: boolean }>();
-  const hand = gd.base(c.w.self!.held.id);
-  for (const o of gd.objects.values()) {
-    if (o.parent || o.person || !o.name.startsWith(prefix) || gd.isPlaceholder(o.id) || !Number.isFinite(gd.depth(o.id))) continue;
-    const title = cleanName(o.name);
-    if (entries.has(title)) continue;
-    const crop = single(normFull(title.slice(prefix.length))).replace(/ seed$/, "");
-    const result = search(gd, title);
-    if (result.kind !== "steps" || !result.steps.length) continue;
-    const start = walkBack(gd, result.goals, "agent")[0]?.t;
-    if (!start || start.actor <= 0 || start.target <= 0) continue;
-    const key = wet ? start.target : start.actor;
-    const source = gd.name(key);
-    if (!general && ![crop, crop + " seed", single(normFull(source))].includes(requested)) continue;
-    entries.set(title, { title, length: result.steps.length, inHand: key === hand, seen: !!c.places[source]?.at.length });
-  }
-  const sorted = [...entries.values()].sort((a, b) => Number(b.inHand) - Number(a.inHand) ||
-    Number(b.seen) - Number(a.seen) || a.length - b.length || a.title.localeCompare(b.title));
-  if (!sorted.length) return;
-  const intro = wet ? "Watering recipes" : "Planting recipes";
-  if (!general && sorted.length === 1) return { title: sorted[0].title, intro: "" };
-  return { intro: `${intro} include ${sorted.slice(0, 4).map(item => item.title).join(", ")}. Recall a name for its steps.` };
-}
-
 /** Try the actual client search first. If it misses, require matching whole catalog words, in any order. */
 function recipeSearch(gd: GameData, topic: string, words: string): SearchResult {
   const direct = search(gd, topic);
@@ -1521,10 +1494,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const slots = Object.hasOwn(clothingSlots, clothingTopic) ? clothingSlots[clothingTopic] : "";
   const garments = slots ? clothingExamples(c.gd, slots) : [];
   if (garments.length) L.push(`Things you can wear include ${garments.join(", ")}. Recall a name for its recipe.`);
-  const activity = !where && !garments.length ? activityRecipes(c, wordsForRecipe) : undefined;
-  if (activity?.intro) return [...L, activity.intro, ...(notesPart ? [notesPart] : [])].join("\n");
-  const choice = garments[0] ?? activity?.title;
-  const r = choice ? search(c.gd, choice) : recipeSearch(c.gd, t, wordsForRecipe);
+  const r = garments.length ? search(c.gd, garments[0]) : recipeSearch(c.gd, t, wordsForRecipe);
   if (r.kind === "none") {
     const place = rememberedPlace(t, c.places, pos, c.gameS);
     if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}${place.stale ? " (may be gone)" : ""}.`);
@@ -1613,8 +1583,6 @@ export interface TraceMemory {
   /** what she has been told about hungry babies (babyLines) */
   cry: Record<string, number>;
   ground: Record<string, number>;
-  /** When this baby was set down before the most recent distance reminder. */
-  babyDistance?: Record<string, number>;
 }
 
 export const emptyMemory = (): TraceMemory => ({ told: [], learned: [], places: {}, people: {}, held: [], lookups: {}, view: null, kinds: [], age: null, cap: null, heat: null, births: 0, kids: null, speech: null, food: null, nursing: null, cry: {}, ground: {} });
@@ -1633,7 +1601,7 @@ export function readMemory(v: unknown): TraceMemory {
   if (Array.isArray(o.view)) m.view = o.view.filter((x): x is string => typeof x === "string");
   if (Array.isArray(o.kinds)) m.kinds = o.kinds.filter((x): x is string => typeof x === "string");
   for (const k of ["age", "cap", "heat", "food"] as const) if (typeof o[k] === "number") m[k] = o[k] as number;
-  for (const k of ["cry", "ground", "babyDistance"] as const) if (o[k] && typeof o[k] === "object") m[k] = Object.fromEntries(Object.entries(o[k] as object).filter(([, v]) => typeof v === "number")) as Record<string, number>;
+  for (const k of ["cry", "ground"] as const) if (o[k] && typeof o[k] === "object") m[k] = Object.fromEntries(Object.entries(o[k] as object).filter(([, v]) => typeof v === "number")) as Record<string, number>;
   if (typeof o.births === "number") m.births = o.births;
   if (typeof o.nursing === "string") m.nursing = o.nursing;
   if (typeof o.speech === "number") m.speech = o.speech;

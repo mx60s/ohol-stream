@@ -628,13 +628,6 @@ export class Body {
     }
     if (/nothing happened$/.test(out) && held === 0 && o && o.permanent && !(o.numSlots > 0) && !this.gd.transition(0, target))
       return `${out} (bare hands do nothing on ${withArticle(this.gd.name(target))}; it's fixed in place and can't be carried${this.worksOn(target, 0)})`;
-    if (this.resultHints && solid && /nothing happened$/.test(out) && !r.cellChanged && heldId === before && target === input &&
-        [...this.world.players.values()].some(p => {
-          const pos = this.world.posOf(p);
-          return pos[0] === x && pos[1] === y;
-        })) {
-      return out + " (someone is on the site and may be blocking construction; walls need a clear tile)";
-    }
     return /nothing happened$/.test(out) ? out + this.tileNow(x, y, r.cellChanged) : out;
   }
 

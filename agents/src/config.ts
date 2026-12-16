@@ -661,6 +661,8 @@ export const config = {
   traceHungerAssist: env.TRACE_HUNGER_ASSIST === "1",
   /** A personally chosen recipe survives history cuts; show usable nearby ingredients and short-lived objects. */
   traceCraftingHelp: env.TRACE_CRAFTING_HELP === "1",
+  /** Keep related, chosen lookups through cuts, refresh sightings and limit exact duplicate action text. */
+  traceWorkingMemory: env.TRACE_WORKING_MEMORY === "1",
   traceTurnsMax: Math.max(2, Math.floor(num("TRACE_TURNS_MAX", 75))),
   traceTurnsKeep: Math.max(1, Math.floor(num("TRACE_TURNS_KEEP", 50))),
   traceOthersActions: env.TRACE_OTHERS_ACTIONS === "1",
@@ -907,6 +909,7 @@ export type Config = typeof config;
   if (env.TRACE_HUNGER_ASSIST && !["0", "1"].includes(env.TRACE_HUNGER_ASSIST)) problems.push("TRACE_HUNGER_ASSIST must be 0 or 1");
   if (config.traceHungerAssist && !config.traceFormat) problems.push("TRACE_HUNGER_ASSIST=1 requires TRACE_FORMAT=1");
   if (env.TRACE_CRAFTING_HELP && !["0", "1"].includes(env.TRACE_CRAFTING_HELP)) problems.push("TRACE_CRAFTING_HELP must be 0 or 1");
+  if (config.traceWorkingMemory && !config.traceFormat) problems.push("TRACE_WORKING_MEMORY=1 requires TRACE_FORMAT=1");
   if (config.traceCraftingHelp && !config.traceFormat) problems.push("TRACE_CRAFTING_HELP=1 requires TRACE_FORMAT=1");
   if (config.traceFormat) {
     if (!config.exclusiveActions) problems.push("TRACE_FORMAT=1 requires EXCLUSIVE_ACTIONS=1");

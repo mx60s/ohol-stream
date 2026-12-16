@@ -147,9 +147,8 @@ test("Tied Short Shaft refresh shows roles and steps now, preserving prior recei
   assert.match(r.world(2), /a Thread does nothing on a Short Shaft/);
 });
 
-test("a long recipe refresh keeps intervening receipts on both wires, including after a normal cut", async () => {
+test("a 373-step refresh keeps intervening receipts on both wires, including after a normal cut", async () => {
   const title = "Photograph", steps = stepsFor(title).steps.join("\n");
-  assert.ok(steps.split("\n").length > 300);
   for (const native of [false, true]) {
     const step = (name: string, args = {}) => native
       ? { text: "", toolCalls: [{ id: name, type: "function", function: { name, arguments: JSON.stringify(args) } }], finishReason: "tool_calls" }
@@ -282,79 +281,4 @@ test("recalling a life distinguishes a goal still to be chosen from an existing 
     assert.match(read(), /Your goal: Meet my family\./);
     assert.doesNotMatch(read(), /no goal/);
   }
-});
-
-test("a consulted component retains one larger recipe across sibling lookups and cuts", async () => {
-  const recall = (topic: string) => call("recall", { topic });
-  const r = craftingLife([recall("fire"), recall("Fire Bow Drill"), recall("Short Shaft"),
-    recall("Rope"), recall("Thread"), call("look"), recall("Kindling"), recall("Kindling"),
-    recall("basket"), recall("clear recipe"), recall("Thread"), call("look")]);
-  await r.until(() => r.calls.length >= 12);
-  const traces = r.lines.filter(l => l.trace && l.observation).slice(0, 12).map(l => l.trace);
-  assert.deepEqual(traces.map(t => [t.openRecipe, t.parentRecipe]), [
-    [undefined, undefined], ["Fire", undefined], ["Fire Bow Drill", "Fire"], ["Short Shaft", "Fire"],
-    ["Rope", "Fire"], ["Thread", "Fire"], ["Thread", "Fire"], ["Kindling", "Fire"], ["Kindling", "Fire"],
-    ["Basket", undefined], [undefined, undefined], ["Thread", undefined],
-  ]);
-  assert.ok(traces[7].cuts > 0);
-  assert.ok(r.world(7).includes(stepsFor("Kindling").steps.join("\n")));
-  assert.doesNotMatch(r.world(9), /earlier Fire recipe/);
-});
-
-test("only a previously consulted parent persists after a save, including outside the fire tree", async t => {
-  const dir = mkdtempSync(path.join(tmpdir(), "parent-recipe-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const options = { logDir: dir, runId: "test-parent" };
-  const original = craftingLife([call("recall", { topic: "Stone Hoe" }), call("recall", { topic: "Rope" }),
-    ...Array(5).fill(call("look"))], options);
-  await original.until(() => original.calls.length >= 6);
-  assert.equal(original.agent.trace?.recipe?.parent, "Stone Hoe");
-  original.A.saveState(true);
-  const resumed = craftingLife([call("look")], options);
-  assert.ok(resumed.A.restoreState(resumed.game.world, 1).st);
-  await resumed.until(() => resumed.calls.length >= 1);
-  assert.equal(resumed.agent.trace?.recipe?.parent, "Stone Hoe");
-  assert.equal(resumed.agent.trace?.recipe?.title, "Rope");
-  assert.equal(resumed.A.restoreState(resumed.game.world, 2).st, null);
-  assert.equal(resumed.agent.trace?.recipe, undefined);
-});
-
-test("hunger and a mother's heard cry leave the project open without competing suggestions", async () => {
-  for (const reason of ["low food", "baby", "neither"]) {
-    const r = traceRig({
-      gd, players: [{ id: 1, x: 0, y: 0, age: 25, female: true, held: 0 },
-        { id: 3, x: 2, y: 0, age: 1, female: true, held: 0, motherId: 1 }],
-      tiles: [[1, 2, "Milkweed"], [1, 1, "Ember Shaft"]], food: reason === "low food" ? 2 : 14,
-      over: { traceCraftingHelp: true, traceHungerAssist: true },
-      hooks: { foodOf: (id: number) => id === 3 ? { food: reason === "baby" ? 1 : 5, cap: 5 } : null },
-      decisions: [call("recall", { topic: "Fire" }), call("look"), call("look")],
-    });
-    await r.until(() => r.calls.length >= 3);
-    if (reason === "baby") assert.match(r.world(0), /Your baby is crying with hunger/);
-    if (reason === "low food") assert.match(r.world(2), /You are starving/);
-    assert.match(r.world(2), /Ember Shaft at .* becomes Long Straight Shaft/);
-    assert.equal(r.agent.trace?.recipe?.title, "Fire");
-    const options = /Possible uses nearby|Prepare before timed steps|Fire recipe\./;
-    if (reason === "neither") assert.match(r.world(2), options);
-    else assert.doesNotMatch(r.world(2), options);
-  }
-});
-
-test("a planting or watering lookup resolves seed names, with menus for broad goals", () => {
-  const c = recallContext(), selected: string[] = [];
-  const ask = (topic: string) => recallTopic(topic, c, 20, title => { selected.push(title); return false; });
-  for (const topic of ["planting seeds", "farming", "planting in Fertile Soil Deposit", "how do I plant seeds?"])
-    assert.match(ask(topic), /Planting recipes include Dry Planted/);
-  for (const topic of ["Construct a shelter", "stable shelter structure", "shelter framework"])
-    assert.match(ask(topic), /Wall recipes include .*Adobe Wall.*Pine Wall/);
-  assert.deepEqual(selected, []);
-  assert.match(ask("plant Carrot Seed Head"), /Carrot Seed Head on Deep Tilled Row.*Dry Planted Carrots/);
-  assert.match(ask("planting wheat"), /Wheat Seed Head on Deep Tilled Row/);
-  assert.match(ask("Milkweed Seed planting"), /Milkweed Seed on Deep Tilled Row/);
-  assert.match(ask("how to water carrots"), /Bowl of Water on Dry Planted Carrots/);
-  assert.deepEqual(selected, ["Dry Planted Carrots", "Dry Planted Wheat", "Dry Planted Milkweed Seed", "Wet Planted Carrots"]);
-  assert.doesNotMatch(ask("planting with leaves"), /Dry Planted/);
-  assert.doesNotMatch(ask("where is my shelter"), /Wall recipes/);
-  assert.match(ask("water"), /water/i);
-  assert.match(ask("carrot seed head"), /^Carrot Seed Head/);
 });

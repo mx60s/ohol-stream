@@ -4,6 +4,7 @@
 // shape that guarantees one well-formed call, the reply parser, and the conversation itself (append-only, with
 // a window). What the world messages say is in traceview.ts; agent.ts runs the calls with the existing Body.
 
+import { parentText } from "./recipe-memory.ts";
 import { cleanText } from "../safety.ts";
 import { cleanGoal, EMOTES, REMEMBER_CHARS, type Action } from "./reply.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
@@ -508,8 +509,8 @@ export interface TraceTurn {
 export interface TraceRecipe {
   title: string;
   steps: string[];
-  /** One earlier, explicitly requested recipe that uses this item. Local to this life. */
-  parent?: string;
+  /** An earlier, actually read lookup, retained across component lookups. */
+  parent?: { title: string; steps: string[] };
 }
 
 /** What is saved with the life (resumestate.ts) so a restart continues the same conversation. */
@@ -548,9 +549,9 @@ export function selectTraceRecipe(t: TraceSaved, recipe: TraceRecipe | null): bo
 }
 
 function isTraceRecipe(r: unknown): r is TraceRecipe {
-  return isObj(r) && typeof r.title === "string" && !!r.title &&
-    (r.parent === undefined || (typeof r.parent === "string" && !!r.parent && r.parent !== r.title && !/[\r\n]/.test(r.parent))) &&
-    Array.isArray(r.steps) && r.steps.length > 0 && r.steps.every(s => typeof s === "string");
+  const page = (x: unknown): x is TraceRecipe =>
+    isObj(x) && typeof x.title === "string" && !!x.title && Array.isArray(x.steps) && x.steps.length > 0 && x.steps.every(s => typeof s === "string");
+  return page(r) && (r.parent === undefined || (page(r.parent) && !("parent" in r.parent) && r.parent.title !== r.title));
 }
 
 /** a saved conversation read back: null unless it has the shape this build writes */
@@ -635,19 +636,50 @@ function compactPairs(opening: string, turns: TraceTurn[], draft: string) {
   return { opening, turns: out };
 }
 
+// Keep a complete transcript around conversation, reflection and care alerts.
+const keepThoughts = /\b(?:said|cried|says) "|\b(?:read aloud|you are thinking|you thought for|baby|babies|birth|crying|nurs(?:e|ing)|hungry|starving|wound(?:ed)?|bleeding|died)\b/i;
+
+/**
+ * Only repeated *text* in the current window. Require three complete, consecutive
+ * laps of identical calls and thoughts ending at the latest call. Keep the first
+ * full lap, even if the window starts partway through the original sequence.
+ * A changed outcome is still shown verbatim and no judgement is made about it.
+ */
+function duplicateThoughtStart(t: TraceSaved, draft: string): number {
+  const n = t.turns.length;
+  if (n < 3 || keepThoughts.test(draft) || keepThoughts.test(t.turns[n - 1]!.world ?? "")) return n;
+  const reverse: string[] = [];
+  let firstUse = Infinity;
+  for (let i = n - 1; i >= 0; i--) {
+    const turn = t.turns[i]!;
+    if (!["use", "drop", "go", "look"].includes(turn.name) || !turn.thought || turn.recipe !== undefined || "thought" in turn.args) break;
+    const before = i ? t.turns[i - 1]!.world : t.opening;
+    if (!before || keepThoughts.test(before) || keepThoughts.test(turn.thought)) break;
+    if (turn.name === "use" && firstUse === Infinity) firstUse = n - i;
+    reverse.push(traceCallKey(turn) + "\n" + turn.thought);
+  }
+  for (let p = firstUse; p <= 16 && 3 * p <= reverse.length; p++) {
+    let size = p;
+    while (size < reverse.length && reverse[size] === reverse[size - p]) size++;
+    if (size >= 3 * p) return n - size + p;
+  }
+  return n;
+}
+
 /**
  * The messages of one request: the system prompt, the opening, then each call and its result, then `draft`, the world
  * message being answered now. toolResponse: results go inside <tool_response> tags in a user turn, exactly what
  * Qwen3's template writes for a tool message (the opening is a plain user message either way).
  */
-export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean }): ChatMessage[] {
+export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean; compactThoughts?: boolean }): ChatMessage[] {
   const result = (s: string) => (o.toolResponse ? `<tool_response>\n${s}\n</tool_response>` : s);
   const out: ChatMessage[] = [{ role: "system", content: system }];
   if (t.opening == null) return [...out, { role: "user", content: draft }];
   const { opening, turns } = o.loopCompression ? compactPairs(t.opening, t.turns, draft) : t;
   out.push({ role: "user", content: opening! });
-  for (const turn of turns) {
-    out.push({ role: "assistant", content: callText(o.callsOnly ? { ...turn, thought: "" } : turn, o.thoughtArg) });
+  const omitFrom = o.compactThoughts && !o.thoughtArg && !o.loopCompression && !o.callsOnly ? duplicateThoughtStart(t, draft) : turns.length;
+  for (const [i, turn] of turns.entries()) {
+    out.push({ role: "assistant", content: callText(o.callsOnly || i >= omitFrom ? { ...turn, thought: "" } : turn, o.thoughtArg) });
     out.push({ role: "user", content: result(turn.world ?? draft) });
   }
   return out;
@@ -748,7 +780,7 @@ export class TokenGauge {
 }
 
 function openRecipeText(recipe: TraceRecipe): string {
-  return `Your open recipe: ${recipe.title}.\n${recipe.steps.join("\n")}\n\n`;
+  return parentText(recipe) + `Your open recipe: ${recipe.title}.\n${recipe.steps.join("\n")}\n\n`;
 }
 
 /** Only while fitting a request with the complete recipe in its latest result.

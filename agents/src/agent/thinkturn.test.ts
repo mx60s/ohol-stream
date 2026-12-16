@@ -782,6 +782,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.ok(RESUME_FIELDS.includes("traceRepeatGuard"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceRepeatGuard: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceRepeatGuard: true }, false).problems[0], /traceRepeatGuard false/);
+  assert.ok(RESUME_FIELDS.includes("traceWorkingMemory"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceWorkingMemory: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceWorkingMemory: true }, false).problems[0], /traceWorkingMemory false/);
   assert.ok(RESUME_FIELDS.includes("traceCraftingHelp"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: true }, false).problems[0], /traceCraftingHelp false/);
