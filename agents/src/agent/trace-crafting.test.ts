@@ -213,7 +213,7 @@ test("a missing raw input has a different explanation than a ready pairing, even
   assert.doesNotMatch(missing, /picks up/);
   const available = traceCraftingScene(scene(0, [[1, 0, "Big Hard Rock"], [0, 2, "Stone"]]).c, recipe);
   assert.match(available, /Stone 2 north \(0, 2\) on Big Hard Rock/);
-  assert.match(available, /Empty-handed use picks up Stone/);
+  assert.match(available, /To pick up Stone, call use with \{"x":0,"y":2\}/);
   const finished = traceCraftingScene(scene("Sharp Stone", [[1, 0, "Straight Branch"]]).c, search(gd, "Sharp Stone"));
   assert.match(finished, /Sharp Stone already in hand/);
   assert.match(finished, /Use Sharp Stone on Straight Branch/);
@@ -330,4 +330,93 @@ test("the soil option works through the trace commands and real transitions up t
   assert.match(r.world(5), /Use Skewer on Fertile Soil Pile/);
   assert.match(r.world(8), /Use Carrot Seed Head on Deep Tilled Row/);
   assert.equal(r.game.tile(-1, 0), id("Dry Planted Carrots"));
+});
+
+test("carry an ingredient to its remembered partner without treating a sighting as inventory", () => {
+  const recipe = search(gd, "Fire");
+  const places = { "Bow Drill Bow": { id: id("Bow Drill Bow"), at: [[-15, 0] as [number, number]] } };
+  for (const hand of [0, "Flint Chips", "Short Shaft"]) {
+    const { c, game } = scene(hand, [[4, 1, "Short Shaft"], [2, 2, "Small Curved Shaft"]]);
+    const panel = traceCraftingScene(c, recipe, places);
+    assert.match(panel, /Short Shaft on Bow Drill Bow makes Fire Bow Drill/);
+    assert.match(panel, /Bow Drill Bow last seen at \(-15, 0\).*may be gone/);
+    if (!hand) assert.match(panel, /pick up Short Shaft, call use with \{"x":4,"y":1\}/);
+    else if (hand === "Short Shaft") assert.match(panel, /Carry Short Shaft there.*go with \{"x":-15,"y":0\}/);
+    else assert.match(panel, /swap, call drop with \{"x":4,"y":1\}/);
+    assert.deepEqual(game.sent, []);
+  }
+  const { c } = scene("Short Shaft", [[-4, 0, "Bow Drill Bow"]]);
+  assert.match(traceCraftingScene(c, recipe, places), /Use Short Shaft on Bow Drill Bow at \(-4, 0\)/);
+  // Far away, already visible or absent on a newly observed tile.
+  for (const x of [-5, -120]) {
+    places["Bow Drill Bow"].at[0][0] = x;
+    const empty = scene("Short Shaft", []).c;
+    assert.doesNotMatch(traceCraftingScene(empty, recipe, places), /last seen|call go/);
+  }
+});
+
+test("a durable tool can be brought back across the edge of sight; a second identical part must be distinct", () => {
+  const recipe = search(gd, "Fire");
+  const remember = (name: string) => ({ [name]: { id: id(name), at: [[15, 2] as [number, number]] } });
+  const { c } = scene("Stone Hatchet", []);
+  const panel = traceCraftingScene(c, recipe, remember("Straight Branch"));
+  assert.match(panel, /Stone Hatchet on Straight Branch makes Kindling.*Carry Stone Hatchet/);
+  const a = scene(0, [[1, 0, "Thread"]]);
+  assert.match(traceCraftingScene(a.c, search(gd, "Rope"), remember("Thread")), /Thread on another Thread.*pick up Thread/);
+  assert.doesNotMatch(traceCraftingScene(a.c, search(gd, "Rope")), /Thread on another Thread makes Rope/);
+});
+
+test("retrieve the outlying durable part before light materials, even if an easier way to begin again is visible", () => {
+  const places = { Kindling: { id: id("Kindling"), at: [[18, 1] as [number, number]] } };
+  const recipe = search(gd, "Fire");
+  const { c } = scene(0, [[1, 1, "Fire Bow Drill"], [2, 1, "Long Straight Shaft"], [3, 1, "Juniper Tree"], [3, 2, "Stone"]]);
+  const panel = traceCraftingScene(c, recipe, places);
+  assert.match(panel, /Kindling last seen .*go with \{"x":18,"y":1\}/);
+  assert.doesNotMatch(panel, /on Juniper Tree|on Long Straight Shaft/);
+  assert.doesNotMatch(traceCraftingScene(c, recipe, places, true), /call go/);
+  const burning = scene("Kindling", [[1, 0, "Burning Tinder"]]);
+  assert.match(traceCraftingScene(burning.c, recipe, places), /Use Kindling on Burning Tinder/);
+});
+
+test("a trip needs a purpose, even when two isolated durable parts are remembered", () => {
+  const places = {
+    Kindling: { id: id("Kindling"), at: [[-13, 4] as [number, number]] },
+    "Long Straight Shaft": { id: id("Long Straight Shaft"), at: [[14, 4] as [number, number]] },
+  };
+  const recipe = search(gd, "Fire");
+  // These both matter later, but there's no drill yet. Just checking
+  // each in turn caused an endless shuttle between their locations.
+  assert.doesNotMatch(traceCraftingScene(scene(0, []).c, recipe, places), /call go/);
+  const remote = { Thread: { id: id("Thread"), at: [[-11, 4], [10, 2]] as [number, number][] } };
+  const pair = traceCraftingScene(scene(0, []).c, search(gd, "Rope"), remote);
+  assert.match(pair, /find both parts.*Thread.*call go with \{"x":10,"y":2\}/);
+  remote.Thread.at.pop();
+  assert.doesNotMatch(traceCraftingScene(scene(0, []).c, search(gd, "Rope"), remote), /call go/);
+});
+
+test("on an errand from a group of finished components, collect from the nearer source and return", () => {
+  const places = Object.fromEntries(["Kindling", "Fire Bow Drill", "Long Straight Shaft"].map((n, i) =>
+    [n, { id: id(n), at: [[12, i] as [number, number]] }]));
+  const recipe = search(gd, "Fire");
+  const tiles: [number, number, string][] = [[0, 0, "Juniper Tree"], [5, 3, "Maple Tree"]];
+  assert.match(traceCraftingScene(scene(0, tiles).c, recipe, places), /Use bare hands on Juniper Tree/);
+  const back = traceCraftingScene(scene("Juniper Tinder", tiles).c, recipe, places);
+  assert.match(back, /Carry Juniper Tinder to that site.*call go/);
+  assert.doesNotMatch(back, /Use Fire Bow Drill|call drop/);
+});
+
+test("a remembered plant is an uncertain lead until seen again, even if its growth stage differs", () => {
+  const sites = { "Fruiting Milkweed": { id: id("Fruiting Milkweed"), at: [[13, 2] as [number, number]] } };
+  const recipe = search(gd, "Rope");
+  const view = traceCraftingScene(scene(0, []).c, recipe, sites);
+  assert.match(view, /For Milkweed Stalk, Fruiting Milkweed last seen.*may be gone.*call go/);
+  assert.doesNotMatch(view, /call use|call drop/);
+});
+
+test("a successful leaf harvest cannot supply the missing branch; retain the drill location", () => {
+  const { c } = scene("Leaf", [[1, 1, "Maple Tree"], [-3, 4, "Fire Bow Drill"]]);
+  const help = traceCraftingScene(c, search(gd, "Fire"));
+  assert.match(help, /Maple Tree has no branch\. Bare hands take only a Leaf/);
+  assert.match(help, /Bring Straight Branch back to where you saw Fire Bow Drill at \(-3, 4\)/);
+  assert.doesNotMatch(help, /call use|Use bare hands on Maple Tree/);
 });

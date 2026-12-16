@@ -137,6 +137,32 @@ test("any sound a hungry baby makes is told as hungry crying, not quoted; other 
   assert.deepEqual(babyLines(c, { cry: {}, ground: {} }, { heard: [heard(3, "MAMA")], seen: [], round: 11 }).lines, []);
 });
 
+test("one distance reminder for a fed baby near the edge of sight does not replace a hunger alert", () => {
+  let food = 5;
+  const R = lena([], { hooks: { foodOf: () => ({ food, cap: 5 }) } });
+  const w = R.game.world, c = { ...ctx(R), resultHints: true };
+  (w as unknown as { foodTime: number }).foodTime = 10;
+  const info = { heard: [], seen: [], round: 1 };
+  const told = { cry: {}, ground: {} };
+  w.babyCare.set(3, { food: 5, cap: 5, downAt: w.now() - 5000 });
+  for (const x of [3, 20]) {
+    place(w, 3, x, 0);
+    assert.deepEqual(babyLines(c, told, info).lines, []);
+  }
+  place(w, 3, 10, 0);
+  assert.deepEqual(babyLines({ ...c, resultHints: false }, told, info).lines, []);
+  const first = babyLines(c, told, info);
+  assert.match(first.lines.join(""), /on the ground at \(10, 0\), 10 tiles east, near the edge of sight.*in about/);
+  assert.deepEqual(babyLines(c, first, info).lines, []);
+  food = 2;
+  assert.match(babyLines(c, first, info).lines.join(""), /hung/);
+  food = 5;
+  w.babyCare.set(3, { food: 5, cap: 5, downAt: w.now() });
+  assert.match(babyLines(c, first, info).lines.join(""), /edge of sight/);
+  w.players.get(3)!.ancestors = [4];
+  assert.deepEqual(babyLines(c, told, info).lines, []);
+});
+
 test("when her estimate of how long her baby stays full runs out she is told once; in trace mode the estimate counts down", async () => {
   const R = lena([]);
   const w = R.game.world, c = ctx(R);

@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GameData } from "../game/gameData.ts";
 import { call, traceRig } from "./trace-rig.ts";
-import { emptyTrace, traceMessages } from "./trace.ts";
+import { emptyTrace, traceMessages, type TraceTurn } from "./trace.ts";
+import { traceFreeHands } from "./trace-stall.ts";
 
 test("calls-only view leaves all calls, goal text, think summaries and receipts in place", () => {
   const saved = { ...emptyTrace(), opening: "Arrived.", turns: [
@@ -99,4 +100,65 @@ test("a material reminder reaches only the stalled request and is logged exactly
   assert.equal(request.at(-1)!.content, "<tool_response>\n" + marked[0].observation + "\n</tool_response>");
   assert.match(r.calls[13]!.messages[2]!.content, /^Change direction\./);
   assert.doesNotMatch(JSON.stringify(r.calls[13]!.messages), /same 4-step pattern/);
+});
+
+test("a blocked baby pickup and an occupied drop get one-request help, preserving urgent alerts and actual actions", async () => {
+  const gd = new GameData();
+  const pickup = call("pick_up_baby", { person: "my baby" }, "I will nurse her.");
+  const r = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 23, held: gd.idByName("Straight Branch")!, female: true },
+      { id: 3, x: 1, y: 1, age: 1, held: 0, female: true, motherId: 1 }],
+    tiles: [[1, 0, "Pine Needles"], [2, 1, "Wild Gooseberry Bush"]], food: 4,
+    setup: g => {
+      // FakeGame implements occupied swaps under DROP only. Route the
+      // simulated server's SWAP command to that handler in this test.
+      g.dropSwaps = true;
+      const conn = g.conn;
+      Object.defineProperty(g, "conn", { value: { send: (cmd: string) => conn.send(cmd.replace(/^SWAP /, "DROP ")) } });
+    },
+    hooks: { foodOf: (id: number) => id === 3 ? { food: 1, cap: 5 } : null },
+    decisions: [pickup, call("drop", { x: 1, y: 0 }, "Use this spot."), call("drop", {}, "Try empty ground."), pickup, call("look", {}, "Look.")],
+    over: { traceLoopIntervention: "actions", traceThought: "required", traceRepeatGuard: true, traceHungerAssist: true },
+  });
+  await r.until(() => r.calls.length >= 5);
+  assert.match(r.world(1), /Nothing happened: your hands are full \(holding Straight Branch\)/);
+  assert.match(r.world(2), /picked up the Pine Needles that was lying there\.\nThat was a swap/);
+  for (const i of [1, 2]) {
+    assert.match(r.world(i), /call drop with \{\} \(no target or coordinates\).*\n[\s\S]*You are very hungry.*\n\nHands:/);
+    assert.ok(r.calls[i]!.messages.filter(m => m.role === "assistant").every(m => m.content.startsWith("<tool_call>")));
+    assert.match(r.calls[i]!.messages[1]!.content, /Your baby is crying with hunger/);
+  }
+  assert.deepEqual(r.lines.filter(l => l.trace?.freeHands).map(l => l.trace.freeHands), ["blocked", "swap"]);
+  assert.match(r.world(3), /Hands: empty/);
+  assert.match(r.calls[3]!.messages[2]!.content, /^I will nurse her\./);
+  assert.doesNotMatch(JSON.stringify(r.calls[3]!.messages), /call drop with \{\}/);
+  assert.equal(r.game.tile(1, 0), gd.idByName("Straight Branch"));
+  assert.equal(r.game.world.self!.held.id, -3);
+});
+
+test("targeted swaps need a care cue or two verified reversals on the same tile", () => {
+  const exchange = (a: string, b: string, x = -7): TraceTurn => ({
+    name: "drop", args: { x, y: 3 }, thought: "", snap: null,
+    world: "You put the " + a + " down at (" + x + ", 3) and picked up the " + b + " that was lying there.\n\nHands: " + b + ". Food: 7 of 20. Heat: very cold.",
+  });
+  const a = exchange("Straight Branch", "Pine Needles"), b = exchange("Pine Needles", "Straight Branch");
+  const blocked = { ...a, name: "pick_up_baby", world: 'Nothing happened: your hands are full (holding Straight Branch). Use "drop" first.' };
+  const check = (turns: TraceTurn[], cry = false) => {
+    const t = turns.at(-1)!;
+    return traceFreeHands([...turns.slice(0, -1), { ...t, world: null }], t.world!, cry);
+  };
+  assert.equal(check([a]), null);
+  assert.equal(check([a, b]), null);
+  assert.equal(check([a, b, a]), "reversal");
+  assert.equal(check([a, b, exchange("Straight Branch", "Pine Needles", 5)]), null);
+  assert.equal(check([a, b, exchange("Straight Branch", "Stone")]), null);
+  assert.equal(check([a, b, { ...a, world: a.world!.replace("\n\n", "\nPine Needles in your hands gone in 2 turns.\n\n") }]), null);
+  assert.equal(check([{ ...a, world: a.world!.replace("You put", "You walked 2 tiles to (-7, 4) and put") }], true), "swap");
+  assert.equal(check([blocked]), "blocked");
+  assert.equal(check([blocked, a]), "swap");
+  assert.equal(check([blocked, a, b]), "swap");
+  assert.equal(check([blocked, { ...a, name: "look" }, a]), null);
+  assert.equal(check([{ ...blocked, world: "Nothing happened: nobody in view is my baby." }], true), null);
+  assert.equal(check([{ ...a, world: a.world!.replace("Hands: Pine Needles", "Hands: empty") }], true), null);
+  assert.equal(check([{ ...a, world: "You tried to put the Straight Branch down at (-7, 3). You now hold a Stone.\n\nHands: Stone. Food: 4 of 20. Heat: cold." }], true), null);
 });

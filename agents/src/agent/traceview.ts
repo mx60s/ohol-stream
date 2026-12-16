@@ -322,6 +322,8 @@ export interface BabyTold {
   cry: Record<string, number>;
   /** baby id -> the moment (World.now) it was set down for which "will be getting hungry" was told */
   ground: Record<string, number>;
+  /** When this baby was set down before the most recent distance reminder. */
+  babyDistance?: Record<string, number>;
 }
 
 /** rounds between two tellings of the same hungry baby: to its mother, and to another adult */
@@ -334,11 +336,11 @@ export const CRY_EVERY_OTHER = 5;
  * rounds while it stays hungry within hearing; any other adult within hearing gets a shorter line every CRY_EVERY_OTHER
  * rounds. A sound a hungry baby makes (a word, a face) is heard as that crying, at once, and is not quoted. When her
  * estimate of how long her baby stays full on the ground runs out she is told once. Nothing is marked here: the caller
- * keeps `cry` and `ground` once the message is answered.
+ * keeps `cry`, `ground` and `babyDistance` once the message is answered.
  */
-export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard[]; seen: readonly SeenEvent[]; round: number }): { lines: string[]; heard: Set<Heard>; seen: Set<SeenEvent>; cry: Record<string, number>; ground: Record<string, number> } {
+export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard[]; seen: readonly SeenEvent[]; round: number }): { lines: string[]; heard: Set<Heard>; seen: Set<SeenEvent>; cry: Record<string, number>; ground: Record<string, number>; babyDistance: Record<string, number> } {
   const w = c.w, me = w.self;
-  const out = { lines: [] as string[], heard: new Set<Heard>(), seen: new Set<SeenEvent>(), cry: { ...told.cry }, ground: { ...told.ground } };
+  const out = { lines: [] as string[], heard: new Set<Heard>(), seen: new Set<SeenEvent>(), cry: { ...told.cry }, ground: { ...told.ground }, babyDistance: {} as Record<string, number> };
   if (!me) return out;
   const myAge = w.currentAge(me);
   const pos = w.posOf(me);
@@ -368,6 +370,16 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
       // her own baby on the ground: her estimate of how long it stays full has run out (told once per time set down)
       const rec = w.babyCare.get(p.id);
       const left = fedSecondsLeft(w, p.id);
+      // Still in sight, but an adult moving away can lose both the child
+      // and subsequent hunger cues. Give one bearing per time set down.
+      // The estimate is from her last pickup, never an offscreen reading.
+      if (c.resultHints && mine && !carrier && rec?.downAt != null && left != null && left > 0 && nurses(w, me)) {
+        if (told.babyDistance?.[key] === rec.downAt) out.babyDistance[key] = rec.downAt;
+        else if (d >= Math.max(5, PEOPLE_RADIUS - 2) && d <= PEOPLE_RADIUS) {
+          out.babyDistance[key] = rec.downAt;
+          out.lines.push(`Your baby is on the ground ${placeWhere(pos, at)}, near the edge of sight. ${she} may need feeding in ${turnsTextWall(left, c.clock)}.`);
+        }
+      }
       if (mine && rec?.downAt != null && left != null && left <= 0 && out.ground[key] !== rec.downAt && nurses(w, me)) {
         out.ground[key] = rec.downAt;
         out.lines.push(`${cap(childRef(c, p))} has been on the ground for ${turnsTextWall((w.now() - rec.downAt) / 1000, c.clock)} and will be getting hungry.`);
@@ -1584,6 +1596,8 @@ export interface TraceMemory {
   /** what she has been told about hungry babies (babyLines) */
   cry: Record<string, number>;
   ground: Record<string, number>;
+  /** When this baby was set down before the most recent distance reminder. */
+  babyDistance?: Record<string, number>;
 }
 
 export const emptyMemory = (): TraceMemory => ({ told: [], learned: [], places: {}, people: {}, held: [], lookups: {}, view: null, kinds: [], age: null, cap: null, heat: null, births: 0, kids: null, speech: null, food: null, nursing: null, cry: {}, ground: {} });
@@ -1602,7 +1616,7 @@ export function readMemory(v: unknown): TraceMemory {
   if (Array.isArray(o.view)) m.view = o.view.filter((x): x is string => typeof x === "string");
   if (Array.isArray(o.kinds)) m.kinds = o.kinds.filter((x): x is string => typeof x === "string");
   for (const k of ["age", "cap", "heat", "food"] as const) if (typeof o[k] === "number") m[k] = o[k] as number;
-  for (const k of ["cry", "ground"] as const) if (o[k] && typeof o[k] === "object") m[k] = Object.fromEntries(Object.entries(o[k] as object).filter(([, v]) => typeof v === "number")) as Record<string, number>;
+  for (const k of ["cry", "ground", "babyDistance"] as const) if (o[k] && typeof o[k] === "object") m[k] = Object.fromEntries(Object.entries(o[k] as object).filter(([, v]) => typeof v === "number")) as Record<string, number>;
   if (typeof o.births === "number") m.births = o.births;
   if (typeof o.nursing === "string") m.nursing = o.nursing;
   if (typeof o.speech === "number") m.speech = o.speech;

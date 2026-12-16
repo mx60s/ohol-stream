@@ -4,6 +4,30 @@ const WALK = /^You walked \d+ tiles?(?: to \(-?\d+, -?\d+\))? and /;
 const SWAP = /^You put (.+?) down at \((-?\d+), (-?\d+)\) and picked up (.+?) that was lying there\.$/;
 const EXPIRING = /^(.+?) (?:at \((-?\d+), (-?\d+)\)|in your hands) (?:may (?:become .+|disappear) soon|(?:becomes .+ in|gone (?:in|within)) (?:about |less than )?[123] turns?)\.$/gm;
 
+// A targeted drop onto a loose item swaps it. Distinguish a blocked pickup
+// from an intentional exchange, and require two reversals on the same actual
+// tile before suggesting empty hands in the absence of a care cue.
+export function traceFreeHands(turns: readonly TraceTurn[], draft: string, heardCry: boolean) {
+  let next: RegExpExecArray | null = null;
+  for (let n = 0; n < 3; n++) {
+    const t = turns.at(-1 - n);
+    if (!t || t.recipe !== undefined || (t.name !== "drop" && t.name !== "pick_up_baby")) return null;
+    const text = n ? t.world : draft;
+    if (!text) return null;
+    const line = text.split("\n", 1)[0].replace(WALK, "You ");
+    if (t.name === "pick_up_baby" && line.startsWith("Nothing happened: your hands are full (holding "))
+      return n ? "swap" : "blocked";
+    const swap = t.name === "drop" && SWAP.exec(line);
+    if (!swap || !text.split("\n").at(-1)?.startsWith("Hands: " + swap[4].replace(/^the /, "") + ". Food: ")) return null;
+    if (heardCry) return "swap";
+    if (swap[1] === swap[4] || (next && (next[1] !== swap[4] || next[4] !== swap[1] ||
+        next[2] !== swap[2] || next[3] !== swap[3]))) return null;
+    next = swap;
+  }
+  if ([...draft.matchAll(EXPIRING)].some(([, , x, y]) => !x || (x === next![2] && y === next![3]))) return null;
+  return "reversal";
+}
+
 // Pair inverse changes by item and container, or by both sides of the transformation.
 // A pickup, harvest or craft alone is never evidence of a stall.
 function inverse(line: string): string | null {

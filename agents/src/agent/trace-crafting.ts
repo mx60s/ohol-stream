@@ -1,7 +1,7 @@
 import type { GameData, Transition } from "../game/gameData.ts";
 import { stepLine, walkBack, type SearchResult } from "../game/search.ts";
 import type { Since } from "../game/world.ts";
-import { decayTimer, useResult } from "./observe.ts";
+import { decayTimer, timedDecay, useResult } from "./observe.ts";
 import { recipeProgress } from "./recipe-progress.ts";
 import { realMs } from "./turns.ts";
 import { thingsAround, type Places, type Thing, type ViewCtx } from "./traceview.ts";
@@ -55,7 +55,7 @@ function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: Rea
     const t = visibleUse(gd, held, -1, age);
     if (!t || gd.isOwnable(t.newTarget) || gd.get(t.newTarget)?.floor) return;
     const result = useResult(gd, t, held, 0);
-    return { direct: t, matched: recipe.has(stepLine(gd, t)),
+    return { transition: t, matched: recipe.has(stepLine(gd, t)),
       line: `Use ${gd.name(held)} on empty ground at (${thing.x}, ${thing.y}): ${result}. Call use with x and y only.` };
   }
   const target = gd.get(thing.id);
@@ -70,7 +70,7 @@ function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: Rea
   if (t) {
     const result = useResult(gd, t, held, thing.id);
     if (result === "something happens") return;
-    return { direct: t, matched: recipe.has(stepLine(gd, t)), line: `Use ${held ? gd.name(held) : "bare hands"} on ${where}: ${result}.` };
+    return { transition: t, matched: recipe.has(stepLine(gd, t)), line: `Use ${held ? gd.name(held) : "bare hands"} on ${where}: ${result}.` };
   }
   if (!held || target.permanent || age < target.minPickupAge) return;
   // The trace's existing drop(x,y) swaps two loose things. Swapping changes
@@ -80,10 +80,39 @@ function option(c: ViewCtx, age: number, held: number, thing: Thing, recipe: Rea
   const result = useResult(gd, reverse, thing.id, held);
   if (result === "something happens") return;
   const hand = gd.name(held);
-  return { matched: recipe.has(stepLine(gd, reverse)), line: `Drop ${hand} on ${where} to swap. Then use ${thing.name} on ${hand}: ${result}.` };
+  return { transition: reverse, swap: true, matched: recipe.has(stepLine(gd, reverse)), line: `Drop ${hand} on ${where} to swap. Then use ${thing.name} on ${hand}: ${result}.` };
 }
 
-/** Only the current hand and visible ground. Rendering never acts or changes the world. */
+// A reversible stack is storage. Unlike a recipe that spends two copies,
+// stacking alone is no reason to suggest creating a second item.
+function stackFor(gd: GameData, item: number): number | undefined {
+  const pair = item > 0 && gd.transition(item, item);
+  if (pair && pair.newTarget > 0 && gd.transition(0, pair.newTarget)?.newActor === item)
+    return gd.base(pair.newTarget);
+}
+
+// Filter unsolicited manufacturing hints only. A visible spare can cover
+// one durable product, never a second distinct output, a timed opportunity,
+// or a new building/row at a specific location.
+function duplicateProduct(gd: GameData, t: Transition, stock: ReadonlyMap<number, number>): boolean {
+  if (t.actor <= 0 || t.target <= 0) return false; // gathering and unloading
+  if ([t.actor, t.target, t.newActor, t.newTarget].some(id => gd.isFood(id) || timedDecay(gd, id))) return false;
+  const inputs = [gd.base(t.actor), gd.base(t.target)];
+  const products = [t.newActor, t.newTarget].map(id => gd.base(id)).filter(id => id > 0 && !inputs.includes(id));
+  if (products.length !== 1) return false;
+  const id = products[0]!;
+  const take = gd.transition(0, id)?.newActor ?? 0;
+  if (gd.isFood(take)) return false;
+  // Fixed resource piles can also be produced from raw material. Still
+  // allow tidying loose pieces into a pile and filling an existing stack.
+  if (gd.isPermanent(id) && (stackFor(gd, take) !== id || inputs.includes(take))) return false;
+  const stack = stackFor(gd, id);
+  if (stack && stock.has(stack)) return true;
+  const copies = !stack && gd.transition(id, id) ? 2 : 1;
+  return (stock.get(id) ?? 0) >= copies;
+}
+
+/** Only the current hand, visible ground and optional prior sightings. Rendering never acts. */
 export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null, places?: Places, timersOnly = false): string {
   const { w, gd, clock } = c;
   const me = w.self;
@@ -100,16 +129,28 @@ export function traceCraftingScene(c: ViewCtx, recipe?: SearchResult | null, pla
     const nearby = bare ? [bare, ...things] : things;
     const progress = recipe && recipeProgress(c, recipe, nearby, places);
     const recipeSteps = new Set(recipe?.kind === "steps" ? recipe.steps : []);
+    const stock = new Map<number, number>();
+    if (!progress || progress.done) {
+      for (const p of things) {
+        if (w.objAt(p.x, p.y).contained.length || gd.isOwnable(p.id)) continue;
+        const id = gd.base(p.id);
+        stock.set(id, (stock.get(id) ?? 0) + 1);
+      }
+    }
     const seen = new Set<number>();
     const options = [];
     for (const thing of nearby) {
       if (seen.has(thing.id)) continue;
       seen.add(thing.id);
       const use = option(c, age, held, thing, recipeSteps);
+      if (!use) continue;
       // The player can have an unrelated recipe open (e.g. Basket after
       // loading it with soil). Do not hide how to unload the current item.
       const unload = thing.id === -1 && !parts?.has(gd.base(held));
-      if (use && (unload || !progress || progress.done || (progress.direct && use.direct === progress.direct))) options.push(use);
+      if (progress && !progress.done) {
+        if (!unload && (use.swap || use.transition !== progress.direct)) continue;
+      } else if ((!use.matched || progress?.done) && duplicateProduct(gd, use.transition, stock)) continue;
+      options.push(use);
     }
     // Otherwise retain nearest-first order, including when there is no lookup.
     options.sort((a, b) => Number(b.matched) - Number(a.matched));

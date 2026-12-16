@@ -1,6 +1,7 @@
 import type { GameData, Transition } from "../game/gameData.ts";
 import { walkBack, type SearchResult } from "../game/search.ts";
-import { VIEW_RADIUS } from "../config.ts";
+import { depleted } from "./trace-missing-go.ts";
+import { errands, firstAction } from "./recipe-travel.ts";
 import { timedDecay } from "./observe.ts";
 import { placeWhere, thingWhere, type Places, type Thing, type ViewCtx } from "./traceview.ts";
 
@@ -99,12 +100,14 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
       missing.length ? `Missing here: ${missing.map(label).join(", ")}.` : "",
       now.length ? `Here: ${now.map(label).join(", ")}.` : ""].filter(Boolean).join(" "));
     const end = byProduct.get(goal)!;
-    if (end.actor > 0 && end.target > 0) lines.push(`Finish with ${name(end.actor)} on ${name(end.target)} to make ${name(goal)}.`);
+    if ((running || !missing.length) && end.actor > 0 && end.target > 0) lines.push(`Finish with ${name(end.actor)} on ${name(end.target)} to make ${name(goal)}.`);
   }
 
   // Propagate demand once, from the desired product to the ingredients.
   // A kept tool can serve multiple steps. Spent copies must be replaced.
   // Stop at visible items so a finished branch never generates busywork.
+  const route = errands(gd, running ? undefined : places, pos, age, hand, ground);
+  const leads = (id: number) => route.portable(id) ? route.seen(id).length : 0;
   const spent = new Map<number, number>();
   const reusable = new Set<number>();
   const runs = new Map<Transition, number>();
@@ -115,7 +118,9 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
   for (const step of steps) {
     const { makes } = step;
     let { t } = step;
-    const n = (needed.get(makes) ?? 0) - count(makes);
+    // Defer replacing a durable intermediate until a recent site has
+    // been checked. Keep physical quantities and timer gates local.
+    const n = (needed.get(makes) ?? 0) - count(makes) - (makes === goal ? 0 : leads(makes));
     if (n <= 0) continue;
     // Equivalent harvests (e.g. other growth stages, trees of another
     // species). Check the current transition, not the tile's display name.
@@ -140,31 +145,27 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
     }
   }
 
-  // A memory is a possible lead, never counted as inventory or used to
-  // refresh the view. An unseen tool might have been moved by someone else.
-  if (places && !running) {
-    for (const { makes } of work) {
-      if (makes === goal || gd.isPermanent(makes) || gd.transition(-1, makes)) continue;
-      const p = places[name(makes)];
-      if (p?.id !== makes) continue;
-      const at = p.at.find(([x, y]) => Math.max(Math.abs(x - pos[0]), Math.abs(y - pos[1])) > VIEW_RADIUS);
-      if (!at) continue;
-      lines.push(`${name(makes)} last seen ${placeWhere(pos, at)} (may be gone).`);
-      break;
-    }
-  }
-
   // Show one useful pairing from the missing work. Prefer the current
   // hand, then assembled parts. Avoid tempting an early start to the timer
   // or collecting expiring ingredients while durable parts are missing.
   const durableMissing = missing.some(id => !Number.isFinite(seconds(id)));
+  const haveSites = timed && !running && durableMissing && missing.every(id =>
+    count(id) + leads(id) >= prep.get(id)! || Number.isFinite(seconds(id)));
+  if (haveSites) {
+    const collect = route.gather(parts);
+    if (collect) return { lines: [...lines, collect] };
+  }
   const pending = work.filter(({ t, makes, forId }) => t.actor >= 0 && (t.target > 0 || t.target === -1) && !t.move &&
     !(timed && !running && missing.length && (quick(makes) || makes === goal)) &&
-    !(durableMissing && !running && Number.isFinite(seconds(forId))));
+    !(durableMissing && !haveSites && !running && Number.isFinite(seconds(forId))));
   const choices = [];
   for (const { t, makes, forId, n } of pending) {
     if ((gd.get(t.newActor)?.minPickupAge ?? 0) > age || gd.get(t.target)?.numSlots) continue;
     if (gd.get(t.actor)?.numSlots && (!gd.isPermanent(t.target) || (hand && t.actor !== hand))) continue;
+    if (!running) {
+      route.pair(t, makes);
+      route.harvest(t, makes);
+    }
     const holding = t.actor === hand;
     const actor = !holding && t.actor > 0 ? ground.get(t.actor)?.[0] : undefined;
     const swap = actor && hand === t.target;
@@ -181,10 +182,20 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
     const spendsTool = reusable.has(t.actor) && count(t.actor) === 1 && gd.base(use.newActor) !== t.actor;
     const score = (running && (quick(t.actor) || quick(t.target)) ? 200 : 0) - (spendsTool ? 150 : 0)
       + (t.actor > 0 && (holding || swap) ? 100 : 0) + (t.actor > 0 ? 30 : 0)
-      + gd.depth(makes) - (actor?.d ?? 0) / 20 - target.d / 20;
+      // On a trip away from the assembled tools, prefer the source at
+      // our feet over an unrelated higher-depth harvest across the view.
+      + (haveSites && !t.actor ? -target.d : gd.depth(makes) - (actor?.d ?? 0) / 20 - target.d / 20);
     choices.push({ score, holding, swap, actor, target, use, makes, forId, n });
   }
   const choice = choices.sort((a, b) => b.score - a.score)[0];
+  const trip = route.trips.sort((a, b) => b.score - a.score)[0];
+  // A visible, usable pair and an active clock take precedence. Otherwise
+  // a known complement can beat starting again on a lower branch.
+  if (trip && (!choice || (!choice.holding && !choice.swap && trip.score > gd.depth(choice.makes) * 10 + 4))) {
+    if (timed && trip.score < 0 && prep.has(hand) && !durableMissing)
+      return { lines: [...lines, `Before fetching another ingredient, call drop with {} to leave ${name(hand)} here.`] };
+    return { lines: [...lines, trip.text] };
+  }
   if (!choice) {
     // An automatic stage change is a chance to free the hand for the
     // companion ingredient, even if the final pair isn't usable yet.
@@ -208,6 +219,22 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
         const absent = [...new Set([t.actor, t.target])].filter(id => id > 0 && !count(id));
         const lack = absent.length ? ` No ${absent.map(name).join(" or ")} in view.` : "";
         lines.push(`${name(goal)} recipe needs ${n > 1 ? n + " more " : ""}${name(makes)} from ${pair}.${lack}`);
+        // A bare tree can be used successfully forever without yielding
+        // the requested branch. Name the difference even on a successful
+        // harvest and keep the location of a prepared item in the message.
+        if (t.actor === 0 && absent.includes(t.target) && !running) {
+          const bare = depleted(c, name(t.target), things).trim();
+          if (bare) lines.push(bare);
+          if (timed && t.newActor === makes && ![...w.players.values()].some(p =>
+              p.ancestors[0] === me.id && w.currentAge(p) < 3)) {
+            const station = parts.filter(id => route.portable(id) && (ground.has(id) || leads(id)))
+              .sort((a, b) => gd.depth(b) - gd.depth(a))[0];
+            const p = ground.get(station)?.[0];
+            const site = p ? [p.x, p.y] : station ? route.seen(station)[0] : undefined;
+            const back = site ? ` Bring ${name(makes)} back to where you saw ${name(station)} at (${site.join(", ")}).` : "";
+            lines.push(`To explore, use go with a distance and a new compass direction.${back}`);
+          }
+        }
       }
     }
     return { lines };
@@ -217,16 +244,17 @@ export function recipeProgress(c: ViewCtx, recipe: SearchResult, things: Thing[]
   const countText = n > 1 ? `${n} more needed` : "";
   if (holding) {
     if (makes !== goal && !quick(makes)) lines.push(`${prefix}: ${name(makes)}${countText ? " (" + countText + ")" : ""}.`);
+    if (target.id > 0) lines.push(`To make ${name(makes)}, call use with ${JSON.stringify({ x: target.x, y: target.y })}.`);
     return { lines, direct: use };
   }
   if (swap && actor) {
     lines.push(`${prefix}: drop ${name(hand)} on ${actor.name} ${where(actor)} to swap. Then use ${actor.name} on ${name(hand)} to make ${name(makes)}.`);
+    lines.push(firstAction(actor, hand));
     return { lines };
   }
   const source = actor ? `${actor.name} ${where(actor)}` : "bare hands";
   lines.push(`${prefix}: ${source} on ${target.name} ${where(target)} makes ${name(makes)}${countText ? " (" + countText + ")" : ""}.`);
-  if (!actor) lines.push(`Bare hands require putting down ${name(hand)} first.`);
-  else if (hand) lines.push(`Drop on ${actor.name} to swap.`);
-  else lines.push(`Empty-handed use picks up ${actor.name}.`);
+  if (!actor) lines.push(`Bare hands require putting down ${name(hand)} first. Call drop with {}.`);
+  else lines.push(firstAction(actor, hand));
   return { lines };
 }
