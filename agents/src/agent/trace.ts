@@ -31,9 +31,12 @@ export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(
   "Before the call, write your thought in one short, complete sentence.",
 );
 
-/** the system prompt for a TRACE_THOUGHT value: text (the default) = TRACE_SYSTEM, unchanged */
-export function traceSystem(thought: string | undefined): string {
-  return thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
+const PREPARE_SUPPLIES = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
+
+/** The same life-long prompt for decisions and thinking. The optional sentence is independent of the current goal. */
+export function traceSystem(thought: string | undefined, prepareSupplies = false): string {
+  const system = thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
+  return prepareSupplies ? `${system}\n\n${PREPARE_SUPPLIES}` : system;
 }
 
 export interface ToolDef {
