@@ -74,7 +74,7 @@ function assemblyPeriod(turns: readonly TraceTurn[], draft: string, key: string)
 }
 
 /** A repeated suffix in the actual trace. The current draft is the most recent receipt. */
-export function traceStall(turns: readonly TraceTurn[], draft: string): number {
+export function traceStall(turns: readonly TraceTurn[], draft: string, matchHeldMiss = false): number {
   if (/crying with hunger|You gave birth|You are (?:very hungry|starving)\b|Hands: (?:taken by a wound|[^.\n]*\(your baby\))/.test(draft)) return 0;
   const steps: {
     key: string; failed: boolean; change: string | null; survey: boolean; unknown: boolean;
@@ -121,7 +121,17 @@ export function traceStall(turns: readonly TraceTurn[], draft: string): number {
     // A simultaneous placement can exchange objects despite a plain drop receipt.
     const status = receipt.slice(receipt.lastIndexOf("\n") + 1);
     const hands = status.startsWith("Hands: ") ? status.split(". Food:", 1)[0] : "";
-    const retryKey = hands ? (failed || t.name === "use" ? key : call) + "\n" + hands : "";
+    // On three complete laps, the same held object can keep getting
+    // mistaken for a second copy on the ground. Dropping other items
+    // changes the nearby list. Ignore just that list for this comparison.
+    // The player still sees the entire receipt. Two-lap and speech
+    // checks continue to use the original, stricter key.
+    const missing = matchHeldMiss && failed && t.name === "use" && typeof t.args.target === "string"
+      ? /^(Nothing happened: you see nothing called "([^";]+)" on the ground here; you are holding the \2); close by: .+$/.exec(line)
+      : null;
+    const outcome = missing && missing[2] === t.args.target && hands === "Hands: " + missing[2]
+      ? call + "\n" + missing[1] : key;
+    const retryKey = hands ? (failed || t.name === "use" ? outcome : call) + "\n" + hands : "";
     const edge = unknown && t.name === "use" ? transformation(t, line, hands, receipt) : null;
     // Only an unchanged request amid identical walks and refusals may cross a
     // speech boundary. Leave replies, care cues and intervening thoughts alone.

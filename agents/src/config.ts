@@ -663,6 +663,7 @@ export const config = {
   traceCraftingHelp: env.TRACE_CRAFTING_HELP === "1",
   /** Full nearby menu on explicit looks. Otherwise retain only direct uses already in the chosen book. */
   traceMenuOnLook: env.TRACE_MENU_ON_LOOK === "1",
+  traceBookPosition: env.TRACE_BOOK_POSITION === "1",
   /** Keep related, chosen lookups through cuts, refresh sightings and limit exact duplicate action text. */
   traceWorkingMemory: env.TRACE_WORKING_MEMORY === "1",
   traceTurnsMax: Math.max(2, Math.floor(num("TRACE_TURNS_MAX", 75))),
@@ -911,6 +912,8 @@ export type Config = typeof config;
   if (env.TRACE_HUNGER_ASSIST && !["0", "1"].includes(env.TRACE_HUNGER_ASSIST)) problems.push("TRACE_HUNGER_ASSIST must be 0 or 1");
   if (config.traceHungerAssist && !config.traceFormat) problems.push("TRACE_HUNGER_ASSIST=1 requires TRACE_FORMAT=1");
   if (env.TRACE_CRAFTING_HELP && !["0", "1"].includes(env.TRACE_CRAFTING_HELP)) problems.push("TRACE_CRAFTING_HELP must be 0 or 1");
+  if (env.TRACE_BOOK_POSITION !== undefined && !["0", "1"].includes(env.TRACE_BOOK_POSITION)) problems.push("TRACE_BOOK_POSITION must be 0 or 1");
+  if (config.traceBookPosition && (!config.traceWorkingMemory || !config.traceCraftingHelp || config.traceWire !== "qwen")) problems.push("TRACE_BOOK_POSITION=1 requires TRACE_WORKING_MEMORY=1, TRACE_CRAFTING_HELP=1 and TRACE_WIRE=qwen");
   if (env.TRACE_MENU_ON_LOOK !== undefined && !["0", "1"].includes(env.TRACE_MENU_ON_LOOK)) problems.push("TRACE_MENU_ON_LOOK must be 0 or 1");
   if (config.traceMenuOnLook && (!config.traceFormat || !config.traceCraftingHelp)) problems.push("TRACE_MENU_ON_LOOK=1 requires TRACE_FORMAT=1 and TRACE_CRAFTING_HELP=1");
   if (config.traceWorkingMemory && !config.traceFormat) problems.push("TRACE_WORKING_MEMORY=1 requires TRACE_FORMAT=1");

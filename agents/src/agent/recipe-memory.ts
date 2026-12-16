@@ -1,6 +1,6 @@
 import type { GameData } from "../game/gameData.ts";
 import { search, walkBack } from "../game/search.ts";
-import type { TraceRecipe } from "./trace.ts";
+import type { TraceRecipe, TraceSaved } from "./trace.ts";
 
 // Resolve an exact prior title against the same dependency walk as recall.
 // The graph only establishes the link. Never generate new text from it.
@@ -50,4 +50,42 @@ export function parentText(recipe: TraceRecipe): string {
     text = rows[i] + "\n" + text;
   }
   return header.length + text.length <= MAX_PARENT_CHARS ? header + text : "";
+}
+
+/** Move a page that is already present to the latest message. Never select
+ * a page, add facts, change its rows or keep a second copy in the saved
+ * conversation. An old lookup inside dialogue is not a source. */
+export function besideObservation(t: TraceSaved, draft: string): { history: TraceSaved; text: string } {
+  const unchanged = { history: t, text: draft };
+  const book = t.recipe;
+  const last = t.turns.at(-1);
+  if (!book?.steps.length || !t.opening || !last || last.world != null || last.recipe !== undefined) return unchanged;
+  const rows = book.steps.join("\n");
+  if (draft.includes(rows) || rows.length > 3600) return unchanged;
+  const heading = `Your open recipe: ${book.title}.\n`;
+  const text = heading + rows + "\n\n" + draft;
+  const same = (r?: TraceRecipe | null) => r?.title === book.title && r.steps.join("\n") === rows;
+  // Only touch the latest lookup, and require the whole page in the
+  // original receipt. A missing page is not permission to reconstruct it.
+  for (let i = t.turns.length - 2; i >= 0; i--) {
+    const turn = t.turns[i];
+    if (turn.recipe === undefined) continue;
+    if (turn.name !== "recall" || !same(turn.recipe) || !turn.world) return unchanged;
+    const pos = turn.world.indexOf("\n" + rows);
+    if (pos < 0 || turn.world.lastIndexOf(rows) !== pos + 1) return unchanged;
+    const before = turn.world.slice(0, pos);
+    const after = turn.world.slice(pos + rows.length + 1);
+    if (!before.endsWith(`You are keeping the ${book.title} recipe open.`) &&
+        !/(?:^|\n)How it is made(?: \(you looked this up at \d+\))?:$/.test(before)) return unchanged;
+    if (after && !after.startsWith("\n")) return unchanged;
+    const turns = t.turns.slice();
+    turns[i] = { ...turn, world: before + "\n[Open page below.]" + after };
+    return { history: { ...t, turns }, text };
+  }
+  if (!same(t.openingRecipe)) return unchanged;
+  const block = heading + rows + "\n\n";
+  const first = t.opening.indexOf(block);
+  if (first < 0 || first !== t.opening.lastIndexOf(block)) return unchanged;
+  const opening = t.opening.replace(block, `Your open recipe: ${book.title}. [Open page below.]\n\n`);
+  return { history: { ...t, opening }, text };
 }

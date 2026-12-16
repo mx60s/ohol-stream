@@ -41,7 +41,7 @@ import { search, searchSection, searchSummary, type SearchResult } from "../game
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
-import { rememberLookup } from "./recipe-memory.ts";
+import { besideObservation, rememberLookup } from "./recipe-memory.ts";
 import { recentPlaces, withSightings } from "./recent-places.ts";
 import { traceCraftingPanel } from "./trace-crafting.ts";
 import { traceStall } from "./trace-stall.ts";
@@ -2141,16 +2141,23 @@ export class Agent implements TurnAgent<TurnPlan> {
     // Fit the normal history first. Only this ordinary request sees past calls without
     // their action rationales. Observations (including think results) and saved turns stay intact.
     const period = this.cfg.traceLoopIntervention === "actions" && !this.obsUrgent && age >= BABY_AGE
-      ? traceStall(tr.turns, draft.text) : 0;
+      ? traceStall(tr.turns, draft.text, calm) : 0;
     // Single failures already have a repeat guard. After a think turn, give the model
     // its full history to act on the result, even if the preceding lap still matches.
     const callsOnly = period > 1 && tr.turns.at(-1)?.name !== "think";
+    // Rebuild from the new window on retry. Store the original turn and
+    // record the actual observation that went over the wire in llm.jsonl.
+    let shown = draft.text;
     const render = () => {
-      const history = view();
+      const original = view();
+      const { history, text } = this.cfg.traceBookPosition && calm && !native &&
+          !world.carrierOf(me) && me.held.id >= 0 && !this.gd.condition(me.held.id)
+        ? besideObservation(original, draft.text) : { history: original, text: draft.text };
+      shown = text;
       // Short windows allow only identical repetitions. On long windows
       // retain speech and lookups in place when a whole sequence recurs.
       const replay = calm && history.turns.length >= 9;
-      return traceMessages(system, history, draft.text, { ...wire, callsOnly, compactThoughts: calm && !replay, compactLaps: replay });
+      return traceMessages(system, history, shown, { ...wire, callsOnly, compactThoughts: calm && !replay, compactLaps: replay });
     };
     let messages = render();
     let res: LlmResult;
@@ -2237,7 +2244,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
       ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
-      observation: draft.text, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
+      observation: shown, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),
       // TRACE_WIRE=native: `messages` above is the native wire form; these are the same request and reply in the

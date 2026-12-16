@@ -318,3 +318,32 @@ test("only three exact walk, repeated speech and refusal laps can cross a speech
   assert.equal(traceStall([withHands({ ...walk, world: "You walked 2 tiles to (-296, 471)." }), ...all.slice(1)], ""), 0);
   assert.equal(traceStall([lap[0]!, withHands({ ...said, args: { text: "MAY I BORROW IT" } }), ...all.slice(2)], ""), 0);
 });
+
+test("on three laps only, varying nearby clutter can accompany the same held-item refusal", () => {
+  const lap = (near: string) => [
+    withHands(step("go", "You are already next to the Maple Tree.", "Maple Tree"), "Milkweed Stalk"),
+    withHands(step("use", `Nothing happened: you see nothing called "Milkweed Stalk" on the ground here; you are holding the Milkweed Stalk; close by: ${near}.`, "Milkweed Stalk"), "Milkweed Stalk"),
+    withHands(step("drop", "You put the Milkweed Stalk down at (-515, 271).", "Milkweed Stalk")),
+    withHands(step("use", "You picked up the Leaf.", "Maple Tree"), "Leaf"),
+    withHands(step("go", "You are already there.", "Milkweed Stalk"), "Leaf"),
+    withHands(step("drop", "You put the Leaf down at (-514, 270).", "Leaf")),
+    withHands(step("use", "You picked up the Milkweed Stalk.", "Milkweed Stalk"), "Milkweed Stalk"),
+  ];
+  const a = lap("Leaf 1 east"), b = lap("Leaf 2 north"), c = lap("Maple Tree 1 south, Leaf 1 north");
+  const log = [...a, ...b, ...c];
+  const before = JSON.stringify(log);
+  assert.equal(traceStall(log, ""), 0);
+  assert.equal(traceStall(log.slice(1), "", true), 0);
+  assert.equal(traceStall(log, "", true), 7);
+  assert.equal(traceStall(log, "You are very hungry.", true), 0);
+  assert.equal(traceStall(log, "Leaf in your hands gone in about 2 turns.", true), 0);
+  assert.equal(JSON.stringify(log), before);
+  const fail = b[1]!;
+  for (const probe of [
+    { ...fail, args: { target: "Leaf" } },
+    { ...fail, world: fail.world!.replace("holding the Milkweed Stalk", "holding the Thread") },
+    { ...fail, world: fail.world!.replace("Hands: Milkweed Stalk", "Hands: Leaf") },
+    { ...fail, world: fail.world!.replace("on the ground here", "on the ground far away") },
+    withHands(step("use", "You used the Milkweed Stalk.", "Milkweed Stalk")),
+  ]) assert.equal(traceStall([...a, ...b.map(v => v === fail ? probe : v), ...c], "", true), 0);
+});
