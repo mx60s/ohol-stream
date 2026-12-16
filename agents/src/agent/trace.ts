@@ -505,7 +505,12 @@ export interface TraceTurn {
   recipe?: TraceRecipe | null;
 }
 
-export interface TraceRecipe { title: string; steps: string[] }
+export interface TraceRecipe {
+  title: string;
+  steps: string[];
+  /** One earlier, explicitly requested recipe that uses this item. Local to this life. */
+  parent?: string;
+}
 
 /** What is saved with the life (resumestate.ts) so a restart continues the same conversation. */
 export interface TraceSaved {
@@ -543,7 +548,9 @@ export function selectTraceRecipe(t: TraceSaved, recipe: TraceRecipe | null): bo
 }
 
 function isTraceRecipe(r: unknown): r is TraceRecipe {
-  return isObj(r) && typeof r.title === "string" && !!r.title && Array.isArray(r.steps) && r.steps.length > 0 && r.steps.every(s => typeof s === "string");
+  return isObj(r) && typeof r.title === "string" && !!r.title &&
+    (r.parent === undefined || (typeof r.parent === "string" && !!r.parent && r.parent !== r.title && !/[\r\n]/.test(r.parent))) &&
+    Array.isArray(r.steps) && r.steps.length > 0 && r.steps.every(s => typeof s === "string");
 }
 
 /** a saved conversation read back: null unless it has the shape this build writes */

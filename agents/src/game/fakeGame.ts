@@ -176,7 +176,9 @@ export class FakeGame {
         const [x, y] = n;
         if (!this.near(me, x, y)) return this.later({ type: "PU", updates: [this.pu(me)] });
         const target = this.tile(x, y);
-        const t = this.gd.transition(me.held > 0 ? me.held : 0, target);
+        // An unnamed empty tile is bare ground, not object id zero.
+        const t = !target && n.length === 2 ? this.gd.groundUse(me.held)
+          : this.gd.transition(me.held > 0 ? me.held : 0, target);
         let changed = true;
         const origin: Partial<PlayerUpdate> = {};
         const box = this.gd.get(target);

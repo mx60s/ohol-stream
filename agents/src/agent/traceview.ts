@@ -1327,6 +1327,55 @@ function clothingExamples(gd: GameData, slots: string): string[] {
   return [...simplest.values()].sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name)).map((x) => x.name);
 }
 
+/** Translate a requested activity into real catalog entries. Broad topics are
+ * a menu, not a selected goal. A named seed or crop can open its own recipe. */
+function activityRecipes(c: RecallCtx, words: string): { intro: string; title?: string } | undefined {
+  const gd = c.gd;
+  const query = single(words).replace(/^(?:how (?:to|can i|do i) |construct )/, "").replace(/^(?:an? |the )/, "");
+  if (/^(?:stable |basic |simple )?(?:shelter|house|hut|housing)(?: framework| structure| construction)?$/.test(query)) {
+    const walls = new Set<string>();
+    for (const o of gd.objects.values()) {
+      if (!o.parent && !o.person && !gd.isPlaceholder(o.id) && gd.isPermanent(o.id) && gd.depth(o.id) > 0 && gd.depth(o.id) <= 15) {
+        const name = cleanName(o.name);
+        if (/^[A-Za-z]+ Wall$/.test(name)) walls.add(name);
+      }
+    }
+    const names = [...walls].filter(name => search(gd, name).kind === "steps").sort().slice(0, 4);
+    if (names.length) return { intro: `Shelter can be built in pieces. Wall recipes include ${names.join(", ")}. Recall a name for its steps.` };
+    return;
+  }
+  const action = /^(plant|planting|grow|growing|sow|sowing|water|watering)(?: (.+))?$/.exec(query);
+  const object = /^(.+) (planting|growing|watering)$/.exec(query);
+  const broad = /^(?:farm|farming|agriculture|crop|garden|gardening)$/.test(query);
+  if (!action && !object && !broad) return;
+  const wet = (action?.[1] ?? object?.[2] ?? "").startsWith("water");
+  const requested = (action?.[2] ?? object?.[1] ?? "").replace(/^(?:the |a |my )/, "");
+  const general = !requested || /^(?:seed|method|crop|food|(?:seed )?in (?:fertile |tilled )?soil(?: deposit| pit| pile)?)$/.test(requested);
+  const prefix = wet ? "Wet Planted " : "Dry Planted ";
+  const entries = new Map<string, { title: string; length: number; inHand: boolean; seen: boolean }>();
+  const hand = gd.base(c.w.self!.held.id);
+  for (const o of gd.objects.values()) {
+    if (o.parent || o.person || !o.name.startsWith(prefix) || gd.isPlaceholder(o.id) || !Number.isFinite(gd.depth(o.id))) continue;
+    const title = cleanName(o.name);
+    if (entries.has(title)) continue;
+    const crop = single(normFull(title.slice(prefix.length))).replace(/ seed$/, "");
+    const result = search(gd, title);
+    if (result.kind !== "steps" || !result.steps.length) continue;
+    const start = walkBack(gd, result.goals, "agent")[0]?.t;
+    if (!start || start.actor <= 0 || start.target <= 0) continue;
+    const key = wet ? start.target : start.actor;
+    const source = gd.name(key);
+    if (!general && ![crop, crop + " seed", single(normFull(source))].includes(requested)) continue;
+    entries.set(title, { title, length: result.steps.length, inHand: key === hand, seen: !!c.places[source]?.at.length });
+  }
+  const sorted = [...entries.values()].sort((a, b) => Number(b.inHand) - Number(a.inHand) ||
+    Number(b.seen) - Number(a.seen) || a.length - b.length || a.title.localeCompare(b.title));
+  if (!sorted.length) return;
+  const intro = wet ? "Watering recipes" : "Planting recipes";
+  if (!general && sorted.length === 1) return { title: sorted[0].title, intro: "" };
+  return { intro: `${intro} include ${sorted.slice(0, 4).map(item => item.title).join(", ")}. Recall a name for its steps.` };
+}
+
 /** Try the actual client search first. If it misses, require matching whole catalog words, in any order. */
 function recipeSearch(gd: GameData, topic: string, words: string): SearchResult {
   const direct = search(gd, topic);
@@ -1443,7 +1492,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const slots = Object.hasOwn(clothingSlots, clothingTopic) ? clothingSlots[clothingTopic] : "";
   const garments = slots ? clothingExamples(c.gd, slots) : [];
   if (garments.length) L.push(`Things you can wear include ${garments.join(", ")}. Recall a name for its recipe.`);
-  const r = garments.length ? search(c.gd, garments[0]) : recipeSearch(c.gd, t, wordsForRecipe);
+  const activity = !where && !garments.length ? activityRecipes(c, wordsForRecipe) : undefined;
+  if (activity?.intro) return [...L, activity.intro, ...(notesPart ? [notesPart] : [])].join("\n");
+  const choice = garments[0] ?? activity?.title;
+  const r = choice ? search(c.gd, choice) : recipeSearch(c.gd, t, wordsForRecipe);
   if (r.kind === "none") {
     const place = rememberedPlace(t, c.places, pos, c.gameS);
     if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}${place.stale ? " (may be gone)" : ""}.`);

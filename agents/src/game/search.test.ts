@@ -188,9 +188,17 @@ test("a pile of clay starts with two pieces and takes four more", () => {
   assert.match(r.steps.at(-1)!, /Clay on another Clay.*4 more/i);
 });
 
-test("ordinary recipes still win when available", () => {
-  for (const q of ["Bowl of Popcorn", "Bowl of Dough"])
-    assert.deepEqual(search(gd, q), search(gd, q, "client"));
+test("ordinary recipes still win, with a real water source in place of an unplayable ground use", () => {
+  for (const q of ["Bowl of Popcorn", "Bowl of Dough", "Bowl of Water", "Wet Planted Carrots"]) {
+    const agent = search(gd, q), client = search(gd, q, "client");
+    assert.equal(agent.kind, "steps");
+    assert.equal(client.kind, "steps");
+    assert.ok(client.steps.includes("- Clay Bowl on the ground: you get Bowl of Water"));
+    const pond = "- bare hands on Canada Goose Pond with Egg: you get Cold Goose Egg, it becomes Canada Goose Pond";
+    assert.ok(agent.steps.includes(pond));
+    assert.deepEqual({ ...agent, steps: agent.steps.filter(line => line !== pond) },
+      { ...client, steps: client.steps.map(line => line.replace("Clay Bowl on the ground:", "Clay Bowl on Canada Goose Pond:")) });
+  }
 });
 
 test("a missing middle transition invalidates the entire repeated fill", (ctx) => {

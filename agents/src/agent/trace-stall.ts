@@ -169,3 +169,105 @@ export function traceStall(turns: readonly TraceTurn[], draft: string): number {
   const last = steps[0]?.change;
   return last?.startsWith("+split:") ? assemblyPeriod(turns, draft, last) : 0;
 }
+
+interface MaterialStep {
+  key: string;
+  hands: string;
+  from?: string;
+  to?: string;
+  pickup?: string;
+  placed?: string;
+  target?: string;
+  temporary?: boolean;
+  walkingTo?: string;
+}
+
+// Only infer a tile transformation when the resulting hand agrees with the
+// receipt. In particular, "it became" can refer to the held item instead.
+function materialStep(t: TraceTurn, text: string): MaterialStep | null {
+  const hands = /(?:^|\n)Hands: (.+?)\. Food: \d+ of \d+\. Heat: [^\n]+$/.exec(text)?.[1];
+  if (!hands || t.recipe !== undefined || /changed the tile|You gave birth|crying (?:with hunger|for food)|Hands: (?:taken by a wound|[^.\n]*\(your baby\))/.test(text)) return null;
+  const call = traceCallKey(t);
+  if (t.name === "go") return { key: call, hands, walkingTo: String(t.args.target ?? "") };
+  if (t.name === "look") return { key: call, hands };
+  if (t.name !== "use" && t.name !== "drop") return null;
+  const line = text.split("\n", 1)[0].replace(WALK, "You ").replace(/^You walked \d+ tiles?\. Nothing happened:/, "Nothing happened:");
+  // Walking to the next free spot can change a plain drop or swap position.
+  // Keep explicit coordinates in the call and both object names in the receipt.
+  const key = call + "\n" + (t.name === "drop" ? line.replace(/ down at \(-?\d+, -?\d+\)/, " down") : line);
+  const step = { key, hands };
+  if (line.startsWith("Nothing happened:")) return step;
+  let m;
+  if (t.name === "drop") {
+    if ((m = /^You put the (.+) down at \(-?\d+, -?\d+\)\.$/.exec(line)) && hands === "empty")
+      return { ...step, placed: m[1], target: t.args.x == null && t.args.y == null ? String(t.args.target ?? "") : undefined };
+    if ((m = SWAP.exec(line)) && hands === m[4].replace(/^the /, "")) return step;
+    return null;
+  }
+  if ((m = /^You picked up the (.+)\.$/.exec(line)) && hands === m[1]) {
+    const temporary = text.split("\n").some(row => row.startsWith(hands + " in your hands gone "));
+    return { ...step, pickup: hands, target: typeof t.args.target === "string" ? t.args.target : "", temporary };
+  }
+  if ((m = /^You used (?:the (.+?)|your hands) on the (.+?)\. It became an? (.+)\.$/.exec(line)) && hands === (m[1] ?? "empty"))
+    return { ...step, from: m[2], to: m[3] };
+  if ((m = /^You used the (.+?) on the (.+?)\. The \2 became an? (.+?), and (?:the \1 was used up|you now hold an? (.+))\.$/.exec(line)) && hands === (m[4] ?? "empty"))
+    return { ...step, from: m[2], to: m[3] };
+  if ((m = /^You took an? (.+?) from the (.+?)\. It is now an? (.+)\.$/.exec(line)) && hands === m[1])
+    return { ...step, from: m[2], to: m[3] };
+  return null;
+}
+
+/**
+ * A second, slower trigger for successful but circular work. Repeated calls
+ * alone aren't enough. Require a closed chain of products, or at least four
+ * pickups of a perishable item from another named source and plain drops.
+ * This last case can be intentional stockpiling. Describe only the result,
+ * without saying the player failed or preventing another collection.
+ */
+export function traceMaterialLoop(turns: readonly TraceTurn[], draft: string) {
+  if (turns.length < 4 || turns.at(-1)?.name === "think" ||
+      /crying (?:with hunger|for food)|You gave birth|is hungry,|will be getting hungry|Hands: (?:taken by a wound|[^.\n]*\(your baby\))/.test(draft)) return null;
+  const timers = [...draft.matchAll(EXPIRING)];
+  // Urgent food advice is already present. After two complete craft
+  // reversals, hide copyable explanations but add no competing prompt.
+  const hungry = /You are (?:very hungry|starving)\b/.test(draft);
+  const minimum = hungry ? 2 : 3;
+  const steps: MaterialStep[] = [];
+  for (let i = turns.length - 1; i >= 0 && steps.length < 56; --i) {
+    const t = turns[i]!;
+    if (t.name === "think" && t.recipe === undefined) continue;
+    if (timers.some(([, item, x, y]) => !x || (t.args.x === Number(x) && t.args.y === Number(y))
+        || String(t.args.target ?? "").toLowerCase() === item.toLowerCase())) break;
+    const text = t.world ?? (i === turns.length - 1 ? draft : "");
+    const step = materialStep(t, text);
+    if (!step || timers.some(([, item, x, y]) =>
+      item === step.from || item === step.to || (t.name === "drop" && text.split("\n", 1)[0].includes(" down at (" + x + ", " + y + ")")))) break;
+    steps.push(step);
+  }
+  for (let p = 2; p <= 14 && minimum * p <= steps.length; p++) {
+    let n = p;
+    while (n < steps.length && steps[n].key === steps[n % p].key && steps[n].hands === steps[n % p].hands) n++;
+    const laps = Math.floor(n / p);
+    if (laps < minimum) continue;
+    const lap = steps.slice(0, p).reverse();
+    const edges = lap.filter(step => step.from);
+    let result: string;
+    if (edges.length >= 2 && edges.every((e, i) => e.from !== e.to && e.to === edges[(i + 1) % edges.length].from)) {
+      const chain = [edges[0].from, ...edges.map(e => e.to)].join(" → ");
+      result = chain.length <= 135 ? "Your changes cycled through " + chain + "." : "Your changes returned to the original kind of item.";
+    } else {
+      const picks = lap.filter(s => s.pickup), drops = lap.filter(s => s.placed);
+      const take = picks[0];
+      if (laps < 4 || edges.length || picks.length !== 1 || drops.length !== 1 || !take.target ||
+          drops[0].target === undefined || !["", take.pickup, take.target].includes(drops[0].target) ||
+          take.target.toLowerCase() === take.pickup!.toLowerCase() || take.pickup !== drops[0].placed ||
+          lap.some(s => s.walkingTo !== undefined && s.walkingTo !== take.target) ||
+          !steps.slice(0, n).some(s => s.temporary) ||
+          !lap.every(s => s.pickup || s.placed || s.hands === "empty" || s.hands === take.pickup)) continue;
+      result = "The item you keep picking up and putting down is " + take.pickup + ".";
+    }
+    const check = laps >= 5 ? "If you wanted a different result, change your approach now." : "Is this the result you wanted?";
+    return { period: p, laps, note: hungry ? "" : `You repeated the same ${p}-step pattern at least ${laps} times. ${result} ${check}` };
+  }
+  return null;
+}

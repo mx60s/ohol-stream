@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TraceTurn } from "./trace.ts";
-import { traceStall } from "./trace-stall.ts";
+import { traceMaterialLoop, traceStall } from "./trace-stall.ts";
 
 function step(name: string, world: string, target?: string): TraceTurn {
   return { name, world, args: target ? { target } : {}, snap: null, thought: "" };
@@ -317,4 +317,76 @@ test("only three exact walk, repeated speech and refusal laps can cross a speech
   assert.equal(traceStall([withHands(walk, "Stone"), ...all.slice(1)], ""), 0);
   assert.equal(traceStall([withHands({ ...walk, world: "You walked 2 tiles to (-296, 471)." }), ...all.slice(1)], ""), 0);
   assert.equal(traceStall([lap[0]!, withHands({ ...said, args: { text: "MAY I BORROW IT" } }), ...all.slice(2)], ""), 0);
+});
+
+const lapsOf = (lap: TraceTurn[], n: number) => Array.from({ length: n }, () => lap).flat();
+function material(turns: TraceTurn[], news = "") {
+  const last = turns.at(-1)!;
+  return traceMaterialLoop([...turns.slice(0, -1), { ...last, world: null }], last.world!.replace("Hands:", news + "\nHands:"));
+}
+
+test("closed material changes can include walks, surveys, and a change in the tool itself", () => {
+  const soil = [
+    withHands(walk, "Basket"), withHands(look, "Basket"),
+    withHands(step("use", "You used the Basket on the Fertile Soil Deposit. The Fertile Soil Deposit became a Fertile Soil Pit, and you now hold a Basket of Soil.", "Fertile Soil Deposit"), "Basket of Soil"),
+    withHands(step("use", "You used the Basket of Soil on the Fertile Soil Pit. The Fertile Soil Pit became a Fertile Soil Deposit, and you now hold a Basket.", "Fertile Soil Pit"), "Basket"),
+  ];
+  assert.equal(material(lapsOf(soil, 2)), null);
+  const mark = material(lapsOf(soil, 3));
+  assert.equal(mark?.period, 4);
+  assert.equal(mark?.laps, 3);
+  assert.match(mark!.note, /Fertile Soil Deposit → Fertile Soil Pit → Fertile Soil Deposit/);
+  const different = [...soil.slice(0, -1), { ...soil.at(-1)!, world: soil.at(-1)!.world!.replace("became a Fertile Soil Deposit", "became a Garden") }];
+  assert.equal(material(lapsOf(different, 4)), null);
+  const mismatch = [...soil.slice(0, -1), { ...soil.at(-1)!, world: soil.at(-1)!.world!.replace("Hands: Basket", "Hands: Basket of Soil") }];
+  assert.equal(material(lapsOf(mismatch, 4)), null);
+  assert.equal(material([...soil, ...soil, ...different]), null);
+  assert.equal(material(lapsOf([soil[0], soil[2]], 6)), null);
+});
+
+test("changing drop tiles do not hide repeated disassembly and reassembly during hunger", () => {
+  const lap = (x: number) => [
+    withHands(step("use", "You took a Short Shaft from the Bow Drill Bow with Removed Shaft. It is now a Bow Drill Bow.", "Bow Drill Bow with Removed Shaft"), "Short Shaft"),
+    withHands(step("use", "You used the Short Shaft on the Bow Drill Bow. The Bow Drill Bow became a Fire Bow Drill, and the Short Shaft was used up.", "Bow Drill Bow")),
+    withHands(step("use", "You picked up the Fire Bow Drill.", "Fire Bow Drill"), "Fire Bow Drill"),
+    withHands(step("drop", `You put the Fire Bow Drill down at (${x}, 453) and picked up the Flint Chip that was lying there.`, "Flint Chip"), "Flint Chip"),
+    withHands(step("use", "You used the Flint Chip on the Fire Bow Drill. It became a Bow Drill Bow with Removed Shaft.", "Fire Bow Drill"), "Flint Chip"),
+    withHands(step("use", "Nothing happened: a Flint Chip does nothing on a Bow Drill Bow with Removed Shaft.", "Bow Drill Bow with Removed Shaft"), "Flint Chip"),
+    withHands(step("drop", `You put the Flint Chip down at (${x + 1}, 453).`)),
+  ];
+  const two = [...lap(-447), ...lap(-446)];
+  assert.equal(material(two), null);
+  assert.deepEqual(material(two, "You are starving. Use eat with no target now."), { period: 7, laps: 2, note: "" });
+  const three = [...two, ...lap(-445)];
+  assert.match(material(three)!.note, /Bow Drill Bow → Fire Bow Drill/);
+  for (const warning of [
+    "Your baby is crying with hunger.", "You gave birth to a baby.", "Ada is crying for food, nearby.",
+    "Ada is hungry, nearby.", "Flint Chip in your hands gone within 3 turns.",
+    "Fire Bow Drill at (10, 15) may disappear soon.", "A thing at (-445, 453) gone in about 2 turns.",
+  ]) assert.equal(material(three, warning), null);
+  for (const name of ["eat", "give", "say", "pick_up_baby", "recall", "wait", "set_goal"])
+    assert.equal(material([...two, withHands(step(name, "Done.")), ...lap(-445)]), null);
+  assert.equal(material([...three, withHands(step("think", "You thought for six turns."))]), null);
+});
+
+test("persistent collection feedback distinguishes temporary items from deliveries or useful handling", () => {
+  const lap = (x: number) => [
+    withHands(step("use", "You walked 1 tile and picked up the Leaf.\nLeaf in your hands gone in about 50 turns.", "Maple Tree"), "Leaf"),
+    withHands(step("drop", `You walked 2 tiles to (0, 0) and put the Leaf down at (${x}, 0).`)),
+  ];
+  const four = [1, 2, 3, 4].flatMap(lap);
+  assert.equal(material(four.slice(1)), null);
+  assert.equal(material(four)?.laps, 4);
+  assert.match(material(four)!.note, /putting down is Leaf/);
+  assert.match(material([...four, ...lap(5)])!.note, /different result/);
+  const [get, put] = lap(1);
+  for (const alternative of [
+    [{ ...get, world: get.world!.replace("Leaf in your hands gone in about 50 turns.", "") }, put],
+    [{ ...get, args: { target: "Leaf" } }, put],
+    [get, { ...put, args: { target: "ADA" } }],
+    [get, { ...put, args: { x: 1, y: 0 } }],
+    [get, withHands(walk, "Leaf"), put],
+    [get, withHands(step("use", "You put the Leaf into the Basket.", "Basket"))],
+    [get, { ...put, recipe: null }],
+  ]) assert.equal(material(lapsOf(alternative, 5)), null);
 });

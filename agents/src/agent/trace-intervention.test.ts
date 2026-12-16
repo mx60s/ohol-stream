@@ -80,3 +80,23 @@ test("rotating stakes twice on a single tile triggers the calls-only view for th
   assert.match(r.calls[12]!.messages[2]!.content, /^<tool_call>/);
   assert.match(r.calls[13]!.messages[2]!.content, /^Turn again\./);
 });
+
+test("a material reminder reaches only the stalled request and is logged exactly as seen", async () => {
+  const states = ["Paving Direction South", "Paving Direction West", "Paving Direction North", "Paving Direction East"];
+  const lap = states.map(target => call("use", { target }, "Change direction."));
+  const r = traceRig({
+    gd: new GameData(), players: [{ id: 1, x: 0, y: 0, age: 23, held: 0, female: true }], food: 15,
+    tiles: [[1, 0, states[0]]],
+    decisions: [...lap, ...lap, ...lap, call("set_goal", { text: "Find food." }, "Change plans."), call("look", {}, "New plan.")],
+    over: { traceLoopIntervention: "actions", traceThought: "required", traceCraftingHelp: true },
+  });
+  await r.until(() => r.lines.filter(l => l.reply).length >= 14);
+  const marked = r.lines.filter(l => l.trace?.materialLaps);
+  assert.deepEqual(marked.map(l => [l.trace.loopPeriod, l.trace.materialLaps]), [[4, 3]]);
+  const request = r.calls[12]!.messages;
+  assert.match(request[2]!.content, /^<tool_call>/);
+  assert.match(marked[0].observation, /same 4-step pattern at least 3 times.*Paving Direction South.*\n\nHands: empty/);
+  assert.equal(request.at(-1)!.content, "<tool_response>\n" + marked[0].observation + "\n</tool_response>");
+  assert.match(r.calls[13]!.messages[2]!.content, /^Change direction\./);
+  assert.doesNotMatch(JSON.stringify(r.calls[13]!.messages), /same 4-step pattern/);
+});

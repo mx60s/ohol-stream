@@ -6,6 +6,7 @@ import { FakeGame } from "../game/fakeGame.ts";
 import { search } from "../game/search.ts";
 import { PeopleView } from "./people.ts";
 import { traceCraftingScene } from "./trace-crafting.ts";
+import { traceRig, call } from "./trace-rig.ts";
 import { turnClock } from "./turns.ts";
 import type { ViewCtx } from "./traceview.ts";
 
@@ -160,4 +161,173 @@ test("the two earliest visible changes win regardless of distance or tile insert
       ]);
     }
   }
+});
+
+test("an open recipe distinguishes durable preparation from the timed sequence and rechecks the scene", () => {
+  const recipe = search(gd, "Fire");
+  const { c, game } = scene("Fire Bow Drill", [[1, 0, "Long Straight Shaft"], [2, 0, "Leaf"],
+    [3, 0, "Juniper Tinder"], [4, 0, "Short Shaft"], [5, 0, "Rope"]]);
+  const before = traceCraftingScene(c, recipe);
+  assert.match(before, /Missing here: Kindling\./);
+  assert.match(before, /Rope 5 east \(5, 0\) on Short Shaft 4 east \(4, 0\) makes Tied Short Shaft/);
+  assert.doesNotMatch(before, /Use Fire Bow Drill/);
+  const change = (name?: string) => c.w.handle({ type: "MX", changes: [{
+    x: -1, y: 1, floor: 0, obj: { id: name ? id(name) : 0, contained: [] }, responsibleId: -1,
+  }] });
+  change("Kindling");
+  assert.match(traceCraftingScene(c, recipe), /Use Fire Bow Drill on Long Straight Shaft/);
+  change();
+  assert.equal(traceCraftingScene(c, recipe), before);
+  assert.deepEqual(game.sent, []);
+});
+
+test("the timed window shows the hand change before the final combination, without claiming a fire", () => {
+  const recipe = search(gd, "Fire");
+  for (const hand of ["Leaf", 0]) {
+    const { c } = scene(hand, [[1, 0, "Smoldering Tinder"], [-2, 1, "Kindling"]]);
+    const prep = traceCraftingScene(c, recipe);
+    assert.match(prep, /While Smoldering Tinder changes/);
+    assert.match(prep, hand ? /drop on Kindling 2 north-west \(-2, 1\) to swap/ : /empty-handed use picks up Kindling/);
+    assert.match(prep, /Finish with Kindling on Burning Tinder to make Fire/);
+    assert.doesNotMatch(prep, /Fire already|on Smoldering Tinder/);
+  }
+  const { c } = scene("Leaf", [[1, 0, "Burning Tinder"]]);
+  const missed = traceCraftingScene(c, recipe);
+  assert.match(missed, /Missing here: Kindling/);
+  assert.doesNotMatch(missed, /Fire already|drop on Kindling/i);
+});
+
+test("urgent calls retain countdowns but skip the open recipe and nearby suggestions", () => {
+  const { c } = scene("Leaf", [[1, 0, "Ember Shaft"]]);
+  const recipe = search(gd, "Fire");
+  const timers = traceCraftingScene(c, recipe, undefined, true);
+  assert.match(timers, /Ember Shaft at \(1, 0\) becomes Long Straight Shaft/);
+  assert.doesNotMatch(timers, /Fire|Kindling|Possible uses/);
+  assert.match(traceCraftingScene(c, recipe), /Use Leaf on Ember Shaft/);
+});
+
+test("a missing raw input has a different explanation than a ready pairing, even with empty hands", () => {
+  const recipe = search(gd, "Fire");
+  const missing = traceCraftingScene(scene(0, [[1, 0, "Big Hard Rock"]]).c, recipe);
+  assert.match(missing, /Sharp Stone from Stone on Big Hard Rock\. No Stone in view/);
+  assert.doesNotMatch(missing, /picks up/);
+  const available = traceCraftingScene(scene(0, [[1, 0, "Big Hard Rock"], [0, 2, "Stone"]]).c, recipe);
+  assert.match(available, /Stone 2 north \(0, 2\) on Big Hard Rock/);
+  assert.match(available, /Empty-handed use picks up Stone/);
+  const finished = traceCraftingScene(scene("Sharp Stone", [[1, 0, "Straight Branch"]]).c, search(gd, "Sharp Stone"));
+  assert.match(finished, /Sharp Stone already in hand/);
+  assert.match(finished, /Use Sharp Stone on Straight Branch/);
+});
+
+test("different natural sources must give the same product in the actual transition", () => {
+  for (const plant of ["Fruiting Milkweed", "Flowering Milkweed", "Milkweed"]) {
+    const { c } = scene(0, [[1, 0, plant]]);
+    const help = traceCraftingScene(c, search(gd, "Rope"));
+    assert.ok(help.includes("Use bare hands on " + plant));
+    assert.match(help, /Milkweed Stalk \(4 more needed\)/);
+  }
+  for (const tree of ["Maple Tree", "Lombardy Poplar Tree"]) {
+    const { c } = scene(0, [[1, 0, tree], [2, 0, "Long Straight Shaft"], [3, 0, "Fire Bow Drill"],
+      [4, 0, "Juniper Tinder"], [5, 0, "Kindling"]]);
+    assert.match(traceCraftingScene(c, search(gd, "Fire")), /Use bare hands on .*Tree at \(1, 0\): get Leaf/);
+  }
+});
+
+test("offscreen tools are uncertain leads and never count toward preparation", () => {
+  const { c } = scene("Flint Chip", [[1, 0, "Fire Bow Drill"], [2, 0, "Long Straight Shaft"]]);
+  const places = {
+    Kindling: { id: id("Kindling"), at: [[22, 12] as [number, number]] },
+    Leaf: { id: id("Leaf"), at: [[20, 9] as [number, number]] },
+  };
+  const panel = traceCraftingScene(c, search(gd, "Fire"), places);
+  assert.match(panel, /Kindling last seen at \(22, 12\).*may be gone/);
+  assert.match(panel, /Missing here: Kindling/);
+  assert.doesNotMatch(panel, /Use Flint Chip on Fire Bow Drill|Leaf last seen/);
+  assert.doesNotMatch(traceCraftingScene(c, search(gd, "Fire")), /last seen/);
+});
+
+test("two-part recipes count both copies, reserve completed branches and label swaps", () => {
+  const rope = search(gd, "Rope");
+  const { c } = scene(0, [[1, 0, "Milkweed Stalk"], [2, 0, "Milkweed Stalk"], [3, 0, "Thread"]]);
+  const help = traceCraftingScene(c, rope);
+  assert.match(help, /Milkweed Stalk 1 east .* on Milkweed Stalk 2 east .* makes Thread/);
+  assert.doesNotMatch(help, /2 more needed|Thread .* on Thread/);
+  const swap = traceCraftingScene(scene("Short Shaft", [[-1, 0, "Rope"]]).c, search(gd, "Tied Short Shaft"));
+  assert.match(swap, /drop Short Shaft on Rope 1 west .* to swap\. Then use Rope on Short Shaft/);
+  const adobe = traceCraftingScene(scene("Reed Bundle", [[1, 0, "Clay"]]).c, search(gd, "Adobe Wall"));
+  assert.match(adobe, /Use Reed Bundle on Clay/);
+  assert.match(adobe, /Adobe \(2 more needed\)/);
+});
+
+test("a single harvest supplies the hand item even when the catalog indexed its changed tree", () => {
+  const { c } = scene(0, [[2, 0, "Maple Tree"], [3, 0, "Kindling"], [4, 0, "Long Straight Shaft"],
+    [5, 0, "Rope"], [6, 0, "Short Shaft"], [7, 0, "Sharp Stone"]]);
+  const source = [...gd.objects.keys()].find(i => gd.name(i) === "Lombardy Poplar Tree (with branch)");
+  assert.ok(source);
+  c.w.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: source, contained: [] }, responsibleId: -1 }] });
+  const panel = traceCraftingScene(c, search(gd, "Fire"));
+  assert.match(panel, /Use bare hands on Lombardy Poplar Tree with a branch .*get Small Curved Branch/);
+  assert.doesNotMatch(panel, /No Small Curved Branch/);
+});
+
+test("the last cutting tool can shape a needed part before being consumed in another branch", () => {
+  const recipe = search(gd, "Fire");
+  const view = (item: string) => traceCraftingScene(scene("Sharp Stone", [[1, 0, "Tied Short Shaft"],
+    [2, 0, "Straight Branch"], [3, 0, item], [4, 0, "Long Straight Shaft"], [5, 0, "Short Shaft"]]).c, recipe);
+  assert.match(view("Small Curved Branch"), /Use Sharp Stone on Small Curved Branch/);
+  assert.match(view("Small Curved Shaft"), /Use Sharp Stone on Tied Short Shaft/);
+});
+
+test("a bare-ground use is a coordinate action, including when the earlier recipe remains open", () => {
+  const { c, game } = scene("Basket of Soil", [[1, 0, "Fertile Soil Pit"]]);
+  const unload = /Use Basket of Soil on empty ground at \(-1, 0\): get Basket, it becomes Fertile Soil Pile\. Call use with x and y only\./;
+  for (const recipe of [undefined, "Basket", "Milkweed Seed", "Fertile Soil Pile", "Dry Planted Carrots"]) {
+    const text = traceCraftingScene(c, recipe ? search(gd, recipe) : undefined);
+    assert.match(text, unload);
+    if (recipe === "Dry Planted Carrots") assert.doesNotMatch(text, /on Fertile Soil Pit/);
+  }
+  assert.deepEqual(game.sent, []);
+  assert.equal(game.world.self!.held.id, id("Basket of Soil"));
+  assert.doesNotMatch(traceCraftingScene(c, search(gd, "Fertile Soil Pile"), undefined, true), /Possible uses/);
+  for (const hand of ["Banana", "Clay Bowl", "Bowl of Water", "Stone Hatchet"])
+    assert.doesNotMatch(traceCraftingScene(scene(hand, []).c), /empty ground/);
+  const tongs = scene("Wooden Tongs with Fired Bowl", []).c;
+  assert.match(traceCraftingScene(tongs, search(gd, "Clay Bowl")), /empty ground at \(1, 0\).*it becomes Clay Bowl/);
+});
+
+test("a bare-ground location must be a known, unfloored, unoccupied neighbor", () => {
+  const { c } = scene("Basket of Soil", [[1, 0, "Stone"], [-1, 0, "Stone"]]);
+  c.w.cell(0, 1)!.floor = 1;
+  c.w.players.set(2, { ...c.w.self!, id: 2, y: -1 });
+  assert.doesNotMatch(traceCraftingScene(c), /empty ground/);
+  c.w.players.delete(2);
+  assert.match(traceCraftingScene(c), /empty ground at \(0, -1\)/);
+  const basket = scene("Basket", [[1, 0, "Fertile Soil Deposit"]]).c;
+  assert.match(traceCraftingScene(basket), /Use Basket on Fertile Soil Deposit/);
+  basket.w.self!.held.contained.push({ id: id("Leaf"), sub: [] });
+  assert.doesNotMatch(traceCraftingScene(basket), /Possible uses/);
+});
+
+test("the soil option works through the trace commands and real transitions up to a dry planted crop", async () => {
+  const r = traceRig({
+    gd, players: [{ id: 1, x: 0, y: 0, age: 23, held: id("Basket"), female: true }], food: 15,
+    tiles: [[1, 0, "Fertile Soil Deposit"], [0, 1, "Skewer"], [0, -1, "Carrot Seed Head"]],
+    decisions: [
+      call("recall", { topic: "Dry Planted Carrots" }),
+      call("use", { target: "Fertile Soil Deposit" }),
+      call("use", { x: -1, y: 0 }),
+      call("drop"), call("use", { target: "Skewer" }), call("use", { target: "Fertile Soil Pile" }),
+      call("drop"), call("use", { target: "Carrot Seed Head" }), call("use", { target: "Deep Tilled Row" }),
+      call("look"),
+    ],
+    over: { traceCraftingHelp: true },
+  });
+  await r.until(() => r.calls.length >= 10);
+  assert.match(r.world(1), /Use Basket on Fertile Soil Deposit/);
+  assert.match(r.world(2), /Use Basket of Soil on empty ground at \(-1, 0\)/);
+  assert.ok(r.game.sent.includes("USE -1 0"));
+  assert.match(r.world(3), /Fertile Soil Pile.*\n[\s\S]*Hands: Basket\./);
+  assert.match(r.world(5), /Use Skewer on Fertile Soil Pile/);
+  assert.match(r.world(8), /Use Carrot Seed Head on Deep Tilled Row/);
+  assert.equal(r.game.tile(-1, 0), id("Dry Planted Carrots"));
 });

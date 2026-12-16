@@ -37,12 +37,12 @@ import { stepFailed, stepLabel, seenSnapshot, staleness, tileStaleness, type See
 import { dangerKeysNear, snapshot, bodyEvents, speechEvent, deathEvent, birthEvent, dangerEvents, posseEvent, fightNoticeEvent, othersWoundEvents, type DangerAlerts, type Salient, type BodySnapshot } from "./salience.ts";
 import { turnClock, realMs, turnsAgo } from "./turns.ts";
 import { CraftPlanner, craftBudgetMs, runCraft } from "../game/craft.ts";
-import { search, searchSection, searchSummary, type SearchResult } from "../game/search.ts";
+import { search, searchSection, searchSummary, walkBack, type SearchResult } from "../game/search.ts";
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
 import { traceCraftingScene } from "./trace-crafting.ts";
-import { traceStall } from "./trace-stall.ts";
+import { traceMaterialLoop, traceStall } from "./trace-stall.ts";
 import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, TRACE_SYSTEM, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
@@ -1997,7 +1997,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     const babies = babyLines(c, mem, { heard, seen, round: this.round() });
     const mw = meanwhileText(c, { heard, seen: first ? [] : seen, alerts, othersActions: !!this.cfg.traceOthersActions, skip: due.skip, babies, told: results.join("\n") });
     if (mw) L.push(mw);
-    const craft = this.craftingScene(c);
+    // Do not bury an urgent hunger cue under a new list of possible jobs.
+    // Keep decay clocks visible and the recipe open throughout the interruption.
+    const craft = this.craftingScene(c, !!hunger, babies.cry);
     if (craft) L.push(craft);
     if (hint) L.push(hint);
     if (hunger) L.push(hunger.text);
@@ -2005,12 +2007,31 @@ export class Agent implements TurnAgent<TurnPlan> {
     return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [craft, hunger?.text].filter(Boolean).join("\n")), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters };
   }
 
-  private craftingScene(c: ViewCtx): string {
+  private craftingScene(c: ViewCtx, hungry?: boolean, cries = this.trace?.mem.cry): string {
     if (!this.cfg.traceCraftingHelp) return "";
+    const me = c.w.self!;
+    const ownCry = Object.keys(cries ?? {}).some(id => {
+      const child = c.w.players.get(Number(id));
+      return child?.ancestors[0] === me.id && c.w.currentAge(child) < BABY_AGE;
+    });
+    const timersOnly = ownCry || (hungry ?? !!this.traceHungerAdvice(c.w));
     const recipe = this.trace?.recipe;
-    if (!recipe) this.craftingRecipe = null;
-    else if (this.craftingRecipe?.query !== recipe.title) this.craftingRecipe = search(this.gd, recipe.title);
-    return traceCraftingScene(c, this.craftingRecipe);
+    const project = recipe?.parent ?? recipe?.title;
+    if (!project) this.craftingRecipe = null;
+    else if (this.craftingRecipe?.query !== project) this.craftingRecipe = search(this.gd, project);
+    const scene = traceCraftingScene(c, this.craftingRecipe, this.trace?.mem.places, timersOnly);
+    return !timersOnly && recipe?.parent && scene && c.w.currentAge(me) >= BABY_AGE && !c.w.carrierOf(me)
+      ? `Your earlier ${recipe.parent} recipe includes ${recipe.title}.\n${scene}` : scene;
+  }
+
+  /** A component lookup keeps the original working context without opening a second full recipe.
+   * Only explicit lookups count. Changing projects or closing the recipe drops the link. */
+  private recipeParent(title: string): string | undefined {
+    const project = this.craftingRecipe;
+    if (project?.kind !== "steps" || project.query === title) return;
+    const used = walkBack(this.gd, project.goals, "agent").some(({ t }) =>
+      [t.actor, t.target].some(id => id > 0 && this.gd.name(id) === title));
+    return used ? project.query : undefined;
   }
 
   /** "Your goal, set at 22: ..." for an opening message (the goal is not shown each turn); null without a goal */
@@ -2121,12 +2142,17 @@ export class Agent implements TurnAgent<TurnPlan> {
     let opts = withWire();
     // Fit the normal history first. Only this ordinary request sees past calls without
     // their action rationales. Observations (including think results) and saved turns stay intact.
-    const period = this.cfg.traceLoopIntervention === "actions" && !this.obsUrgent && age >= BABY_AGE
-      ? traceStall(tr.turns, draft.text) : 0;
+    const checkLoop = this.cfg.traceLoopIntervention === "actions" && !this.obsUrgent && age >= BABY_AGE;
+    const material = checkLoop ? traceMaterialLoop(tr.turns, draft.text) : null;
+    const period = material?.period ?? (checkLoop ? traceStall(tr.turns, draft.text) : 0);
     // Single failures already have a repeat guard. After a think turn, give the model
     // its full history to act on the result, even if the preceding lap still matches.
     const callsOnly = period > 1 && tr.turns.at(-1)?.name !== "think";
-    const render = () => traceMessages(system, view(), draft.text, { ...wire, callsOnly });
+    // The reminder is part of this request and its replay, never a receipt in
+    // saved memory. Keep the closing status and all live observations intact.
+    const observation = material?.note
+      ? draft.text.replace(/\n\nHands: [^\n]+$/, status => "\n" + material.note + status) : draft.text;
+    const render = () => traceMessages(system, view(), observation, { ...wire, callsOnly });
     let messages = render();
     let res: LlmResult;
     let trimmedFor: string | null = null;
@@ -2211,8 +2237,8 @@ export class Agent implements TurnAgent<TurnPlan> {
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
-      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
-      observation: draft.text, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
+      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period, ...(material ? { materialLaps: material.laps } : {}) } : {}), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
+      observation, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),
       // TRACE_WIRE=native: `messages` above is the native wire form; these are the same request and reply in the
@@ -2247,9 +2273,9 @@ export class Agent implements TurnAgent<TurnPlan> {
   }
 
   /** llm.jsonl: where the conversation stands (turns in the window, turns dropped so far, times it was cut) */
-  private traceField(): { turns: number; dropped: number; cuts: number; openRecipe?: string } {
+  private traceField(): { turns: number; dropped: number; cuts: number; openRecipe?: string; parentRecipe?: string } {
     const tr = this.trace;
-    return { turns: tr?.turns.length ?? 0, dropped: tr?.dropped ?? 0, cuts: tr?.cuts ?? 0, ...(tr?.recipe && this.cfg.traceCraftingHelp ? { openRecipe: tr.recipe.title } : {}) };
+    return { turns: tr?.turns.length ?? 0, dropped: tr?.dropped ?? 0, cuts: tr?.cuts ?? 0, ...(tr?.recipe && this.cfg.traceCraftingHelp ? { openRecipe: tr.recipe.title, ...(tr.recipe.parent ? { parentRecipe: tr.recipe.parent } : {}) } : {}) };
   }
 
   /** Apply a trace decision: the thought, then the one call (goal and memory calls need no body step). */
@@ -2505,7 +2531,10 @@ export class Agent implements TurnAgent<TurnPlan> {
       case "recall": {
         notePlaces(c, tr.mem.places, tr.mem.people);
         const rc = this.recallCtx(c);
-        const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[]) => selectTraceRecipe(tr, { title, steps }) : undefined;
+        const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[]) => {
+          const parent = this.recipeParent(title);
+          return selectTraceRecipe(tr, { title, steps, ...(parent ? { parent } : {}) });
+        } : undefined;
         let text: string;
         if (keep && a.what?.trim().toLowerCase() === "clear recipe") {
           text = tr.recipe ? `You closed the ${tr.recipe.title} recipe.` : "You have no recipe open.";

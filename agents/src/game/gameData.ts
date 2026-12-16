@@ -255,6 +255,14 @@ export class GameData {
     return false;
   }
 
+  /** server.cpp USE x y on bare ground requires a nonfood item and
+   * a ground product. Target -1 also indexes unrelated hand-only effects. */
+  groundUse(actor: number): Transition | undefined {
+    if (actor <= 0 || this.isFood(actor)) return;
+    const t = this.transition(actor, -1);
+    return t && t.newTarget > 0 ? t : undefined;
+  }
+
   usesAsActor(actor: number): Transition[] {
     return this.byActor.get(actor) ?? [];
   }

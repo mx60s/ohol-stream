@@ -127,6 +127,9 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
         const tD = t.target > 0 ? gd.depth(t.target) : 0;
         if (!(t.actor >= -1 && (t.actor <= 0 || aD < oD) && t.target !== 0 && tD < oD) || used.has(t)) continue;
         if (t.lastUseActor || t.lastUseTarget) continue;
+        // The client can select a non-playable hand-only edge here, e.g.
+        // filling a bowl on bare ground. Follow a real producer in agent mode.
+        if (mode === "agent" && t.target === -1 && gd.groundUse(t.actor) !== t) continue;
         if (isDummy(gd, t.actor) || isDummy(gd, t.target)) continue;
         const d = Math.max(aD, tD);
         if (d < bestD) (bestD = d), (best = t);
