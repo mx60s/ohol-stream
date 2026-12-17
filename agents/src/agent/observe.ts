@@ -12,7 +12,7 @@ import { noFoodNextStep, sayLimit } from "../game/body.ts";
 import { takenList } from "./naming.ts";
 import { NOTE_HEADINGS, yearLabel, type YearLine } from "./memory.ts";
 import { keptLines, type KeptEntry } from "./kept.ts";
-import { realMs, turnsAgo, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
+import { gameSecondsFor, realMs, turnsAgo, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
 import { ACTION_CHUNK, layoutV2, RECENT_TURNS } from "./layout.ts";
 import { ageText, playerLabel, PeopleView, type Acquaintances } from "./people.ts";
 import { testTaskLine } from "./tester.ts";
@@ -730,13 +730,28 @@ export function timedDecay(gd: GameData, id: number) {
  * when the object was already there when first seen (its true age unknown).
  * Moving animals and things that only cycle into themselves get no timer.
  */
-export function decayTimer(gd: GameData, id: number, since: Since, now: number, clock: TurnClock): string | null {
+export function decayTimer(gd: GameData, id: number, since: Since, now: number, clock: TurnClock, details = false): string | null {
   const t = timedDecay(gd, id);
   if (!t) return null;
   // A client can lose track of the age of a moved item. Once the estimate
   // expires, a still-visible item is no longer evidence of an imminent change.
   const leftMs = realMs(t.autoDecaySeconds, clock) - Math.max(0, now - since.t);
   if (leftMs <= 0) return null;
+  if (details) {
+    // Scaled seconds can leave a floating point residue at exact turn boundaries.
+    const turns = Number((leftMs / clock.cycleMs).toFixed(9));
+    if (turns <= 0) return null;
+    const change = t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)}` : "gone";
+    if (!since.exact) {
+      const bound = Math.ceil(turns);
+      return `${change} within ${bound} ${bound === 1 ? "turn" : "turns"}, possibly sooner`;
+    }
+    if (turns < 1) {
+      const s = gameSecondsFor(leftMs, clock);
+      return `${change} in less than 1 turn (${s < 0.1 ? "<0.1" : "about " + s.toFixed(1)} game s)`;
+    }
+    if (turns === 1) return `${change} in 1 turn`;
+  }
   if (leftMs <= clock.cycleMs) return t.newTarget > 0 ? `may become ${gd.name(t.newTarget)} soon` : "may disappear soon";
   const when = since.exact ? `in ${turnsTextWall(leftMs / 1000, clock)}` : `within ${Math.ceil(leftMs / clock.cycleMs)} turns`;
   return t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)} ${when}` : `gone ${when}`;

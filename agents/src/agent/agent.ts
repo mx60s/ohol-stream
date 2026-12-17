@@ -472,7 +472,7 @@ export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" |
  * `sample`, the latest real conversation in its canonical text, or a small one; sent as the agents send theirs, on
  * either wire; valid = one call to a tool of the trace format with arguments that fit.
  */
-export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence" | "tracePrepareSupplies" | "traceHomeBase" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
+export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence" | "tracePrepareSupplies" | "traceHomeBase" | "traceTimedCrafts" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
   const think = cfg.thinkTurn && cfg.turnClock ? cfg.thinkTurns ?? 6 : null;
   // A saved text sample does not carry its decision age. A strict probe uses the known adult fixture
   // with exactly that age's tools and speech capacity. Other profiles keep their existing sample-backed probe.
@@ -480,7 +480,7 @@ export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" 
   const adult = traceTools({ age, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" });
   const tools = cfg.traceStrictReply ? adult : [...adult, ...traceTools({ age: 1, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" }).filter((t) => !adult.some((a) => a.function.name === t.function.name))];
   // Only reuse a sample from the same prompt condition.
-  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase);
+  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase, cfg.traceTimedCrafts);
   const messages: ChatMessage[] = !cfg.traceStrictReply && sample?.[0]?.content === system ? sample : [
     { role: "system", content: system },
     { role: "user", content: "You are a woman, 20.\nYou are at (0, 0) on grassland.\nPeople: nobody in view.\nClose by: Wild Gooseberry Bush 2 north.\nWater: none in view.\n\nHands: empty. Food: 6 of 20. Heat: comfortable." },
@@ -1929,7 +1929,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** the character's world as the trace layer's view functions take it */
   private viewCtx(world: World): ViewCtx {
-    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, gameS: this.gameTimeNow(), flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf, traceWorkingMemory: !!this.cfg.traceWorkingMemory };
+    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, gameS: this.gameTimeNow(), flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf, traceWorkingMemory: !!this.cfg.traceWorkingMemory, traceDecayInfo: !!this.cfg.traceDecayInfo };
   }
 
   /** "Your earlier years:" for the opening (the blocks the page would show) or for recall (all of them) */
@@ -2086,7 +2086,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
     const age = world.currentAge(world.self!);
     const tools = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
-    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
+    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase, this.cfg.traceTimedCrafts), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
   }
 
   private traceContractHeld(): boolean {
@@ -2247,7 +2247,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // A calls-only prompt has a different token density. Teaching it to the
     // ordinary window estimator could evict history on the next full request.
     if (!callsOnly) this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
-    let parsed = this.cfg.traceStrictReply ? parseStrictTraceReply(res, tools, sayLimit(age), this.cfg.traceSingleSentence) : parseTraceReply(res.text, res.toolCalls);
+    let parsed = this.cfg.traceStrictReply ? parseStrictTraceReply(res, tools, sayLimit(age), this.cfg.traceSingleSentence, true) : parseTraceReply(res.text, res.toolCalls);
     // TRACE_WIRE=native: the call cannot be forced (Claude Sonnet 5.5 refuses a forced tool choice), and the model
     // sometimes answers with words alone, as if reporting to someone. It is asked once more within the same decision, with
     // its words and one line saying that only a tool call acts. Neither is kept: the conversation gets the call alone.
@@ -2285,6 +2285,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       // canonical text the vLLM route sends and keeps (the system prompt is in prompts/ by the line's systemSha)
       ...(native ? { canonical: messages.slice(1), ...(parsed.ok ? { canonicalReply: callText(parsed.call) } : {}) } : {}),
       ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}),
+      ...(parsed.ok && parsed.noteLimit ? { traceNoteLimit: parsed.noteLimit } : {}),
       ...(forcedRefused ? { toolChoiceRefused: forcedRefused } : {}),
       ...(this.cfg.traceStrictReply && !parsed.ok ? { kind: "error", error: parsed.reason, traceValidationError: parsed.reason } : {}),
     });
@@ -2305,6 +2306,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (this.cfg.traceStrictReply) this.log.write('trace-decisions.jsonl', {t:Date.now(),agentId:this.id,playerId:world.selfId,...this.roundField()});
     const action = acted && "action" in acted ? acted.action : null;
     const reply: Record<string, any> = { thought: parsed.call.thought, ...(action ? { action } : { invalid: (acted as { error: string }).error }), ...(parsed.extra ? { extraCalls: parsed.extra } : {}) };
+    if (parsed.noteLimit) reply.noteLimit = parsed.noteLimit;
     let cuedWalk: CuedFood | undefined;
     const source = draft.foodShown;
     if (source && action?.type === "go" && action.target && action.x === undefined && action.y === undefined &&
@@ -2333,6 +2335,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.decisionTrimmed = !!d.trimmed;
     const at = d.obsWorldT ?? this.world?.now() ?? Date.now();
     this.applyThought(cleanText(reply.thought, 400), at, true);
+    if (reply.noteLimit) this.traceNotices.push({ key: "", text: `Your thought with the last action was shortened to fit the ${reply.noteLimit}-character limit.` });
     // traceCommit kept the actual chosen call, before trace target resolution can modify the action's coordinates.
     const tr = this.cfg.traceRepeatGuard ? this.trace : null;
     const call = tr?.turns.at(-1);
@@ -3538,8 +3541,10 @@ export class Agent implements TurnAgent<TurnPlan> {
     const n = Math.max(1, Math.min(thinkPromptOptions(this.cfg)?.turns ?? 1, this.thinkActsOut(job)));
     const at = job.obsWorldT;
     // the call had already come back: apply its reply as on a normal return, cut short
+    let retry = "";
     if (job.done && job.result) {
       const r = readThinkingResult(job.result, this.cfg, job.route?.model);
+      if (!r.ok && r.overlongVisibleThought) retry = `. Nothing was kept because ${r.reason}.`;
       if (!r.ok && r.contractViolation) {
         this.failTraceContract(r.reason);
         const text = THINK_TEXT.unreadable(r.reason);
@@ -3563,13 +3568,13 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
     }
     // Leave incomplete student replies and the entire reasoning stream in endThinking's log only.
-    const partial = isMatchedStudent(this.cfg) || this.cfg.llmVisibleSideReplies
+    const partial = isMatchedStudent(this.cfg) || this.cfg.llmVisibleSideReplies || this.cfg.llmModel === "qwen/qwen4-35b-a3b"
       ? "" : job.partial || job.result?.reasoningText || "";
     const tokens = job.partialTokens || Math.round(partial.trim().length / 4);
     // the same cleaning as an ordinary thought (control characters, whitespace), then the excerpt
     const excerpt = tokens >= THINK_PARTIAL_MIN_TOKENS ? thoughtExcerpt(cleanText(partial, partial.length + 1)) : "";
     if (!excerpt) {
-      const text = THINK_TEXT.interrupted(n, reason);
+      const text = THINK_TEXT.interrupted(n, reason) + retry;
       this.record("think", text);
       return this.endThinking(job, "interrupted", text, { interruptedBy: reason, ...(partial ? { partialThought: partial, partialTokens: tokens } : {}) });
     }

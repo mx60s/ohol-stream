@@ -135,12 +135,13 @@ export function resumedSettingsProblems(logDir: string, want: Record<string, unk
     if (!("obsCompact" in got)) got.obsCompact = false;
     // added with the trace format: a run recorded before played the page format
     if (!("traceFormat" in got)) got.traceFormat = false;
-    for (const [k, v] of Object.entries({ traceRepeatGuard: false, traceCraftingHelp: false, traceMenuOnLook: false, tracePrepareSupplies: false, traceHomeBase: false, traceBookPosition: false, traceWorkingMemory: false, traceTurnsMax: 75, traceTurnsKeep: 50, traceOthersActions: false, traceToolChoice: "none", traceToolResponse: true, traceThought: "text", traceWire: "qwen", traceNativeToolChoice: "auto" })) if (!(k in got)) got[k] = v;
+    for (const [k, v] of Object.entries({ traceRepeatGuard: false, traceCraftingHelp: false, traceMenuOnLook: false, tracePrepareSupplies: false, traceHomeBase: false, traceTimedCrafts: false, traceBookPosition: false, traceWorkingMemory: false, traceTurnsMax: 75, traceTurnsKeep: 50, traceOthersActions: false, traceToolChoice: "none", traceToolResponse: true, traceThought: "text", traceWire: "qwen", traceNativeToolChoice: "auto" })) if (!(k in got)) got[k] = v;
     // Compression shipped before the intervention selector. Preserve each recorded setting independently.
     if (!("traceLoopCompression" in got)) got.traceLoopCompression = false;
     if (!("traceLoopIntervention" in got)) got.traceLoopIntervention = "off";
     // added after the pilot on a fine-tuned model: a run recorded before sent every call to the life's own model
     if (!("llmSideModel" in got)) got.llmSideModel = "";
+    if (!("traceDecayInfo" in got)) got.traceDecayInfo = false;
     if (!("studentLifeRoute" in got)) got.studentLifeRoute = false;
     // Older runs used the model's configured reasoning settings for annual memory lines.
     if (!("memoryYearThinking" in got)) got.memoryYearThinking = true;

@@ -95,7 +95,7 @@ export function traceCraftingPanel(c: ViewCtx, recipe?: SearchResult | null, pri
   const timers: { base: number; forRecipe: boolean; leftMs: number; text: string }[] = [];
   function addTimer(id: number, where: string, since: Since | null) {
     if (!since) return;
-    const timer = decayTimer(gd, id, since, now, clock);
+    const timer = decayTimer(gd, id, since, now, clock, c.traceDecayInfo);
     if (!timer) return;
     const base = gd.base(id);
     const leftMs = realMs(gd.transition(-1, id)!.autoDecaySeconds, clock) - Math.max(0, now - since.t);

@@ -788,6 +788,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.ok(RESUME_FIELDS.includes("traceWorkingMemory"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceWorkingMemory: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceWorkingMemory: true }, false).problems[0], /traceWorkingMemory false/);
+  assert.ok(RESUME_FIELDS.includes("traceDecayInfo"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceDecayInfo: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceDecayInfo: true }, false).problems[0], /traceDecayInfo false/);
   assert.ok(RESUME_FIELDS.includes("traceCraftingHelp"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: true }, false).problems[0], /traceCraftingHelp false/);
@@ -798,8 +801,11 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, tracePrepareSupplies: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, tracePrepareSupplies: true }, false).problems[0], /tracePrepareSupplies false/);
   assert.ok(RESUME_FIELDS.includes("traceHomeBase"));
+  assert.ok(RESUME_FIELDS.includes("traceTimedCrafts"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceHomeBase: false }, false).problems, []);
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceTimedCrafts: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceHomeBase: true }, false).problems[0], /traceHomeBase false/);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceTimedCrafts: true }, false).problems[0], /traceTimedCrafts false/);
   assert.ok(RESUME_FIELDS.includes("traceBookPosition"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceBookPosition: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceBookPosition: true }, false).problems[0], /traceBookPosition false/);

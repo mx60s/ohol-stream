@@ -16,8 +16,10 @@ import { call, traceRig } from "./trace-rig.ts";
 
 const sentence = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
 const treatment = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + sentence;
+const timing = "Some crafts have steps that must be done quickly once you start. It can help to plan ahead and gather what you’ll need in one place.";
 const paragraph = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share, and move on if food runs short.";
 const homeOnly = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + paragraph;
+const together = homeOnly + "\n\n" + timing;
 const reply = { text: call("look", {}, "I will look."), model: "fake", finishReason: "stop",
   latencyMs: 0, promptTokens: 0, completionTokens: 0, costUsd: 0 };
 
@@ -28,6 +30,8 @@ test("each optional prompt appears once in real ordinary and think requests, wit
     [{}, TRACE_SYSTEM_THOUGHT_REQUIRED],
     [{ tracePrepareSupplies: true }, treatment],
     [{ traceHomeBase: true }, homeOnly],
+    [{ traceHomeBase: true, traceTimedCrafts: true }, together],
+    [{ traceTimedCrafts: true }, TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + timing],
   ] as const) {
     const r = traceRig({
       gd, players: [{ id: 1, x: 0, y: 0, age: 20, female: true, held: 0 }],
@@ -42,7 +46,8 @@ test("each optional prompt appears once in real ordinary and think requests, wit
       assert.deepEqual(messages[0], { role: "system", content: system });
       const text = messages.map(m => m.content).join("\n");
       assert.equal(text.split(sentence).length - 1, Number(system === treatment));
-      assert.equal(text.split(paragraph).length - 1, Number(system === homeOnly));
+      assert.equal(text.split(paragraph).length - 1, Number(system.includes(paragraph)));
+      assert.equal(text.split(timing).length - 1, Number(system.includes(timing)));
       const logged = replayFields({ ...reply, sentMessages: messages }, null);
       const sha = createHash("sha256").update(system).digest("hex");
       assert.equal(logged.systemSha, sha);
@@ -51,7 +56,7 @@ test("each optional prompt appears once in real ordinary and think requests, wit
     lives.push(requests.map(({ messages, opts }) => ({ conversation: messages.slice(1), extra: opts.extra })));
   }
   assert.deepEqual(lives[1], lives[0]);
-  assert.deepEqual(lives[2], lives[0]);
+  for (const life of lives.slice(2)) assert.deepEqual(life, lives[0]);
 });
 
 test("all trace thought formats preserve the control and sample-backed probes stay in their own condition", () => {
@@ -93,12 +98,19 @@ test("teacher-matched overlays serialize the opt-in and preserve the strict gram
     writeFileSync(flag, "TRACE_HOME_BASE=1\n");
     const home = effective([...files, flag]);
     assert.throws(() => effective([flag]), /TRACE_HOME_BASE=1 requires TRACE_FORMAT=1/);
+    writeFileSync(flag, "TRACE_TIMED_CRAFTS=yes\n");
+    assert.throws(() => effective([flag]), /TRACE_TIMED_CRAFTS must be 0 or 1/);
+    writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=1\nTRACE_TIMED_CRAFTS=1\n");
+    assert.throws(() => effective([...files, flag]), /only one timing paragraph/);
+    writeFileSync(flag, "TRACE_HOME_BASE=1\nTRACE_TIMED_CRAFTS=1\n");
+    const joint = effective([...files, flag]);
+    assert.throws(() => effective([flag]), /TRACE_TIMED_CRAFTS=1 requires TRACE_FORMAT=1/);
     const off = control.config as Config, on = treated.config as Config;
     assert.equal(off.tracePrepareSupplies, false);
     assert.equal(off.traceHomeBase, false);
     assert.deepEqual(on, { ...off, tracePrepareSupplies: true });
     assert.deepEqual(home.config, { ...off, traceHomeBase: true });
-    for (const [state, expected] of [[control, TRACE_SYSTEM_THOUGHT_REQUIRED], [treated, treatment], [home, homeOnly]] as const) {
+    for (const [state, expected] of [[control, TRACE_SYSTEM_THOUGHT_REQUIRED], [treated, treatment], [home, homeOnly], [joint, together]] as const) {
       assert.deepEqual(consistency(state), []);
       const cfg = state.config as Config;
       const mode = traceProbe(cfg), probe = traceProbeRequest(cfg);

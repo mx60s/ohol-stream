@@ -6,13 +6,13 @@
 import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
 import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
 import { handFood, sayLimit } from "../game/body.ts";
-import { repeatsIngredient, walkBack, search, type SearchResult } from "../game/search.ts";
+import { repeatsIngredient, stepLine, walkBack, search, type SearchResult } from "../game/search.ts";
 import { BIOMES, conditionLine, thingName, THINKING_MARK, timedDecay } from "./observe.ts";
 import { heatWord, personAge } from "./compact.ts";
 import { sexWord, type PeopleView } from "./people.ts";
 import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses } from "./babycare.ts";
 import { isHungryBabyCry } from "./salience.ts";
-import { gameSecondsFor, turnsTextWall, type TurnClock } from "./turns.ts";
+import { gameSecondsFor, turnsFor, turnsTextWall, type TurnClock } from "./turns.ts";
 import { MAX_PEOPLE, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
 import type { Action } from "./reply.ts";
@@ -87,6 +87,7 @@ export interface ViewCtx {
   thinking?: (id: number) => boolean;
   resultHints?: boolean;
   traceWorkingMemory?: boolean;
+  traceDecayInfo?: boolean;
   /**
    * the food of another character whose mind runs in this same process, as its own client was told it (null: not one
    * of ours, or not known). Used only to say that a baby is hungry: the game shows nobody another's food.
@@ -1348,6 +1349,34 @@ export function recallAll(c: RecallCtx): string {
 /** most steps of a recipe recall shows */
 export const RECALL_STEPS = 12;
 
+// Only the short, stationary timers already shown by the client. Keep this
+// reference separate from the recipe steps that match uses and survive cuts.
+function recipeLifetimes(c: ViewCtx, goals: number[], recipe: ReturnType<typeof walkBack>, steps: string[]): string {
+  const shown = new Set(steps);
+  // The title is visible even when its recipe combines multiple fill stages.
+  // Otherwise include only named inputs of printed rows. walkBack lists
+  // immediate ingredients first so they take precedence in long recipes.
+  const ids = [...goals];
+  for (const { t, fill } of recipe) if (!fill && shown.has(stepLine(c.gd, t))) ids.push(t.actor, t.target);
+  const times = new Map<string, number>();
+  for (const id of ids) {
+    if (id <= 0) continue;
+    const name = c.gd.name(id);
+    const seconds = timedDecay(c.gd, id)?.autoDecaySeconds ?? 0;
+    // A printed name can stand for more than one state.
+    times.set(name, times.has(name) && times.get(name) !== seconds ? 0 : seconds);
+  }
+  const entries: string[] = [];
+  for (const [name, seconds] of times) {
+    if (!seconds) continue;
+    const turns = turnsFor(seconds, c.clock);
+    const item = `${name} ${turns < 0.1 ? "<0.1" : Math.round(turns * 10) / 10}`;
+    if (entries.length >= 8 || entries.join(", ").length + item.length > 188) break;
+    entries.push(item);
+  }
+  return entries.length ? `Usual lifetimes from creation (approx. turns): ${entries.reverse().join(", ")}.` : "";
+}
+
 const PLACE_KINDS: Record<string, { label: string; test: (gd: GameData, id: number) => boolean }> = {
   water: { label: "Water", test: (gd, id) => gd.isWaterSource(id) },
   food: { label: "Food you can pick by hand", test: (gd, id) => handFood(gd, id) > 0 },
@@ -1527,6 +1556,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       if (selected) L.push('You will keep this recipe open. Look up another recipe to switch, or recall "clear recipe" to close it.');
     }
     else L.push(r.goals.some((id) => c.gd.depth(id) === 0) ? "It is found in the wild; it is not made." : "You do not know how it is made.");
+    if (c.traceDecayInfo && selected) {
+      const times = recipeLifetimes(c, r.goals, recipe, steps);
+      if (times) L.push(times);
+    }
   }
   if (notesPart) L.push(notesPart);
   // where she has seen the thing itself and the wild parts of its recipe

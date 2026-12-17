@@ -32,12 +32,13 @@ export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(
 );
 
 const PREPARE_SUPPLIES = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
+const TIMED_CRAFTS = "Some crafts have steps that must be done quickly once you start. It can help to plan ahead and gather what you’ll need in one place.";
 const HOME_BASE = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share, and move on if food runs short.";
 
 /** Decisions and thinking share the same system prompt throughout a life. */
-export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false): string {
+export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false): string {
   const system = thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
-  return [system, prepareSupplies && PREPARE_SUPPLIES, homeBase && HOME_BASE].filter(Boolean).join("\n\n");
+  return [system, prepareSupplies && PREPARE_SUPPLIES, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
 }
 
 export interface ToolDef {
@@ -45,8 +46,10 @@ export interface ToolDef {
   function: { name: string; description: string; parameters: { type: "object"; properties: Record<string, Record<string, unknown>>; required?: string[] } };
 }
 
-/** longest thought kept (the grammar allows no more) */
+/** Visible thought limit in the Qwen decoding grammar, in Unicode code points. */
 export const TRACE_THOUGHT_CHARS = 300;
+/** Existing cleanText limit for stored visible notes, in UTF-16 units. */
+const STORED_NOTE_CHARS = TRACE_THOUGHT_CHARS + 100;
 
 /** Maximum path steps in one trace go, shared by the tool description and the walk itself. */
 export const GO_MAX_TILES = 20;
@@ -83,7 +86,7 @@ export function traceTools(o: ToolOptions): ToolDef[] {
   const out: ToolDef[] = [
     tool("look", "See the people and things around you, and where you are."),
     tool("recall", 'Look up how a thing is made, and bring back what you know: give the name of a thing as the topic for how it is made and where you have seen one, or a person, or a kind of place such as "water". With no topic, bring to mind all of your memories: what you saved, what you have learned about yourself and the world, your goal and your earlier years.', { topic: str }),
-    tool("remember", "Save one thing you have found out, in your own words, for the rest of your life: a lesson, a location, a promise. Saving something close to a note you already have replaces that note. Plans belong in your goal.", { text: str }, ["text"]),
+    tool("remember", `In your own words, save one thing you have found out for the rest of your life, such as a lesson, a location or a promise. Use up to ${REMEMBER_CHARS} characters. Some symbols count as two. Saving something close to a note you already have replaces that note. Plans belong in your goal.`, { text: str }, ["text"]),
     tool("set_goal", "Set a goal in your own words. It can hold one goal or several, why they matter to you, and what success would look like. Set one when you have none, reach it, or decide it no longer fits.", { text: str }, ["text"]),
   ];
   if (o.thinkTurns != null && o.age >= 3) {
@@ -119,6 +122,9 @@ const requiredThoughtLine = new RegExp(`^${requiredThoughtPattern}`, "u");
 // A newborn can otherwise start the sentence with a second, untagged tool object and copy it from history.
 const singleSentencePattern = String.raw`[^<{\n \t.!?。！？][^<\n.!?。！？]{0,${TRACE_THOUGHT_CHARS - 2}}[.!?。！？]\n`;
 const singleSentenceLine = new RegExp(`^${singleSentencePattern}`, "u");
+// Only the upper bound differs from the decoder. Never recover extra lines, tags or sentence fragments.
+const longThoughtLine = new RegExp(`^[^<\\n \\t][^<\\n]{${TRACE_THOUGHT_CHARS},}\\n`, "u");
+const longSentenceLine = new RegExp(String.raw`^[^<{\n \t.!?。！？][^<\n.!?。！？]{${TRACE_THOUGHT_CHARS - 1},}[.!?。！？]\n`, "u");
 const tagEnd = "}\n</tool_call>";
 const tagBegin = (name: string) => `<tool_call>\n{"name": "${name}", "arguments": `;
 
@@ -220,7 +226,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
  */
 export function parseStrictTraceReply(
   r: Pick<LlmResult, "text" | "finishReason" | "toolCalls" | "reasoningText" | "reasoningTokens" | "traceEnvelopeError">,
-  tools: ToolDef[], speechCap: number, singleSentence = false,
+  tools: ToolDef[], speechCap: number, singleSentence = false, recoverLongNote = false,
 ): ReturnType<typeof parseTraceReply> {
   const fail = (reason: string) => ({ ok: false as const, reason });
   if (r.traceEnvelopeError) return fail(r.traceEnvelopeError);
@@ -228,9 +234,12 @@ export function parseStrictTraceReply(
   if (r.toolCalls?.length) return fail("the provider returned native tool calls");
   if (r.reasoningText?.trim() || (r.reasoningTokens ?? 0) > 0) return fail("the provider returned hidden reasoning");
   if (typeof r.text !== "string") return fail("the assistant content was not a string");
-  const line = (singleSentence ? singleSentenceLine : requiredThoughtLine).exec(r.text)?.[0];
+  // Probes still demand a byte-for-byte grammar match. During play, validate a complete
+  // oversized line and the full, untouched action before shortening the visible note.
+  const normal = (singleSentence ? singleSentenceLine : requiredThoughtLine).exec(r.text)?.[0];
+  const line = normal ?? (recoverLongNote ? (singleSentence ? longSentenceLine : longThoughtLine).exec(r.text)?.[0] : undefined);
   if (!line) return fail(`expected one visible thought of 1–${TRACE_THOUGHT_CHARS} characters before the call`);
-  const thought = cleanText(line, TRACE_THOUGHT_CHARS + 100);
+  const thought = cleanText(line, Infinity);
   if (!thought) return fail("the thought had no visible text");
   const tool = tools.find((t) => r.text.startsWith(tagBegin(t.function.name), line.length));
   if (!tool || !r.text.endsWith(tagEnd)) return fail("expected exactly one complete tagged call to a tool offered this turn");
@@ -271,7 +280,23 @@ export function parseStrictTraceReply(
       return fail(`${name}.${key} must be a ${type}`);
     }
   }
-  return { ok: true, call: { thought, name, args }, extra: 0 };
+  return parsedCall(name, args, thought, 0, !normal, singleSentence);
+}
+
+/** The limit notice belongs to the result, never to the tool arguments or the saved call. */
+function parsedCall(name: string, args: Record<string, unknown>, note: string, extra: number, overGrammar = false, sentence = false): ReturnType<typeof parseTraceReply> {
+  const noteLimit = overGrammar ? TRACE_THOUGHT_CHARS : note.length > STORED_NOTE_CHARS ? STORED_NOTE_CHARS : 0;
+  let thought = note;
+  if (noteLimit) {
+    // Keep the original terminator for single-sentence history. The decoder counts Unicode
+    // code points. The existing storage cap is separate and cleanText avoids split surrogates.
+    const end = sentence ? note.slice(-1) : "";
+    if (overGrammar && Array.from(note).length > TRACE_THOUGHT_CHARS) {
+      thought = Array.from(note).slice(0, TRACE_THOUGHT_CHARS - 1 - end.length).join("").trimEnd() + "…" + end;
+    }
+    if (thought.length > STORED_NOTE_CHARS) thought = cleanText(thought, STORED_NOTE_CHARS - end.length) + end;
+  }
+  return { ok: true, call: { thought, name, args }, extra, ...(noteLimit ? { noteLimit } : {}) };
 }
 
 /** A literal model choice. JSON object order and the optional private thought do not identify an action. */
@@ -307,9 +332,9 @@ function firstObject(s: string, from = 0): string | null {
  * text before it). Nothing is guessed: no call, a call that is not JSON, or one without a name is refused with the
  * reason. Of several calls the first is taken (`extra` counts the rest; the result says they were not done).
  */
-export function parseTraceReply(text: string, toolCalls?: unknown): { ok: true; call: TraceCall; extra: number } | { ok: false; reason: string } {
+export function parseTraceReply(text: string, toolCalls?: unknown): { ok: true; call: TraceCall; extra: number; noteLimit?: number } | { ok: false; reason: string } {
   const raw = (text ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "");
-  const thoughtOf = (s: string) => cleanText(s.replace(/<\/?tool_call>/g, " "), TRACE_THOUGHT_CHARS + 100);
+  const thoughtOf = (s: string) => cleanText(s.replace(/<\/?tool_call>/g, " "), Infinity);
   const finish = (name: unknown, args: unknown, thought: string, extra: number): ReturnType<typeof parseTraceReply> => {
     if (typeof name !== "string" || !name.trim()) return { ok: false, reason: "the call named no tool" };
     let a = args;
@@ -325,11 +350,11 @@ export function parseTraceReply(text: string, toolCalls?: unknown): { ok: true; 
     let th = thought;
     // TRACE_THOUGHT=arg: the thought came as an argument
     if (typeof a.thought === "string") {
-      if (!th) th = cleanText(a.thought, TRACE_THOUGHT_CHARS + 100);
+      if (!th) th = cleanText(a.thought, Infinity);
       const { thought: _t, ...rest } = a;
       a = rest;
     }
-    return { ok: true, call: { thought: th, name: name.trim(), args: a as Record<string, unknown> }, extra };
+    return parsedCall(name.trim(), a as Record<string, unknown>, th, extra);
   };
   if (Array.isArray(toolCalls) && toolCalls.length) {
     const c = toolCalls[0] as { function?: { name?: unknown; arguments?: unknown } };
@@ -424,7 +449,8 @@ const num = (v: unknown): number | undefined => {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN;
   return Number.isFinite(n) ? Math.round(n) : undefined;
 };
-const name60 = (v: unknown) => (typeof v === "string" ? cleanText(v, 60).replace(/[^A-Za-z0-9 ,.'()\-/]/g, " ").replace(/\s+/g, " ").trim() : "");
+const NAME_LIMIT = 60, SAY_INPUT_LIMIT = 200;
+const name60 = (v: unknown) => (typeof v === "string" ? cleanText(v, NAME_LIMIT).replace(/[^A-Za-z0-9 ,.'()\-/]/g, " ").replace(/\s+/g, " ").trim() : "");
 
 /**
  * A parsed call as an action the agent can run, or why not (a plain sentence that ends "Nothing happened: ...").
@@ -435,6 +461,19 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
   const a = call.args;
   const n = call.name.toLowerCase().replace(/[\s-]+/g, "_");
   if (!tools.includes(n)) return { error: `there is no tool called "${cleanText(call.name, 40)}". Your tools: ${tools.join(", ")}` };
+  // A shortened name can select a different tile, person or recipe. Speech can also write on a held item.
+  // Check only fields this tool consumes. The game's separate age-based speech limit still runs as usual.
+  const field = n === "say" ? "text" : n === "recall" ? "topic" :
+    n === "give" || n === "pick_up_baby" ? "person" :
+    ["go", "use", "drop", "eat"].includes(n) ? "target" : null;
+  if (field) {
+    const text = cleanText(a[field], Infinity);
+    const limit = n === "say" ? SAY_INPUT_LIMIT : NAME_LIMIT;
+    if (text.length > limit) {
+      const units = text.length === Array.from(text).length ? "characters" : "UTF-16 units";
+      return { error: `the ${n} ${field} was too long (${text.length} ${units}). Try ${n} again with at most ${limit} ${units} in "${field}"` };
+    }
+  }
   const out: Action = { type: n };
   const x = num(a.x), y = num(a.y);
   let target = name60(a.target);
@@ -457,7 +496,11 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
       return { action: { type: "recall", ...(topic ? { what: topic } : {}) } };
     }
     case "remember": {
-      const text = cleanText(a.text, REMEMBER_CHARS);
+      // Use the existing post-cleanup UTF-16 limit. Reject before a shortened note could replace or evict one.
+      const text = cleanText(a.text, Infinity);
+      if (text.length > REMEMBER_CHARS) {
+        return { error: `your note was too long (${text.length} characters). Nothing was saved. Try again with ${REMEMBER_CHARS} characters or fewer` };
+      }
       return text ? { action: { type: "remember", text } } : { error: "remember needs the text to save" };
     }
     case "set_goal": {
@@ -482,7 +525,7 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
       return who ? { action: { type: n, who } } : { error: `${n} needs a person, by name or flower` };
     }
     case "say": {
-      const text = cleanText(a.text, 200);
+      const text = cleanText(a.text, SAY_INPUT_LIMIT);
       return text ? { action: { type: "say", text } } : { error: "say needs the words to say" };
     }
     case "emote": {

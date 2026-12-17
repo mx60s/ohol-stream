@@ -48,7 +48,7 @@ no coordinates.
 | --- | --- | --- |
 | `look` | none | See the people and things around you, and where you are. |
 | `recall` | `topic` (optional) | Look up how a thing is made, and bring back what you know: give the name of a thing as the topic for how it is made and where you have seen one, or a person, or a kind of place such as "water". With no topic, bring to mind all of your memories: what you saved, what you have learned about yourself and the world, your goal and your earlier years. |
-| `remember` | `text` | Save one thing you have found out, in your own words, for the rest of your life: a lesson, a location, a promise. Saving something close to a note you already have replaces that note. Plans belong in your goal. |
+| `remember` | `text` | In your own words, save one thing you have found out for the rest of your life, such as a lesson, a location or a promise. Use up to 200 characters. Some symbols count as two. Saving something close to a note you already have replaces that note. Plans belong in your goal. |
 | `set_goal` | `text` | Set a goal in your own words. It can hold one goal or several, why they matter to you, and what success would look like. Set one when you have none, reach it, or decide it no longer fits. |
 | `think` | none | Spend this turn thinking, when you need a new goal or face a complicated situation. Your body stands still for 6 turns while the world goes on, and you can think far longer than usual. Urgent things pull you out at once. End by setting a goal; you can keep your current one if it still fits. |
 | `go` | `target`, or `x`, `y` | Walk toward a named thing or person, or absolute coordinates x,y. A direction alone like "west" aims one tile away. To explore new ground, try "12 tiles north-west". Each call walks up to 20 steps along the path and may stop early at an obstacle. |
@@ -549,7 +549,9 @@ the tile again without the thing) and where she last saw each person. They are s
 
 ## Memory, goal, thinking
 
-remember keeps one note; a note close to an existing one replaces it; the limit is not stated. There is no forget.
+remember saves one note. A close match replaces the existing note. A note longer than 200 UTF-16 code units
+after control removal and whitespace cleanup is refused before any note is changed. The result gives the
+measured length and invites a shorter retry. There is no forget.
 set_goal sets the goal, which is not shown each turn. think keeps its mechanics: the body stands still for
 `THINK_TURNS` rounds while one long call with thinking on runs, and the pilot has no wait between thinks
 (`THINK_COOLDOWN_TURNS=0`). One rule holds whatever the cooldown: a think called straight after a thinking turn is

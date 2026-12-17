@@ -2,7 +2,7 @@ import { traceCallKey, type TraceTurn } from "./trace.ts";
 
 const WALK = /^You walked \d+ tiles?(?: to \(-?\d+, -?\d+\))? and /;
 const SWAP = /^You put (.+?) down at \((-?\d+), (-?\d+)\) and picked up (.+?) that was lying there\.$/;
-const EXPIRING = /^(.+?) (?:at \((-?\d+), (-?\d+)\)|in your hands) (?:may (?:become .+|disappear) soon|(?:becomes .+ in|gone (?:in|within)) (?:about |less than )?[123] turns?)\.$/gm;
+const EXPIRING = /^(.+?) (?:at \((-?\d+), (-?\d+)\)|in your hands) (?:may (?:become .+|disappear) soon|becomes .+ within 1 turn, possibly sooner|(?:becomes .+ in|gone (?:in|within)) (?:about |less than )?[123] turns?(?:, possibly sooner| \((?:about |<)\d+\.\d game s\))?)\.$/gm;
 
 // Pair inverse changes by item and container, or by both sides of the transformation.
 // A pickup, harvest or craft alone is never evidence of a stall.

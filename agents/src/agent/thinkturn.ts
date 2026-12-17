@@ -266,7 +266,7 @@ export function isMatchedStudent(cfg: StudentConfig): boolean {
 /** A thinking reply, read: a thought, a goal, what to remember, and what it held that isn't done. */
 export type ThinkReply =
   | { ok: true; thought: string | null; goal: string | null; remember: string[]; rememberDropped: number; rememberUnusable: boolean; notDone: ("say" | "forget" | "actions")[] }
-  | { ok: false; reason: string; contractViolation?: boolean };
+  | { ok: false; reason: string; contractViolation?: boolean; overlongVisibleThought?: true };
 
 export function readThinkingResult(r: LlmResult, cfg: StudentConfig & { llmVisibleSideReplies?:boolean; thinkRememberMax:number; exclusiveActions?:boolean }, lifeModel?: string): ThinkReply {
   if (isMatchedStudent(cfg)) {
@@ -286,7 +286,10 @@ export function readThinkingResult(r: LlmResult, cfg: StudentConfig & { llmVisib
     if (problem) return {ok:false,reason:problem};
     try {
       const raw=JSON.parse(r.text);
-      if (typeof raw?.thought !== 'string' || !raw.thought.trim() || Array.from(raw.thought).length>VISIBLE_THINK_CHARS || /[\r\n]/.test(raw.thought))
+      const n = typeof raw?.thought === "string" ? Array.from(raw.thought).length : 0;
+      if (n > VISIBLE_THINK_CHARS) return { ok: false, overlongVisibleThought: true,
+        reason: `your "thought" was ${n} characters. Next time, shorten "thought" to one line of at most ${VISIBLE_THINK_CHARS} characters` };
+      if (typeof raw?.thought !== 'string' || !raw.thought.trim() || /[\r\n]/.test(raw.thought))
         return {ok:false,reason:'the thinking reply needs one visible thought of 1 to 300 characters'};
     } catch { return {ok:false,reason:'the thinking reply was not a single JSON object'}; }
   }
