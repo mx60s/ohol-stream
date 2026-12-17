@@ -31,7 +31,7 @@ You are a person in a world. Everyone else is an independent mind like you. How 
 
 You hold one thing at a time. The world goes on far past what you can see; walking there reveals it. Everything else about this world is yours to discover.
 
-Each turn you take one action by calling one tool. You may write one short thought before the call. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the heat.
+Each turn you take one action by calling one tool. You may write one short thought before the call. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the local weather.
 
 Call look to see everything around you again. look and recall each take your turn.
 
@@ -84,9 +84,9 @@ world
     People: LENA II (your daughter, 4, orange iris in hair) 8 tiles east, walking. LENA III (your baby, 1, blue milkweed in hair) on the ground beside you, full. A woman, 23, with a white poppy, 9 tiles west.
     Close by: Stone 1 north. Big Hard Rock 5 south-east. Wild Onion 4 north-east. Maple Tree with a branch 2 south. Tule Reeds 2 north-west.
     Water: Canada Goose Pond 2 north-west.
-    You are cold. You will get hungrier a little faster until you're not anymore. You will remember this.
+    Cold makes your food meter drop faster. It does no direct harm. You will remember this.
 
-    Hands: empty. Food: 13 of 20. Heat: very cold.
+    Hands: empty. Food: 13 of 20. Weather: cold.
 
 Lena
     The Stone is right there. I will pick it up.
@@ -95,7 +95,7 @@ Lena
 world
     You walked 1 tile and picked up the Stone.
 
-    Hands: Stone. Food: 13 of 20. Heat: very cold.
+    Hands: Stone. Food: 13 of 20. Weather: cold.
 
 Lena
     I am getting hungry. The Wild Onion is close.
@@ -106,7 +106,7 @@ world
     Now in view: Wild Onion 3 north-east. Gooseberry 5 south-east.
     Meanwhile: the woman with the white poppy put a Basket down 6 tiles west.
 
-    Hands: Stone. Food: 19 of 20. Heat: very cold.
+    Hands: Stone. Food: 19 of 20. Weather: cold.
 
 Lena
     What do I still need for the hatchet, and where was that rock?
@@ -127,7 +127,7 @@ world
     Your notes: 2. A Sharp Stone does nothing on a Maple Tree with a branch. Bare hands get the branch.
     Where you have seen the parts: Big Hard Rock at (-297, 442). Maple Tree with a branch at (-300, 436). Milkweed at (-300, 447).
 
-    Hands: Stone. Food: 19 of 20. Heat: very cold.
+    Hands: Stone. Food: 19 of 20. Weather: cold.
 
 Lena
     Stone on the Big Hard Rock first.
@@ -138,7 +138,7 @@ world
     Now in view: Milkweed 6 north.
     Meanwhile: Your baby LENA III is crying with hunger, 4 tiles south-west. Pick her up to feed her.
 
-    Hands: Sharp Stone. Food: 19 of 20. Heat: very cold.
+    Hands: Sharp Stone. Food: 19 of 20. Weather: cold.
 
 Lena
     She is hungry. I will leave the Sharp Stone here and go to her.
@@ -147,7 +147,7 @@ Lena
 world
     You put the Sharp Stone down at (-297, 440).
 
-    Hands: empty. Food: 19 of 20. Heat: very cold.
+    Hands: empty. Food: 19 of 20. Weather: cold.
 
 Lena
     pick_up_baby {"person": "LENA III"}
@@ -155,7 +155,7 @@ Lena
 world
     You walked 4 tiles to (-300, 438) and picked up LENA III. She was hungry and fed, and is full now. On the ground she stays full for about 6 turns. The pick-up cost you 1 food.
 
-    Hands: LENA III (your baby). Food: 18 of 20. Heat: very cold.
+    Hands: LENA III (your baby). Food: 18 of 20. Weather: cold.
 
 Lena
     She is fed. I will set her down and go back for the Sharp Stone.
@@ -164,7 +164,7 @@ Lena
 world
     You set LENA III down at (-300, 438).
 
-    Hands: empty. Food: 18 of 20. Heat: very cold.
+    Hands: empty. Food: 18 of 20. Weather: cold.
 
 Lena
     Before I walk off, who is near her?
@@ -176,7 +176,7 @@ world
     Close by: Sharp Stone 4 north-east, where you left it. Big Hard Rock 5 north-east. Maple Tree with a branch 2 south. Tule Reeds 2 north-west. Wild Onion 6 north-east.
     Water: Canada Goose Pond 2 north-west.
 
-    Hands: empty. Food: 18 of 20. Heat: very cold.
+    Hands: empty. Food: 18 of 20. Weather: cold.
 ```
 
 A refused action reads as a plain sentence:
@@ -189,7 +189,7 @@ Lena
 world
     Nothing happened: your hands are already empty.
 
-    Hands: empty. Food: 18 of 20. Heat: very cold.
+    Hands: empty. Food: 18 of 20. Weather: cold.
 ```
 
 ## 4. Told when it happens
@@ -217,7 +217,7 @@ eaten since it fell (her own eat, or the reflex's meal), the line of the band sh
 | A baby that was born and died before she could be told (not saved) | You gave birth to a baby girl. She died straight away. |
 | Carrying a baby | Your arms are full while you carry her. Put her down to pick up or use anything else. |
 | Capacity changes | You can now hold 20 food, up from 19. |
-| Getting cold or hot | You are cold. You will get hungrier a little faster until you're not anymore. |
+| Getting cold or hot | Cold makes your food meter drop faster. It does no direct harm. |
 | Back to normal | You are no longer cold. |
 | Food falling to half (added after the first run on the real model, where nobody ate) | You are getting hungry: your food is down to 10 of 20. eat picks and eats the nearest food. |
 | Food falling to a quarter | You are very hungry: 5 of 20. Eat now. |
@@ -422,7 +422,7 @@ the closing line.
   to the south-east."), or "A wolf came near and is out of sight now." A death in sight reads "Your baby ELIRA died.
   She starved. A grave marks the spot, 4 tiles south-west."; the grave the game puts there is not told as something
   the dead person put down.
-- **The closing line** is always `Hands: ... Food: N of M. Heat: ...`, built from the game state at that moment.
+- **The closing line** is always `Hands: ... Food: N of M. Weather: ...`, built from the game state at that moment. Weather describes the local heat a player experiences, including warmth from clothing and fires. Players see the hunger effect on first experiencing cold or heat.
 
 ### go
 
@@ -718,7 +718,7 @@ own (`trace.ts` `traceResponseFormat`):
 {
   "model": "base", "max_tokens": 400, "temperature": 0.8,
   "chat_template_kwargs": {"enable_thinking": false},
-  "messages": [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}, {"role": "assistant", "content": "The Stone is right there.\n<tool_call>\n{\"name\": \"use\", \"arguments\": {\"target\": \"Stone\"}}\n</tool_call>"}, {"role": "user", "content": "<tool_response>\nYou walked 1 tile and picked up the Stone.\n\nHands: Stone. Food: 13 of 20. Heat: very cold.\n</tool_response>"}],
+  "messages": [{"role": "system", "content": "..."}, {"role": "user", "content": "..."}, {"role": "assistant", "content": "The Stone is right there.\n<tool_call>\n{\"name\": \"use\", \"arguments\": {\"target\": \"Stone\"}}\n</tool_call>"}, {"role": "user", "content": "<tool_response>\nYou walked 1 tile and picked up the Stone.\n\nHands: Stone. Food: 13 of 20. Weather: cold.\n</tool_response>"}],
   "tools": [{"type": "function", "function": {"name": "look", "description": "...", "parameters": {"type": "object", "properties": {}}}}],
   "tool_choice": "none", "parallel_tool_calls": false,
   "response_format": {"type": "structural_tag", "format": {"type": "sequence", "elements": [
