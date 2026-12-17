@@ -55,7 +55,11 @@ const persona10 = Object.freeze({...studentSettings,...priorPersonaOverrides});
 const previousPersona = Object.freeze({...previousStudent,...priorPersonaOverrides,
   MIXED_SCALING_VERSION:'v3-2026-12-05-x0.85',
   MIXED_SCALING_SHA256:'98b11b3dcce7556e8a1dfa1b0834c41a72c319b9ba7302c3034dd1e667ac6280'});
+// Version the routing default independently of the historical settings and launch pins.
+const fixed22 = Object.freeze({...previousStudent,STUDENT_LIFE_ROUTE:'1'});
+const mixed22 = Object.freeze({...personaSettings,STUDENT_LIFE_ROUTE:'1'});
 function studentProfile(persona, attempt) {
+  if (Number(attempt) >= 22) return persona ? mixed22 : fixed22;
   if (persona) return Number(attempt) >= 19 ? personaSettings : attempt === '18' ? persona18 : Number(attempt) >= 15 ? persona16 : attempt === '10' ? persona10 : previousPersona;
   return attempt === '9' ? compressedStudent : baselines.get(attempt) ?? previousStudent;
 }
@@ -65,7 +69,7 @@ export function verifyStudent(settings, persona = false) {
   const expected = studentProfile(persona, attempt);
   if (profile.manualMealAttempts.includes(attempt) && settings.AUTO_FORAGE !== '0')
     throw Error('Student setting changed: AUTO_FORAGE');
-  for (const key of ['TRACE_LOOP_COMPRESSION','TRACE_LOOP_INTERVENTION','OHOL_SETTING_mtsEmberShaftSeconds'])
+  for (const key of ['TRACE_LOOP_COMPRESSION','TRACE_LOOP_INTERVENTION','OHOL_SETTING_mtsEmberShaftSeconds','STUDENT_LIFE_ROUTE'])
     if (settings[key] !== expected[key]) throw Error('Student setting changed: '+key);
   for (const [key, value] of Object.entries(expected)) {
     if (settings[key] !== value) throw Error('Student setting changed: '+key);

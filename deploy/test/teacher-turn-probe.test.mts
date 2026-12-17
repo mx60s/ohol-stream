@@ -230,3 +230,38 @@ test('STUDENT_LIFE_ROUTE binds all generated replies to the same fixed or verifi
     }
   } finally {Object.assign(config,initial);}
 });
+
+test('real student settings on either side of attempt 22 give both probes the same expected routes',async t=>{
+  const {nightColony,nightSettings,verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  const {sideModel}=await import('../../agents/src/agent/agent.ts');
+  const {memoryProbeRoute,traceProbe}=await import('../../agents/src/tools/mode-probe.ts');
+  const files=['shared.env','control.env','pilot.env','fly-pilot.env','pilot-repeat.env','teacher-matched.env'].map(file=>path.join(study,file));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'student-probe-'));
+  const initial={...config};
+  t.after(()=>{Object.assign(config,initial);fs.rmSync(dir,{recursive:true,force:true});});
+  for (const attempt of ['21','22']) for (const arm of ['baseline','persona']) {
+    const c=nightColony('sentence-student',attempt,arm);
+    const persona=arm==='persona', unified=attempt==='22';
+    const overlay={...nightSettings(c),...teacherRoute('https://fixture-8000.proxy.runpod.net/v1',persona)};
+    verifyStudent({...process.env,...overlay},persona);
+    const file=path.join(dir,'overlay.env');
+    fs.writeFileSync(file,Object.entries(overlay).map(([k,v])=>k+'='+v).join('\n')+'\n');
+    const resolved=effective([...files,file]) as {config:typeof config};
+    Object.assign(config,resolved.config);
+    assert.equal(config.studentLifeRoute,unified);
+    assert.equal(config.studyArm,persona?'mixed':'control');
+    const registered=persona?'agent-persona-preflight-abcdef123456':undefined;
+    const ordinary=registered ?? config.llmModel;
+    const think=persona||unified ? ordinary : 'base';
+    const memory=unified ? ordinary : 'base';
+    assert.equal(sideModel(config,'think') ?? ordinary,think);
+    assert.deepEqual(memoryProbeRoute(config,ordinary),{expected:memory,options:{model:memory}});
+    assert.equal(traceProbe(config).system,example(21).messages[0].content);
+    const proof=await runTeacherProbe(okPost,async(ms,opts)=>{
+      const servedModel=opts.model ?? config.llmModel;
+      return {...await okChat(ms,opts),servedModel};
+    },()=>fixed,registered);
+    assert.deepEqual(proof.calls.map(x=>x.servedModel),[ordinary,ordinary,ordinary,ordinary,think,memory]);
+    assert.equal(proof.memoryModel,unified?ordinary:undefined);
+  }
+});

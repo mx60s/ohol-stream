@@ -258,7 +258,7 @@ test('only the dedicated baseline machine may launch 21 with its exact public re
   const env={FLY_APP_NAME:'artificial-selection-pilot', FLY_MACHINE_ID:'83d492c7de0398',
     TEACHER_PUBLIC_COLONIES:'sentence-student-15,sentence-student-17,sentence-student-20,sentence-student-21'};
   const main=nightColony('sentence-student','21');
-  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','99']) {
+  for (const id of ['6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','99']) {
     for (const variant of ['baseline','persona']) {
       const c=nightColony('sentence-student',id,variant);
       assert.equal(pilotHostMatches(env,c),id==='21' && variant==='baseline');
@@ -328,6 +328,29 @@ test('matched and follow-up pilots require voluntary meals and preserve hunger c
   }
   for (const [id,arm] of [['14','baseline'],['10','persona']])
     assert.equal(nightSettings(nightColony('sentence-student',id,arm)).AUTO_FORAGE,undefined);
+});
+
+test('student routing starts at 22 without changing older profiles, play windows or teacher settings', async () => {
+  const {verifyStudent}=await import('../study/teacher-night-colony.mjs');
+  const check=(c,delta={})=>verifyStudent({MIXER_SET:'raw',MIXED_ISOLATION_AUDIT:'1',...nightSettings(c),...delta},c.persona);
+  for (let n=1;n<=99;n++) {
+    const id=String(n);
+    assert.equal(nightSettings(nightColony('sentence-teacher',id)).STUDENT_LIFE_ROUTE,undefined);
+    for (const arm of n>=5 ? ['baseline','persona'] : ['baseline']) {
+      const c=nightColony('sentence-student',id,arm);
+      if (n<22) {
+        assert.equal(Object.hasOwn(nightSettings(c),'STUDENT_LIFE_ROUTE'),false);
+        if (c.currentStudent) assert.throws(()=>check(c,{STUDENT_LIFE_ROUTE:'1'}),/STUDENT_LIFE_ROUTE/);
+        continue;
+      }
+      const prior=nightColony('sentence-student',c.persona?'21':'7',arm);
+      assert.deepEqual(c.profile,{...prior.profile,STUDENT_LIFE_ROUTE:'1'});
+      assert.equal(c.playMinutes,c.persona?30:120);
+      assert.equal(c.runId,'pilot-qwen32b-adapter-sentence-20261212-attempt-'+id);
+      check(c);
+      for (const value of [undefined,'0','yes']) assert.throws(()=>check(c,{STUDENT_LIFE_ROUTE:value}),/STUDENT_LIFE_ROUTE/);
+    }
+  }
 });
 
 test('archived persona 19 preserves its spread and cannot launch from the 21 image', async () => {
