@@ -3613,7 +3613,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
     }
     // Leave incomplete student replies and the entire reasoning stream in endThinking's log only.
-    const partial = isMatchedStudent(this.cfg) || this.cfg.llmVisibleSideReplies || this.cfg.llmModel === "qwen/qwen4-35b-a3b"
+    const partial = isMatchedStudent(this.cfg) || this.cfg.llmVisibleSideReplies || this.cfg.llmModel === "qwen/qwen4-35b-a3b" || this.cfg.llmModel === "qwen/qwen3.8-27b"
       ? "" : job.partial || job.result?.reasoningText || "";
     const tokens = job.partialTokens || Math.round(partial.trim().length / 4);
     // the same cleaning as an ordinary thought (control characters, whitespace), then the excerpt
