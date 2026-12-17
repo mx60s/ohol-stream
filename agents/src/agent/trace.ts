@@ -13,7 +13,7 @@ import { emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
 
 const LOOKUP = "To look up a recipe, call recall with the name of what you want to make as the topic.";
 const RECIPE_BOOK = `Recipe book
-Call recall with an item's name as the topic to open its recipe. The page stays in view for reference until you open another recipe or close the book. To close it, call recall with {"topic":"clear recipe"}. Your saved memories are separate.`;
+Call recall with an item's name as the topic to open its recipe. The page stays in view until you make the item, open another recipe or close the book. To close it, call recall with {"topic":"clear recipe"}. Your saved memories are separate.`;
 
 /** The whole system prompt (docs/trace-format.md section 1). Sent unchanged every turn. */
 export const TRACE_SYSTEM = `You are a person in a world. Everyone else is an independent mind like you. How you spend your life is up to you.
@@ -554,7 +554,7 @@ export interface TraceTurn {
   world: string | null;
   /** who she is and one look as of that world message, with its closing line: the opening if the window is cut here */
   snap: string | null;
-  /** A recipe selected or refreshed at this call. Null means she closed it. */
+  /** A recipe selected or refreshed at this call. Null marks a manual close or a finished craft. */
   recipe?: TraceRecipe | null;
 }
 
@@ -600,6 +600,16 @@ export function selectTraceRecipe(t: TraceSaved, recipe: TraceRecipe | null): bo
   if (recipe) t.recipe = recipe;
   else delete t.recipe;
   return repeated;
+}
+
+/** Record completion on the use turn so the closed page stays closed after a history cut. */
+export function finishTraceRecipe(t: TraceSaved, products: readonly string[]): void {
+  const turn = t.turns.at(-1);
+  const title = t.recipe?.title;
+  if (!title || turn?.name !== "use" || !products.includes(title)) return;
+  turn.recipe = null;
+  delete t.recipe;
+  t.results.push(`You made ${title}. The ${title} recipe is closed. Recall ${title} to reopen it.`);
 }
 
 function isTraceRecipe(r: unknown): r is TraceRecipe {

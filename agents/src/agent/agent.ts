@@ -47,7 +47,7 @@ import { recentPlaces, withSightings } from "./recent-places.ts";
 import { traceCraftingPanel } from "./trace-crafting.ts";
 import { briefHistory, recordBriefMemory, sameWorkPeriod } from "./brief-memory.ts";
 import { traceStall } from "./trace-stall.ts";
-import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, singleRecipeView, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, finishTraceRecipe, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, singleRecipeView, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, keepFarPlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type FarSight, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -2971,7 +2971,10 @@ export class Agent implements TurnAgent<TurnPlan> {
       try {
         const stale = this.seen ? staleness(this.world!, this.gd, this.seen, action, i === 0) : null;
         this.body?.takeNotes();
-        if (this.body) this.body.lastNoop = null;
+        if (this.body) {
+          this.body.lastNoop = null;
+          this.body.lastUseProducts.length = 0;
+        }
         result = stale?.skip ? stale.text : `${stale?.text ?? ""}${await this.execute(action, cuedWalk)}`;
         const notes = this.body?.takeNotes() ?? [];
         if (notes.length) result += ` (${notes.join("; ")})`;
@@ -3060,6 +3063,9 @@ export class Agent implements TurnAgent<TurnPlan> {
       const native = this.traceNative;
       this.traceNative = undefined;
       this.record(stepLabel(desc, i, n), result, true, native);
+      if (this.cfg.traceRecipeOnly && this.trace && action.type === "use" && this.body) {
+        finishTraceRecipe(this.trace, this.body.lastUseProducts);
+      }
       // TRACE_FORMAT: a founder without a first name said a line that began with I AM and still has none: how to choose one
       if (this.traceNotNamed) {
         this.traceNotNamed = false;

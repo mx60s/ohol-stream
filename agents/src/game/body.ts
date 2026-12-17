@@ -63,6 +63,8 @@ export class Body {
    * reads it after, to relay the try to others nearby (see World.seeTried).
    */
   lastNoop: TriedNothing | null = null;
+  /** New products of this player's confirmed USE, cleared by the agent before every step. */
+  lastUseProducts: string[] = [];
   private moveSeq = 1;
   /** set by the agent: non-null = abandon a long walk or craft now (urgent event) */
   interrupt: (() => string | null) | null = null;
@@ -607,6 +609,21 @@ export class Body {
     const r = await this.actNow(`USE ${x} ${y}${target > 0 ? " " + target : ""}`, x, y);
     if (Body.unchanged(r)) this.noteNoop({ kind: "use", x, y, held: heldId, target });
     const out = this.summarize("use", x, y, r);
+    // summarize excludes other players' edits, timer-only changes and failed attempts.
+    // Match both observed outputs, using the actual inputs at send time, after walking.
+    if (this.traceRecipeOnly && out.startsWith("use: ")) {
+      const actor = r.heldIdBefore;
+      const transition = target ? this.gd.transition(actor, target) : this.gd.groundUse(actor);
+      const hand = this.world.self?.held.id;
+      const tile = this.world.objAt(x, y).id;
+      if (transition && hand === transition.newActor && tile === transition.newTarget) {
+        const inputs = [this.gd.base(actor), this.gd.base(target)];
+        for (const id of [hand, tile]) {
+          // A pickup, a swap and a tool losing a use don't make a new product.
+          if (id > 0 && !inputs.includes(this.gd.base(id))) this.lastUseProducts.push(this.gd.name(id));
+        }
+      }
+    }
     // the age rule for picking things up (objects' minPickupAge) is visible in the client as a failed grab
     const me = this.world.self;
     const o = this.gd.get(target);

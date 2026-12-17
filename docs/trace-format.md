@@ -579,13 +579,20 @@ The player sees the following section in the system prompt.
 
 > Recipe book
 >
-> Call recall with an item's name as the topic to open its recipe. The page stays in view for reference until you open another recipe or close the book. To close it, call recall with {"topic":"clear recipe"}. Your saved memories are separate.
+> Call recall with an item's name as the topic to open its recipe. The page stays in view until you make the item, open another recipe or close the book. To close it, call recall with {"topic":"clear recipe"}. Your saved memories are separate.
 
 The current recipe appears once in the conversation. A new specific recipe replaces it, even
 when the new item is a component of the previous one. Closing or switching removes the old page
 from the next request, including opening snapshots after a cut. The stored conversation and
 ordinary sightings stay intact. Category searches such as clothing still return examples as
 part of the requested answer. They leave the open page alone.
+
+In recipe-only mode a successful use that creates the requested item in hand or
+on the tile closes the book. The player gets a single completion message with
+the name to recall to reopen the page. The result must match a crafting
+transition and both observed outputs. Moving an existing item, completing
+an intermediate step, an item changing on its own or someone else crafting
+nearby leaves the page open.
 
 When a short item lookup misses, the book can suggest up to four reachable titles.
 It checks spelling, alternate words, and products of the named process. For example,
