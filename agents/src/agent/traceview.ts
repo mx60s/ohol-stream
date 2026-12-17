@@ -1717,7 +1717,11 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     const parts = shelterExamples(c.gd);
     if (parts.length) return [`Shelter parts: ${parts.join(", ")}.`, ...(notesPart ? [notesPart] : [])].join("\n");
   } else if (canSuggest && !place && (r.kind === "none" || broad)) {
-    const suggestions = nearbyRecipes(c.gd, wordsForRecipe, !!broad);
+    // Missing equipment topics take precedence over spelling matches such as "spear" → "Shears".
+    const suggestions = !broad && /^(?:spear|weapon)s?$/.test(wordsForRecipe) ? verifiedTitles(c.gd, ["Bow and Arrow", "Knife", "War Sword"], 3)
+      : !broad && /^(?:hunting bow|archery)$/.test(wordsForRecipe) ? verifiedTitles(c.gd, ["Bow and Arrow", "Yew Bow", "Arrow"], 3)
+      : !broad && /^hunt(?:ing)?$/.test(wordsForRecipe) ? verifiedTitles(c.gd, ["Bow and Arrow", "Snare"], 2)
+      : nearbyRecipes(c.gd, wordsForRecipe, !!broad);
     if (suggestions.length >= (broad ? 2 : 1)) {
       L.push(`No exact match for "${t}". Related recipes: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);
       if (notesPart) L.push(notesPart);
@@ -1731,7 +1735,12 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     return L.join("\n");
   }
   if (r.kind === "tooMany") return [`Too many things are called something like "${t}" (${r.count}). For example: ${r.names.join(", ")}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
-  if (r.kind === "several") return [`"${t}" could be: ${r.names.join(", ")}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
+  if (r.kind === "several") {
+    // The normal search matches titles ending in Bow and misses the loaded bow.
+    const options = canSuggest && wordsForRecipe === "bow"
+      ? [...new Set([...r.names, ...verifiedTitles(c.gd, ["Bow and Arrow"], 1)])] : r.names;
+    return [`"${t}" could be: ${options.join(", ")}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
+  }
   const names = r.kind === "unmakeable" ? r.names : [...new Set(r.goals.map((id) => c.gd.name(id)))];
   const title = names.join(", ");
   const recipe = r.kind === "steps" ? walkBack(c.gd, r.goals, "agent") : [];

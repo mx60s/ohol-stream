@@ -114,6 +114,50 @@ test("full names still select their page and legacy searches retain the original
   assert.deepEqual(selected("pot", false), ["Copper Pot"]);
 });
 
+test("missing weapon and hunting topics offer only verified titles before typo matching", () => {
+  const c = context();
+  const noPage = () => assert.fail("a suggestion selected a recipe");
+  const before = { ...c.lookups };
+  for (const [queries, titles] of [
+    [["spear", "spears", "weapon", "weapons", "how do I make a spear?"], ["Bow and Arrow", "Knife", "War Sword"]],
+    [["hunt", "hunting"], ["Bow and Arrow", "Snare"]],
+    [["hunting bow", "archery"], ["Bow and Arrow", "Yew Bow", "Arrow"]],
+  ]) {
+    for (const title of titles) {
+      const exact = search(gd, title);
+      assert.ok(exact.kind === "steps" && exact.steps.length && exact.goals.every(id => gd.name(id) === title), title);
+    }
+    for (const q of queries) {
+      assert.equal(recallTopic(q, c, 21, noPage),
+        `No exact match for "${q}". Related recipes: ${titles.join(", ")}. Recall one by its full name.`);
+    }
+  }
+  assert.deepEqual(c.lookups, before);
+  assert.equal(recallTopic("bow", c, 21, noPage),
+    '"bow" could be: Bow Drill Bow, Yew Bow, Bow and Arrow. Recall one by its full name.');
+  assert.deepEqual(c.lookups, before);
+  assert.match(recallTopic("spear", { ...c, traceRecipeOnly: false }, 21, noPage), /know nothing called/);
+  c.kept = [{ t: 1, text: "Ask Ana about hunting." }];
+  assert.match(recallTopic("hunting", c, 21, noPage), /Your notes: 1\. Ask Ana about hunting\./);
+  c.people["2"] = { name: "HUNT CAMP", x: 8, y: 1 };
+  assert.match(recallTopic("Hunt", c, 21, noPage), /last saw them at \(8, 1\)/);
+  c.places["Spear"] = { id: gd.idByName("Knife")!, at: [[3, 2]] };
+  assert.match(recallTopic("spear", c, 21, noPage), /^Spear: you have seen one at \(3, 2\)/);
+});
+
+test("equipment suggestions leave the current recipe open until a real title is chosen", async () => {
+  const r = rig(["Fire", "spear", "hunting", "Snare", "Shears", "water"]);
+  await r.until(() => r.calls.length >= 6);
+  const pages = (i: number) => r.calls[i].messages.map(m => m.content).join("\n").match(/Your open recipe: .+\./g) ?? [];
+  for (const i of [2, 3]) {
+    assert.match(r.world(i), /Related recipes: Bow and Arrow/);
+    assert.doesNotMatch(r.world(i), /Shears/);
+    assert.deepEqual(pages(i), ["Your open recipe: Fire."]);
+  }
+  assert.deepEqual(pages(4), ["Your open recipe: Snare."]);
+  assert.deepEqual(pages(5), ["Your open recipe: Shears."]);
+});
+
 test("a loose search leaves the book closed or keeps the same page until explicit selection or close", async () => {
   const r = rig(["cooked eggs", "Fire", "clay pot", "cooked egg", "Cooked Omelette", "clear recipe", "water"]);
   await r.until(() => r.calls.length >= 7);
