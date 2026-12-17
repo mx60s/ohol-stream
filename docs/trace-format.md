@@ -565,6 +565,13 @@ producer, and a pour onto bare ground when the vessel and contents have equal ca
 The latter requires a supported ground transition, a returned item of lower depth and a separate
 lower-depth producer for the vessel. These changes leave the client-mode search unchanged.
 
+**Repeated failures.** In a fresh game, `TRACE_HIDE_FAILED_REPEATS=1` hides earlier copies
+of an identical unsuccessful use, drop, go or eat in both action and thinking requests.
+The latest refusal and other updates remain visible. The actual turns and results stay in
+the game log. `trace.hiddenFailedRepeats` counts omitted pairs in an ordinary request.
+A successful use or a different outcome for that command breaks the match. This setting
+does not suppress choices or replace the repeat guard. Leave `TRACE_LOOP_COMPRESSION` off.
+
 **A single open recipe.** For a fresh trace game, set `TRACE_CRAFTING_HELP=1` and
 `TRACE_RECIPE_ONLY=1`. The latter defaults to 0 for historical profiles. This mode takes
 precedence over `TRACE_MENU_ON_LOOK` and cannot be combined with `TRACE_BOOK_POSITION=1`.

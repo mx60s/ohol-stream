@@ -809,6 +809,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.ok(RESUME_FIELDS.includes("traceDecayInfo"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceDecayInfo: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceDecayInfo: true }, false).problems[0], /traceDecayInfo false/);
+  assert.ok(RESUME_FIELDS.includes("traceHideFailedRepeats"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceHideFailedRepeats: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceHideFailedRepeats: true }, false).problems[0], /traceHideFailedRepeats false/);
   assert.ok(RESUME_FIELDS.includes("traceBriefMemory"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceBriefMemory: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceBriefMemory: true }, false).problems[0], /traceBriefMemory false; the settings now say true/);

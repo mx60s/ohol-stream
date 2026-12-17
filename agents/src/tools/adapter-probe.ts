@@ -142,6 +142,7 @@ export function resumedSettingsProblems(logDir: string, want: Record<string, unk
     // added after the pilot on a fine-tuned model: a run recorded before sent every call to the life's own model
     if (!("llmSideModel" in got)) got.llmSideModel = "";
     if (!("traceDecayInfo" in got)) got.traceDecayInfo = false;
+    if (!("traceHideFailedRepeats" in got)) got.traceHideFailedRepeats = false;
     if (!("traceBriefMemory" in got)) got.traceBriefMemory = false;
     if (!("studentLifeRoute" in got)) got.studentLifeRoute = false;
     // Older runs used the model's configured reasoning settings for annual memory lines.

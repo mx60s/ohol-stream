@@ -2090,7 +2090,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
     const age = world.currentAge(world.self!);
     const tools = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
-    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase, this.cfg.traceTimedCrafts, this.cfg.traceRecipeOnly), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
+    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase, this.cfg.traceTimedCrafts, this.cfg.traceRecipeOnly), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression, hideFailedRepeats: this.cfg.traceHideFailedRepeats } };
   }
 
   private traceContractHeld(): boolean {
@@ -2176,7 +2176,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     let brief = briefPeriod && !this.obsUrgent ? briefHistory(tr, this.traceYears()) : null;
     const view = () => this.cfg.traceRecipeOnly ? singleRecipeView(brief ?? tr) :
       brief ?? (omitRows ? withoutEarlierRecipeSteps(tr, draft.text) : tr);
-    const withWire = (): ChatOptions => (native ? { ...base, wire: traceNativeMessages(system, view(), draft.text, { cache }) } : base);
+    const withWire = (): ChatOptions => (native ? { ...base, wire: traceNativeMessages(system, view(), draft.text, { cache, hideFailedRepeats: wire.hideFailedRepeats }) } : base);
     // the token budget: the window is cut ahead of time whenever this request plus its reply would not fit the model's
     // context (LLM_MAX_MODEL_LEN), so the server never has to refuse it or cut the reply short
     const limit = this.cfg.llmMaxModelLen ?? 0, budget = this.cfg.llmReplyMaxTokens ?? 400;
@@ -2210,6 +2210,13 @@ export class Agent implements TurnAgent<TurnPlan> {
       return traceMessages(system, history, shown, { ...wire, callsOnly, compactThoughts: calm && !replay, compactLaps: replay });
     };
     let messages = render();
+    // Compare the rendered request with its view, not the stored trace. A
+    // brief hunger window and a real context cut are recorded separately.
+    const omittedFailures = () => {
+      if (!wire.hideFailedRepeats) return {};
+      const n = view().turns.length - (messages.length - 2) / 2;
+      return n > 0 ? { hiddenFailedRepeats: n } : {};
+    };
     let res: LlmResult;
     let trimmedFor: string | null = null;
     let forcedRefused: string | null = null;
@@ -2253,7 +2260,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       // Some routers report "no endpoints support the requested parameters" as HTTP 404.
       const refusedFormat = this.cfg.traceStrictReply && !contextLengthError(e) && (requestOnlyError(e) ||
         (e instanceof LlmHttpError && e.status === 404 && /response.format|structural.tag|requested parameters/i.test(e.message)));
-      this.log.write("llm.jsonl", { t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(), ...this.thinkingField(), ...this.nudgeField(), trace: { ...this.traceField(), ...briefFields }, error: String(e), ...(refusedFormat ? { kind: "error", traceValidationError: String(e) } : {}), ...(e instanceof LlmDeadlineError ? { deadline: true } : {}), ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}), ...this.callTags(route) });
+      this.log.write("llm.jsonl", { t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(), ...this.thinkingField(), ...this.nudgeField(), trace: { ...this.traceField(), ...briefFields, ...omittedFailures() }, error: String(e), ...(refusedFormat ? { kind: "error", traceValidationError: String(e) } : {}), ...(e instanceof LlmDeadlineError ? { deadline: true } : {}), ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}), ...this.callTags(route) });
       this.pending = [...consumed, ...this.pending].slice(-PENDING_MAX);
       if (refusedFormat) {
         this.failTraceContract(String(e));
@@ -2276,7 +2283,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (native && !parsed.ok && res.text.trim() && res.finishReason !== "length") {
       firstReply = res.text;
       try {
-        const again = await this.lifeLlm(route, deadline).chat(messages, { ...base, wire: [...traceNativeMessages(system, view(), draft.text, { cache }), { role: "assistant", content: res.text }, { role: "user", content: TRACE_CALL_REMINDER }] });
+        const again = await this.lifeLlm(route, deadline).chat(messages, { ...base, wire: [...traceNativeMessages(system, view(), draft.text, { cache, hideFailedRepeats: wire.hideFailedRepeats }), { role: "assistant", content: res.text }, { role: "user", content: TRACE_CALL_REMINDER }] });
         res = { ...again, costUsd: res.costUsd + again.costUsd, latencyMs: res.latencyMs + again.latencyMs, promptTokens: res.promptTokens + again.promptTokens, completionTokens: res.completionTokens + again.completionTokens, cachedTokens: (res.cachedTokens ?? 0) + (again.cachedTokens ?? 0), cacheWriteTokens: (res.cacheWriteTokens ?? 0) + (again.cacheWriteTokens ?? 0) };
         parsed = parseTraceReply(res.text, res.toolCalls);
       } catch {
@@ -2298,7 +2305,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
-      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...briefFields, ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(!brief && wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
+      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...briefFields, ...omittedFailures(), ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(!brief && wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
       observation: shown, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),

@@ -764,20 +764,84 @@ function duplicateLapThoughts(t: TraceSaved, draft: string): Set<number> | undef
 }
 
 /**
+ * Earlier copies of the same refused physical action in this request, by original
+ * turn index. Check the receipt itself, never a caption, quotation or later line.
+ * A changed outcome for that call starts a fresh run. Keep the last copy even
+ * while a think call is pending. No inferred failures from waiting or walking.
+ */
+export function hiddenFailedTurns(t: TraceSaved, draft: string): Set<number> {
+  const hidden = new Set<number>();
+  if (!t.opening || t.turns.length < 2) return hidden;
+  const last = new Map<string, { index: number; outcome: string }>();
+  const hand = (s: string) => /^Hands: (.+?)\. Food: /.exec(s.slice(s.lastIndexOf("\n") + 1))?.[1];
+  for (const [i, turn] of t.turns.entries()) {
+    if (!["use", "drop", "go", "eat"].includes(turn.name)) continue;
+    const key = traceCallKey(turn);
+    const receipt = turn.world ?? (i === t.turns.length - 1 ? draft : "");
+    const line = receipt.split("\n", 1)[0];
+    if (turn.recipe !== undefined || !/^Nothing happened: \S/.test(line) ||
+        /play was interrupted|your reply |by the time you acted|last changed the tile/.test(line) ||
+        "error" in traceAction(turn, [turn.name])) {
+      last.delete(key);
+      continue;
+    }
+    // The same named target and refusal in another place or with a different
+    // tool need not describe the same problem. Snapshots stay off the wire.
+    const before = i ? t.turns[i - 1].snap : t.opening;
+    const place = before?.match(/^You are at \(-?\d+, -?\d+\) on .+$/m)?.[0];
+    const hands = hand(receipt);
+    if (!before || !place || !hands || hand(before) !== hands) {
+      last.delete(key);
+      continue;
+    }
+    const outcome = JSON.stringify([line, place, hands]);
+    const previous = last.get(key);
+    if (previous?.outcome === outcome) hidden.add(previous.index);
+    last.set(key, { index: i, outcome });
+  }
+  return hidden;
+}
+
+/** Keep all updates following an omitted receipt, in order. Use the original
+ * indices for thought filters and native call IDs, even after a window cut. */
+function failedRepeatView(t: TraceSaved, draft: string, enabled?: boolean) {
+  const hidden = enabled ? hiddenFailedTurns(t, draft) : undefined;
+  let opening = t.opening!;
+  if (!hidden?.size) return { opening, turns: t.turns, hidden };
+  const turns = t.turns.slice();
+  let prior = -1;
+  for (const [i, turn] of turns.entries()) {
+    if (!hidden.has(i)) {
+      prior = i;
+      continue;
+    }
+    const receipt = turn.world!;
+    const start = receipt.indexOf("\n");
+    const update = "\n\n[Repeated failed action omitted.]" + (start < 0 ? "" : receipt.slice(start));
+    if (prior < 0) opening += update;
+    else turns[prior] = { ...turns[prior], world: turns[prior].world + update };
+  }
+  return { opening, turns, hidden };
+}
+
+/**
  * The messages of one request: the system prompt, the opening, then each call and its result, then `draft`, the world
  * message being answered now. toolResponse: results go inside <tool_response> tags in a user turn, exactly what
  * Qwen3's template writes for a tool message (the opening is a plain user message either way).
  */
-export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean; compactThoughts?: boolean; compactLaps?: boolean }): ChatMessage[] {
+export function traceMessages(system: string, t: TraceSaved, draft: string, o: { toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean; compactThoughts?: boolean; compactLaps?: boolean; hideFailedRepeats?: boolean }): ChatMessage[] {
   const result = (s: string) => (o.toolResponse ? `<tool_response>\n${s}\n</tool_response>` : s);
   const out: ChatMessage[] = [{ role: "system", content: system }];
   if (t.opening == null) return [...out, { role: "user", content: draft }];
-  const { opening, turns } = o.loopCompression ? compactPairs(t.opening, t.turns, draft) : t;
-  out.push({ role: "user", content: opening! });
+  const { opening, turns, hidden } = o.loopCompression
+    ? { ...compactPairs(t.opening, t.turns, draft), hidden: undefined }
+    : failedRepeatView(t, draft, o.hideFailedRepeats);
+  out.push({ role: "user", content: opening });
   const textOnly = !o.thoughtArg && !o.loopCompression && !o.callsOnly;
   const omitFrom = textOnly && o.compactThoughts && !o.compactLaps ? duplicateThoughtStart(t, draft) : turns.length;
   const duplicateLaps = textOnly && o.compactLaps ? duplicateLapThoughts(t, draft) : undefined;
   for (const [i, turn] of turns.entries()) {
+    if (hidden?.has(i)) continue;
     out.push({ role: "assistant", content: callText(o.callsOnly || i >= omitFrom || duplicateLaps?.has(i) ? { ...turn, thought: "" } : turn, o.thoughtArg) });
     out.push({ role: "user", content: result(turn.world ?? draft) });
   }
@@ -792,12 +856,14 @@ export function traceMessages(system: string, t: TraceSaved, draft: string, o: {
  * (cache_control ephemeral, OpenRouter's format for Anthropic), so each request reads the conversation up to the
  * previous turn from the provider's cache and writes only the new turn.
  */
-export function traceNativeMessages(system: string, t: TraceSaved, draft: string, o: { cache: boolean }): unknown[] {
+export function traceNativeMessages(system: string, t: TraceSaved, draft: string, o: { cache: boolean; hideFailedRepeats?: boolean }): unknown[] {
   const mark = (text: string) => (o.cache ? [{ type: "text", text, cache_control: { type: "ephemeral" } }] : text);
   const out: Record<string, unknown>[] = [{ role: "system", content: mark(system) }];
   if (t.opening == null) return [...out, { role: "user", content: mark(draft) }];
-  out.push({ role: "user", content: t.opening });
-  t.turns.forEach((turn, i) => {
+  const { opening, turns, hidden } = failedRepeatView(t, draft, o.hideFailedRepeats);
+  out.push({ role: "user", content: opening });
+  turns.forEach((turn, i) => {
+    if (hidden?.has(i)) return;
     const id = `call_${t.dropped + i + 1}`;
     out.push({ role: "assistant", content: turn.thought || null, tool_calls: [{ id, type: "function", function: { name: turn.name, arguments: JSON.stringify(turn.args) } }] });
     const last = i === t.turns.length - 1;
