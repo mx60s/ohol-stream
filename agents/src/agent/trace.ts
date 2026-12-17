@@ -842,6 +842,7 @@ type TraceFilters = { hideFailedRepeats?: boolean; repeatedWork?: boolean };
 type TraceTextOptions = TraceFilters & {
   toolResponse: boolean; thoughtArg?: boolean; loopCompression?: boolean; callsOnly?: boolean;
   compactThoughts?: boolean; compactLaps?: boolean;
+  savedNotes?: string;
 };
 
 /** Use original indices for both the pickup routes and the independent
@@ -890,9 +891,16 @@ type TracePairs = ReturnType<typeof visiblePairs>;
 /** Build the canonical transcript and its native counterpart from one
  * request-local selection. Each retry after a cut gets a fresh selection. */
 export function renderTrace(system: string, t: TraceSaved, draft: string, o: TraceTextOptions) {
-  const pairs: TracePairs = o.loopCompression && t.opening != null
+  let pairs: TracePairs = o.loopCompression && t.opening != null
     ? { ...compactPairs(t.opening, t.turns, draft), hidden: new Set<number>(), omitted: {} }
     : visiblePairs(t, draft, o);
+  // Compose after history selection. This note list belongs to this request,
+  // never to the saved opening or an earlier tool result.
+  if (o.savedNotes) {
+    const prefix = o.savedNotes + "\n\n";
+    if (t.opening == null) draft = prefix + draft;
+    else pairs = { ...pairs, opening: prefix + pairs.opening };
+  }
   return {
     messages: textMessages(system, t, draft, o, pairs),
     native: (cache: boolean) => nativeMessages(system, t, draft, cache, pairs),

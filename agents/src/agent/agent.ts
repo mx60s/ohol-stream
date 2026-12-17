@@ -58,6 +58,7 @@ import {
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, keepFarPlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type FarSight, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
+import { savedNotesText } from "./saved-notes.ts";
 import { loadResumeState, recordedScaleAt, restoreTimestamp, resumeStatePath, saveResumeState, shiftResumeTimes, type ResumeState } from "./resumestate.ts";
 
 export { GO_MAX_TILES, sanitizeAction, type Action };
@@ -2168,7 +2169,11 @@ export class Agent implements TurnAgent<TurnPlan> {
     const draft = places ? { ...current, text: withSightings(current.text, places) } : current;
     const obsBuiltAt = Date.now();
     this.seen = seenSnapshot(world, world.now());
-    const { age, tools, system, wire } = this.traceSetup(world);
+    const { age, tools, system, wire: baseWire } = this.traceSetup(world);
+    // Dedicated reflection and full recall already show every saved note.
+    const wire = this.cfg.traceSavedNotes && this.kept.playerId === me.id && !draft.text.includes("What you saved:")
+      ? { ...baseWire, savedNotes: savedNotesText(this.kept.entries, age, world.now(), me.ageRate) }
+      : baseWire;
     // TRACE_WIRE=native: the same conversation as native tool messages (trace.ts traceNativeMessages); `messages` stays
     // the canonical text form, which is what is kept and logged
     const native = this.cfg.traceWire === "native";

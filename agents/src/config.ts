@@ -685,6 +685,8 @@ export const config = {
   traceBookPosition: env.TRACE_BOOK_POSITION === "1",
   /** Keep related, chosen lookups through cuts, refresh sightings and limit exact duplicate action text. */
   traceWorkingMemory: env.TRACE_WORKING_MEMORY === "1",
+  /** Show recent self-authored notes beside the opening on ordinary calls. */
+  traceSavedNotes: env.TRACE_SAVED_NOTES === "1",
   traceTurnsMax: Math.max(2, Math.floor(num("TRACE_TURNS_MAX", 75))),
   traceTurnsKeep: Math.max(1, Math.floor(num("TRACE_TURNS_KEEP", 50))),
   traceOthersActions: env.TRACE_OTHERS_ACTIONS === "1",
