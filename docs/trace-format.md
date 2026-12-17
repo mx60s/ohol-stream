@@ -580,6 +580,12 @@ from the next request, including opening snapshots after a cut. The stored conve
 ordinary sightings stay intact. Category searches such as clothing still return examples as
 part of the requested answer. They leave the open page alone.
 
+With `TRACE_DECAY_INFO=1`, a specific recipe lookup includes one line of approximate lifetimes
+from creation. The page lists dependencies. Printed order does not account for decay, travel
+or the quantities consumed. The one-time lifetime list in recipe-only mode can use up to 240
+characters for names and values. “Some usual lifetimes” marks a partial list. It does not
+change the stored recipe or issue new instructions on later turns.
+
 The game shows visible changes and timers without selecting combinations, ranking timers
 by recipe, or volunteering the locations of recipe parts after the lookup. Looking around and
 reflecting omit the combination menu too. Failed uses report what happened without suggesting

@@ -136,3 +136,36 @@ test("optional, validated with trace crafting and reads the active game data", (
   assert.match(check({ TRACE_DECAY_INFO: "1", TRACE_CRAFTING_HELP: "0" }).stderr, /TRACE_DECAY_INFO=1 requires/);
   assert.match(check({ TRACE_DECAY_INFO: "yes" }).stderr, /TRACE_DECAY_INFO must be 0 or 1/);
 });
+
+test("the optional recipe-only lookup includes short-lived early ingredients and flags incomplete lists", () => {
+  const game = new FakeGame(gd);
+  game.addPlayer({ ...me });
+  game.start();
+  const w = game.world;
+  const c: RecallCtx = { w, gd, pv: new PeopleView(w, gd), clock, traceDecayInfo: true, traceRecipeOnly: true,
+    kept: [], learned: [], goal: null, years: "", places: {}, people: {}, held: [], lookups: {} };
+  const lookup = (topic: string, ctx = c) => {
+    let page: string[] | undefined;
+    const text = recallTopic(topic, ctx, 23, (_, steps) => { page = steps; return false; });
+    const footer = text.split("\n").find(t => t.includes("lifetimes from creation"));
+    assert.ok(page);
+    assert.doesNotMatch(page.join("\n"), /lifetimes from creation/);
+    return { footer, page };
+  };
+  for (const q of ["Wet Planted Wheat", "Carrot Row", "Bowl of Water"]) {
+    const { footer, page } = lookup(q);
+    assert.match(footer!, /^Usual lifetimes/);
+    for (const item of ["Leaf 50", "Juniper Tinder 50", "Ember Shaft ", "Ember Leaf 4.2"]) {
+      assert.ok(footer!.split(": ")[1].split(", ").some(s => s.startsWith(item)), item);
+    }
+    const old = lookup(q, { ...c, traceRecipeOnly: false }).footer!;
+    assert.doesNotMatch(old, /Ember Shaft /);
+    if (q === "Bowl of Water") assert.match(old, /Juniper Tinder 50/);
+    else assert.doesNotMatch(old, /Juniper Tinder 50/);
+    assert.deepEqual(lookup(q, { ...c, traceDecayInfo: false }), { footer: undefined, page });
+  }
+  const long = lookup("Loom");
+  assert.match(long.footer!, /^Some usual lifetimes/);
+  assert.ok(long.footer!.length <= 300);
+  assert.equal(lookup("Fire").footer, lookup("Fire", { ...c, traceRecipeOnly: false }).footer);
+});

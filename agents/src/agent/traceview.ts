@@ -1367,15 +1367,25 @@ function recipeLifetimes(c: ViewCtx, goals: number[], recipe: ReturnType<typeof 
     // A printed name can stand for more than one state.
     times.set(name, times.has(name) && times.get(name) !== seconds ? 0 : seconds);
   }
+  // For a requested page only, fit the early ingredients too. A silent
+  // cut used to hide short-lived inputs even on medium-length recipes.
+  // Keep the old footer byte-for-byte for other study profiles.
   const entries: string[] = [];
+  let partial = false;
   for (const [name, seconds] of times) {
     if (!seconds) continue;
     const turns = turnsFor(seconds, c.clock);
     const item = `${name} ${turns < 0.1 ? "<0.1" : Math.round(turns * 10) / 10}`;
-    if (entries.length >= 8 || entries.join(", ").length + item.length > 188) break;
+    if (c.traceRecipeOnly) {
+      if ([...entries, item].join(", ").length > 240) {
+        partial = true;
+        break;
+      }
+    } else if (entries.length >= 8 || entries.join(", ").length + item.length > 188) break;
     entries.push(item);
   }
-  return entries.length ? `Usual lifetimes from creation (approx. turns): ${entries.reverse().join(", ")}.` : "";
+  const label = partial ? "Some usual lifetimes" : "Usual lifetimes";
+  return entries.length ? `${label} from creation (approx. turns): ${entries.reverse().join(", ")}.` : "";
 }
 
 const PLACE_KINDS: Record<string, { label: string; test: (gd: GameData, id: number) => boolean }> = {
