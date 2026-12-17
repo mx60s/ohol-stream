@@ -1029,16 +1029,43 @@ test("the 55th birthday tells the player about death at 60 and remains in recall
   const resumed = readTrace(JSON.parse(JSON.stringify(R.A.trace)))!;
   R.game.world.self!.age = 59;
   const due = noticesDue(ctx(R), resumed.mem, { newLife: false, alerts: [], heard: [], foreign: () => false, assignedSurnames: true });
-  assert.deepEqual(due.notices.map(n => n.text), [56, 57, 58, 59].map(y => `You are now ${y}.`));
+  const last = "You are now 59. You will die of old age at 60.";
+  assert.deepEqual(due.notices.map(n => n.text), ["You are now 56.", "You are now 57.", "You are now 58.", last]);
   tellNotices(resumed.mem, due.notices);
-  assert.deepEqual(resumed.mem.learned.map(n => n.text), ["You are now 55. You will die of old age at 60.", "You are now 59."]);
+  assert.deepEqual(resumed.mem.learned.map(n => n.text), ["You are now 55. You will die of old age at 60.", last]);
+});
+
+test("a life resumed midway through age 59 receives the final warning exactly once", () => {
+  const R = lena([]);
+  R.game.world.self!.ageRate = 0;
+  R.game.world.self!.age = 59.5;
+  const notice = "You are now 59. You will die of old age at 60.";
+  const saved = emptyTrace();
+  saved.mem.age = 59;
+  tellNotices(saved.mem, [
+    { key: "age:55", learn: "age:55", text: NOTICE.birthday(55, true) },
+    { key: "", learn: "age", text: "You are now 59." },
+  ]);
+  const due = () => noticesDue(ctx(R), readTrace(JSON.parse(JSON.stringify(saved)))!.mem,
+    { newLife: false, alerts: [], heard: [], foreign: () => false, assignedSurnames: true })
+    .notices.filter(n => n.text.includes("old age"));
+  const first = due();
+  assert.deepEqual(first, [{ key: "age:59", learn: "age:59", text: notice }]);
+  tellNotices(saved.mem, first);
+  assert.deepEqual(due(), []);
+  assert.deepEqual(saved.mem.learned.map(n => n.key), ["age:55", "age:59"]);
+  // Some older saves already displayed this exact warning when first resumed at 59.
+  saved.mem = emptyMemory();
+  saved.mem.age = 59;
+  tellNotices(saved.mem, [{ key: "age:55", learn: "age:55", text: notice }]);
+  assert.deepEqual(due(), []);
 });
 
 test("a pre-update life aged 55–59 gets one truthful warning even after another restart", () => {
   const R = lena([]);
   const me = R.game.world.self!;
   me.ageRate = 0;
-  for (const [previous, age] of [[54, 54], [54, 56], [55, 55], [56, 57], [59, 59], [59, 60]] as const) {
+  for (const [previous, age] of [[54, 54], [54, 56], [55, 55], [56, 57], [54, 59], [59, 59], [58, 60], [59, 60]] as const) {
     const old = emptyTrace();
     old.mem.age = previous;
     old.mem.learned.push({ key: "age", text: `You are now ${previous}.` });
@@ -1052,7 +1079,8 @@ test("a pre-update life aged 55–59 gets one truthful warning even after anothe
     tellNotices(saved.mem, first.notices);
     saved.mem.age = first.age;
     saved = readTrace(JSON.parse(JSON.stringify(saved)))!;
-    assert.deepEqual(saved.mem.learned.filter(n => n.key === "age:55").map(n => n.text), expected);
+    const key = age === 59 ? "age:59" : "age:55";
+    assert.deepEqual(saved.mem.learned.filter(n => n.key === key).map(n => n.text), expected);
     assert.ok(!due().notices.some(n => n.text.includes("old age")));
   }
 });

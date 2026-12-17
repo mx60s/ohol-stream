@@ -1273,7 +1273,7 @@ export const NOTICE = {
           : age === 14 && female ? "You are now 14, and can give birth to children."
             // server.cpp isFertileAge: a woman while her age is 14 to 40, for giving birth and for nursing a held baby
             : age === 40 && female ? "You are now 40. After this birthday you can no longer give birth or nurse a baby."
-              : age === 55 ? `You are now 55. ${OLD_AGE_NOTICE}`
+              : age === 55 || age === 59 ? `You are now ${age}. ${OLD_AGE_NOTICE}`
               : `You are now ${age}.`,
   firstBirth: (girl: boolean | null) => {
     const [she, her] = girl === false ? ["he", "him"] : ["she", "her"];
@@ -1841,18 +1841,20 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
     const name = me.name ?? w.names.get(me.id);
     if (name) out.push({ key: "founderName", text: `Your name is ${name}.`, learn: "start" });
   }
-  // An older saved life may have already received an ordinary 55th birthday.
-  // Attach the warning to its true current age; the receipt survives restarts.
-  const oldAgeNoticeDue = age >= 55 && age < 60 && !told("age:55");
+  // Resume at the current age, without replaying a missed 55th birthday at 59.
+  // An older build could have delivered its first warning at 59 under the age:55 key.
+  const ageKey = age === 59 ? "age:59" : "age:55";
+  const oldAgeNoticeDue = age >= 55 && age < 60 && !told(ageKey) &&
+    !(age === 59 && mem.learned.some(n => n.key === "age:55" && n.text === NOTICE.birthday(59, !!me.female)));
   // birthdays since her last message
   if (mem.age != null) {
     for (let y = mem.age + 1; y <= age; y++) {
-      if (y === 55 || (y === age && oldAgeNoticeDue)) continue;
+      if (y === 55 || y === 59 || (y === age && oldAgeNoticeDue)) continue;
       const special = y === 1 || y === 3 || y === 10 || ((y === 14 || y === 40) && !!me.female);
       out.push({ key: "", text: NOTICE.birthday(y, !!me.female), learn: special ? `age:${y}` : "age" });
     }
   }
-  if (oldAgeNoticeDue) out.push({ key: "age:55", text: `You are now ${age}. ${OLD_AGE_NOTICE}`, learn: "age:55" });
+  if (oldAgeNoticeDue) out.push({ key: ageKey, text: `You are now ${age}. ${OLD_AGE_NOTICE}`, learn: ageKey });
   const capNow = w.foodCapacity;
   if (mem.cap != null && mem.cap > 0 && capNow > 0 && capNow !== mem.cap) out.push({ key: "", text: NOTICE.capacity(capNow, mem.cap), learn: "cap" });
   const heat = heatBand(w.heat);
