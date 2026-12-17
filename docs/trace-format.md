@@ -622,6 +622,12 @@ recipe and the lookup history unchanged. They appear only in the reply to that
 search. Person and place recall, notes and the original client search still work
 as before.
 
+In recipe-only mode, asking about a house, hut, shelter or similar building returns up to
+four craftable part names from the catalog. For example, `how to build a shelter` can return
+“Shelter parts: Pine Door, Pine Floor, Pine Wall, Adobe Wall.” The book stays on its current
+page. Asking for `Pine Wall` opens that specific recipe. An exact title such as `Wick Housing`
+still opens its own page.
+
 With `TRACE_DECAY_INFO=1`, a specific recipe lookup includes one line of approximate lifetimes
 from creation. The page lists dependencies. Printed order does not account for decay, travel
 or the quantities consumed. The one-time lifetime list in recipe-only mode can use up to 240

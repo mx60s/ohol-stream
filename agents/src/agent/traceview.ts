@@ -1405,7 +1405,7 @@ const PLACE_KINDS: Record<string, { label: string; test: (gd: GameData, id: numb
 };
 const KIND_WORDS: Record<string, string> = { water: "water", pond: "water", well: "water", food: "food", eat: "food", warmth: "warmth", heat: "warmth", warm: "warmth" };
 
-// Only the wording changes. Recipes and wearable examples always come from this world's game data.
+// Only the wording changes. Recipe titles and category examples come from this world's game data.
 function recipeWords(topic: string): string {
   const words = normFull(topic)
     .replace(/^(?:recipe for|how (?:to|(?:can|do) i) (?:make|build|craft|start|light)|(?:make|making|build|building|craft|crafting|start|starting|light|lighting)) (?:an? |the )?/, "")
@@ -1426,6 +1426,37 @@ function clothingExamples(gd: GameData, slots: string): string[] {
     if (Number.isFinite(depth) && depth < (simplest.get(o.clothing)?.depth ?? Infinity)) simplest.set(o.clothing, { name: cleanName(o.name), depth });
   }
   return [...simplest.values()].sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name)).map((x) => x.name);
+}
+
+/** Accept a suggested title only if asking for it returns that exact recipe. */
+function verifiedTitles(gd: GameData, names: string[], limit: number): string[] {
+  const titles: string[] = [];
+  for (const name of names.slice(0, 24)) {
+    const r = search(gd, name);
+    if (r.kind !== "steps" || !r.steps.length || !r.goals.every(id => gd.name(id) === name)) continue;
+    titles.push(name);
+    if (titles.length === limit) break;
+  }
+  return titles;
+}
+
+function shelterTopic(words: string): boolean {
+  const subject = words.replace(/^(?:simple|basic) /, "").replace(/ (?:construction|structure|framework)$/, "");
+  return /^(?:shelters?|huts?|houses?|housing|lean ?tos?|tents?|buildings?)$/.test(subject);
+}
+
+/** Plain material + part names exclude stakes, unfinished walls and open doors. */
+function shelterExamples(gd: GameData): string[] {
+  const parts = new Map<string, number>();
+  for (const o of gd.objects.values()) {
+    if (o.parent || o.person || gd.isPlaceholder(o.id)) continue;
+    const name = gd.name(o.id);
+    if (!/^[a-z]+ (?:wall|door|floor)$/i.test(name)) continue;
+    const depth = gd.depth(o.id);
+    if (depth > 0 && depth < (parts.get(name) ?? Infinity)) parts.set(name, depth);
+  }
+  const ordered = [...parts].sort(([a, x], [b, y]) => x - y || a.localeCompare(b));
+  return verifiedTitles(gd, ordered.map(([name]) => name), 4);
 }
 
 const catalogTerms = (name: string) => single(normFull(name)).split(" ").filter((w) => w && !["of", "with", "and", "the", "a", "an"].includes(w));
@@ -1561,14 +1592,8 @@ function nearbyRecipes(gd: GameData, words: string, ambiguous: boolean): string[
   }
   const ordered = [...candidates].sort(([a, x], [b, y]) => x.rank - y.rank ||
     x.depth - y.depth || a.length - b.length || a.localeCompare(b));
-  const titles: string[] = [];
-  for (const [name] of ordered.slice(0, 24)) {
-    const r = search(gd, name);
-    if (r.kind !== "steps" || !r.steps.length || !r.goals.every(id => gd.name(id) === name)) continue;
-    titles.push(name);
-    if (titles.length === 5) break; // one extra to know whether the list was shortened
-  }
-  return titles;
+  // One extra to know whether the list was shortened.
+  return verifiedTitles(gd, ordered.map(([name]) => name), 5);
 }
 
 /**
@@ -1660,16 +1685,22 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const slots = Object.hasOwn(clothingSlots, clothingTopic) ? clothingSlots[clothingTopic] : "";
   const garments = slots ? clothingExamples(c.gd, slots) : [];
   if (garments.length) L.push(`Things you can wear include ${garments.join(", ")}. Recall a name for its recipe.`);
-  const r = garments.length ? search(c.gd, garments[0]) : recipeSearch(c.gd, t, wordsForRecipe);
+  const canSuggest = c.traceRecipeOnly && !garments.length && !where && !/^(?:my|your|our) /i.test(t);
+  // A broad category takes precedence over partial titles ("Wick Housing") and spelling guesses ("Horse").
+  const shelter = canSuggest && shelterTopic(wordsForRecipe) && c.gd.idByName(t) == null && c.gd.idByName(wordsForRecipe) == null;
+  const r: SearchResult = shelter ? { kind: "none", query: t }
+    : garments.length ? search(c.gd, garments[0]) : recipeSearch(c.gd, t, wordsForRecipe);
   // Client search can reduce a category to one shallowest match. Before pinning a
   // long page, ask for a title if there are multiple genuine options. Keep exact
   // names, aliases, short answers and unambiguous results on their usual path.
-  const canSuggest = c.traceRecipeOnly && !garments.length && !where && !/^(?:my|your|our) /i.test(t);
   const broad = canSuggest && r.kind === "steps" && r.steps.length > RECALL_STEPS &&
     /^[a-z]{3,}$/i.test(wordsForRecipe) &&
     !r.goals.some(id => single(normFull(c.gd.name(id))) === single(normFull(wordsForRecipe)));
   const place = r.kind === "none" ? rememberedPlace(t, c.places, pos, c.gameS) : null;
-  if (canSuggest && !place && (r.kind === "none" || broad)) {
+  if (shelter && !place) {
+    const parts = shelterExamples(c.gd);
+    if (parts.length) return [`Shelter parts: ${parts.join(", ")}.`, ...(notesPart ? [notesPart] : [])].join("\n");
+  } else if (canSuggest && !place && (r.kind === "none" || broad)) {
     const suggestions = nearbyRecipes(c.gd, wordsForRecipe, !!broad);
     if (suggestions.length >= (broad ? 2 : 1)) {
       L.push(`No exact match for "${t}". Related recipes: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);

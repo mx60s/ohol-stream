@@ -161,3 +161,58 @@ test("displayed plant labels are distinct from food, and client matching remains
   assert.equal(legacy.kind,"steps");
   assert.deepEqual(legacy.goals,[404]);
 });
+
+test("shelter categories list only craftable parts and leave lookup history alone", () => {
+  const c = context();
+  const before = { ...c.lookups };
+  const expected = ["Adobe Wall", "Pine Door", "Pine Floor", "Pine Wall"];
+  for (const name of expected) {
+    const exact = search(gd, name);
+    assert.ok(exact.kind === "steps" && exact.steps.length && exact.goals.every(id => gd.name(id) === name), name);
+  }
+  for (const q of [
+    "shelter", "shelters", "hut", "huts", "house", "houses", "housing", "tent", "tents", "building", "buildings",
+    "lean-to", "lean tos", "basic shelter", "simple shelter structure", "shelter construction", "basic shelter framework",
+    "how to build a shelter", "how can I make a simple hut?", "recipe for a house",
+  ]) {
+    const reply = recallTopic(q, c, 21, title => assert.fail(`${q} opened ${title}`));
+    const parts = /^Shelter parts: ([^.]+)\.$/.exec(reply);
+    assert.ok(parts, reply);
+    assert.deepEqual(parts[1].split(", ").sort(), expected, q);
+  }
+  assert.deepEqual(c.lookups, before);
+});
+
+test("shelter suggestions preserve people, remembered places, notes and exact titles", () => {
+  const c = context();
+  const noPage = () => assert.fail("a category selected a recipe");
+  c.kept = [{ t: 1, text: "Ask Rosa about shelter." }];
+  assert.match(recallTopic("shelter", c, 21, noPage), /^Shelter parts: .*\nYour notes: 1\. Ask Rosa about shelter\.$/);
+  c.people["2"] = { name: "HOUSE CAMP", x: 8, y: 1 };
+  assert.match(recallTopic("House", c, 21, noPage), /last saw them at \(8, 1\)/);
+  c.places["Shelter"] = { id: gd.idByName("Pine Wall")!, at: [[3, 2]] };
+  assert.match(recallTopic("shelter", c, 21, noPage), /^Shelter: you have seen one at \(3, 2\)/);
+  for (const q of ["where is shelter", "my hut", "nearest tent", "tent pole", "Pine Door", "Wick Housing"]) {
+    assert.doesNotMatch(recallTopic(q, c, 21), /Shelter parts:/, q);
+  }
+  const legacy = { ...context(), traceRecipeOnly: false };
+  assert.match(recallTopic("shelter", legacy, 21), /know nothing called/);
+  for (const [query, ctx] of [["housing", legacy], ["Wick Housing", c]] as const) {
+    const opened: string[] = [];
+    recallTopic(query, ctx, 21, title => { opened.push(title); return false; });
+    assert.deepEqual(opened, ["Wick Housing"]);
+  }
+});
+
+test("only selecting an actual shelter part replaces the open recipe in a running trace", async () => {
+  const r = rig(["Fire", "house", "housing", "Pine Wall", "clear recipe", "water"]);
+  await r.until(() => r.calls.length >= 6);
+  const pages = (i: number) => r.calls[i].messages.map(m => m.content).join("\n").match(/Your open recipe: .+\./g) ?? [];
+  for (const i of [2, 3]) {
+    assert.match(r.world(i), /Shelter parts: .*Pine Wall/);
+    assert.doesNotMatch(r.world(i), /Horse|Wick Housing/);
+    assert.deepEqual(pages(i), ["Your open recipe: Fire."]);
+  }
+  assert.deepEqual(pages(4), ["Your open recipe: Pine Wall."]);
+  assert.deepEqual(pages(5), []);
+});
