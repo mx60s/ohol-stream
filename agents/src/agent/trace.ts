@@ -72,8 +72,8 @@ export interface ToolOptions {
 }
 
 /**
- * The tool list (docs/trace-format.md section 2): 14 tools for an adult. jump is listed under 3 and whenever carried,
- * pick_up_baby only from age 10, think only from age 3 and with thinking turns on (a younger child is refused it).
+ * An adult has up to 15 tools (docs/trace-format.md section 2). Babies and carried players also see jump.
+ * use_on_person starts at 3, as does think when enabled. pick_up_baby starts at 10.
  * The order is fixed: the list sits in the system block, and a change invalidates the server's prefix cache.
  */
 export function traceTools(o: ToolOptions): ToolDef[] {
@@ -105,6 +105,9 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     tool("eat", "Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that.", { target: str }),
     tool("give", "Give what you hold to another person, by name or flower. A starving baby is fed. Anything else is set down beside them to pick up.", { person: str }, ["person"]),
   );
+  if (o.age >= 3) out.push(tool("use_on_person",
+    "Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. Feed someone who is hungry, dress a small child, or treat a wound. Food does not heal wounds.",
+    { person: str }, ["person"]));
   if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up and carry a baby or small child by name or flower. For your own baby in view, you can use "my baby".', { person: str }, ["person"]));
   out.push(
     tool("say", `Say these words aloud. People within ${SPEECH_RADIUS_TILES} tiles hear you.`, { text: str }, ["text"]),
@@ -473,7 +476,7 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
   // A shortened name can select a different tile, person or recipe. Speech can also write on a held item.
   // Check only fields this tool consumes. The game's separate age-based speech limit still runs as usual.
   const field = n === "say" ? "text" : n === "recall" ? "topic" :
-    n === "give" || n === "pick_up_baby" ? "person" :
+    n === "give" || n === "use_on_person" || n === "pick_up_baby" ? "person" :
     ["go", "use", "drop", "eat"].includes(n) ? "target" : null;
   if (field) {
     const text = cleanText(a[field], Infinity);
@@ -529,6 +532,7 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
       }
       return { action: out };
     case "give":
+    case "use_on_person":
     case "pick_up_baby": {
       const who = name60(a.person);
       return who ? { action: { type: n, who } } : { error: `${n} needs a person, by name or flower` };

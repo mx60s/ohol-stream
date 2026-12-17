@@ -191,7 +191,9 @@ export function personText(c: ViewCtx, p: Player): string {
     bits.push(`carrying ${-p.held.id === me.id ? "you" : w.players.has(-p.held.id) ? shortRef(c, -p.held.id) : "a baby"}`);
   } else if (p.held.id > 0) {
     const k = c.gd.condition(p.held.id);
-    bits.push(k ? (k.kind === "wound" ? "wounded" : k.kind === "sickness" ? "sick" : `holding ${withArticle(c.gd.name(p.held.id))}`) : `holding ${withArticle(c.gd.describeStack(p.held))}`);
+    if (k?.kind === "wound") bits.push(`wounded (${c.gd.name(p.held.id)})`);
+    else if (k?.kind === "sickness") bits.push(`sick (${c.gd.name(p.held.id)})`);
+    else bits.push(`holding ${withArticle(k ? c.gd.name(p.held.id) : c.gd.describeStack(p.held))}`);
   }
   if (p.dying && !c.gd.condition(p.held.id)) bits.push("dying");
   // a baby's food: hungry when its own client says so (or, for her own baby, when her estimate has run out)

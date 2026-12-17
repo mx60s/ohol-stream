@@ -40,7 +40,7 @@ Over many years, you'll begin to forget things. If something can be useful for y
 ## 2. Tool list
 
 Qwen's own chat template adds the tool block to the end of the system prompt. The framing sentences belong to the
-template; the tool names and descriptions are ours. An adult can see up to 14 tools. Things are named, so most calls need
+template; the tool names and descriptions are ours. An adult can see up to 15 tools. Things are named, so most calls need
 no coordinates.
 
 | tool | arguments | description |
@@ -55,14 +55,25 @@ no coordinates.
 | `drop` | `target`, or `x`, `y` (all optional) | Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it. |
 | `eat` | `target` (optional) | Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that. |
 | `give` | `person` | Give what you hold to another person, by name or flower. A starving baby is fed. Anything else is set down beside them to pick up. |
+| `use_on_person` | `person` | Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. Feed someone who is hungry, dress a small child, or treat a wound. Food does not heal wounds. |
 | `pick_up_baby` | `person` | Pick up and carry a baby or small child by name or flower. For your own baby in view, you can use "my baby". |
 | `say` | `text` | Say these words aloud. People within 16 tiles hear you. |
 | `emote` | `name` | Show a face or gesture to people near you: happy, mad, angry, sad, devious, joy, blush, hubba, ill, yoohoo, hmph, love, oreally, shock, point, wait, wave, here, upyours. |
 | `wait` | `turns` | Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer. |
 
 A baby under three and anyone still being carried can use `jump` ("Wriggle out of the arms of the person carrying you.").
-The game offers `pick_up_baby` from age 10 and `think` from age three when thinking turns are enabled.
+The game offers `use_on_person` from age three and `pick_up_baby` from age 10. With thinking turns enabled,
+`think` is available from age three.
 The number of turns in the `think` description is `THINK_TURNS`. The distance in `say` is the server's speech radius.
+
+**Helping someone.** With food in hand, `use_on_person {"person":"Mary"}` feeds Mary directly if she is hungry.
+With the same food, `give {"person":"Mary"}` normally leaves it beside her. Both actions can feed a starving baby.
+The player walks to the named person, then checks that the person is still within reach and on the ground.
+
+The world shows the specific wound or sickness beside the person's name. For example, using a sterile wool pad
+on Allie's bite can return “ALLIE's Bite Wound changed to Clean Bite Wound”. Allie still needs care. Treatment can
+also use bare hands. Pulling an arrow out leaves an Embedded Arrowhead Wound. The result describes the observed
+change without suggesting the next move.
 
 **Waiting.** With `TRACE_REPEAT_GUARD=1`, players aged three or older may choose `wait` up to five times in any
 12 accepted choices. The harness checks the previous 11 choices before offering the next one. A four-turn wait counts
@@ -285,8 +296,7 @@ The flower rule. look shows each stranger's flower, and the tools say "by name o
 - forage and eat are one tool, eat. It eats what she holds, or picks and eats food nearby.
 - swap is part of drop. Dropping onto a tile that holds a small thing swaps with it.
 - take_out is part of use. Empty hands on a container take the top item.
-- feed is part of give. Giving food to a starving baby feeds it. This loses one thing: feeding a hungry adult
-  directly. The food is set beside them instead.
+- `use_on_person` handles direct feeding. `give` still feeds a starving baby.
 - forget is gone. With more room for memories and near-repeats replaced automatically, there is little reason to
   delete one.
 - search is part of recall. Recalling a thing gives how it is made, her notes on it and where she has seen the parts.
@@ -383,8 +393,8 @@ When the server reports her name, the trace tells her once and replaces the nami
 memory. Anything she wrote with `remember` is still her own.
 
 Her own child can be named as the look calls her: "your baby", "my baby", "baby", "my daughter", "my son", "my child"
-work in pick_up_baby, give, go and drop. Her own child in view comes first; "baby" with none of her own in view is the
-one baby in view. If several fit, none is chosen and the result says which there are:
+work in pick_up_baby, give, use_on_person, go and drop. Her own child in view comes first. If none of her own
+are in view, "baby" selects the only baby in view. If several fit, the result lists them and asks which one:
 `Nothing happened: "your baby" fits more than one person: ELIRA, your baby boy with the blue iris; say which.`
 
 The harness never guesses. A person is found as on the page (`PERSON_NAMES`), with one addition: a name given without
@@ -712,9 +722,9 @@ The whole conversation is saved with the life each turn. A cut is one array spli
 
 ## Talking to the model
 
-We serve Qwen3-32B with vLLM 0.34.0. What follows was read in the v0.34.0 source. The grammar below, exactly as the
-agents send it with all 14 tools, was compiled with xgrammar 0.2.8 (the version vLLM 0.34.0 pins) and the Qwen3-32B
-tokenizer and tried on sample replies: a call alone, a thought and a call, and every agent turn of the scripted life as
+We serve Qwen3-32B with vLLM 0.34.0. What follows was read in the v0.34.0 source. The original grammar below,
+with the 14 tools available before `use_on_person`, was compiled with xgrammar 0.2.8 (the version vLLM 0.34.0 pins)
+and the Qwen3-32B tokenizer and tried on sample replies: a call alone, a thought and a call, and every agent turn of the scripted life as
 we send it back are accepted; a thought with no call, two calls, text after the call, an unknown tool, a missing
 required argument, a wrong type and the page's JSON are rejected. None of it has yet been run against a live server.
 A pod on the older driver route serves vLLM 0.32.0, which was not read: the launch's mode probe sends these requests
@@ -890,7 +900,7 @@ launch's mode probe does not cover this route.
 
 - The distress monitor and `pilot-report.ts` read page replies and cannot read trace replies; the monitor's reply
   checks and the report's action counts are wrong or empty for a trace run. The per-life activity counts for forages
-  and feeds stay 0, because `eat` and `give` do not carry the page's action names.
+  and feeds stay 0, because `eat`, `give` and `use_on_person` do not carry the page's action names.
 - `llm.jsonl` grows by about 0.7 GB an hour with 24 agents, because every decision line carries the whole conversation,
   the tools and the grammar. A compact form would store the conversation once per window (at the opening and after
   each cut) and on other lines only the two new messages and a reference to the line before, with the tools and

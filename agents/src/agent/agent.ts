@@ -77,8 +77,9 @@ export const TRACE_NUDGE_MIN_TURNS = 10;
 export const RECALL_POINTER_EVERY = 5;
 /** Persist a completed look until the next decision, which may be many rounds later for infants. */
 const TRACE_PENDING_LOOK = "You looked around.";
-/** steps whose try-that-did-nothing others nearby see (go, say, search, wait, remember and the craft macro are not) */
-const TRACE_PHYSICAL = new Set(["go", "use", "drop", "give", "pick_up_baby", "eat", "jump"]);
+/** Trace actions whose outcome can depend on changes to the physical world. */
+const TRACE_PHYSICAL = new Set(["go", "use", "drop", "give", "use_on_person", "pick_up_baby", "eat", "jump"]);
+/** Unsuccessful attempts visible to others nearby. */
 const RELAYED_TRIES = new Set(["use", "pick_up", "drop", "swap", "take_out", "give", "feed", "use_on_person"]);
 
 /** Collects who heard each spoken line (see Population). */
@@ -2507,8 +2508,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     const who = a.who ?? (a.type === "go" && !tile ? q : undefined);
     const id = who ? this.targetPerson({ ...a, who }, false, 0, 0) : null;
     const p = typeof id === "number" ? w.players.get(id) : undefined;
+    // A helper can retry after another player cleans a wound, even when nobody moved.
+    const personState = p ? [
+      p.id, w.posOf(p), w.carrierOf(p)?.id ?? null, toolStage(w.currentAge(p)),
+      ...(a.type === "use_on_person" ? [p.held.id, !!p.dying] : []),
+    ] : null;
     return JSON.stringify([stateSig(w, { type: a.type }, tile), w.carrierOf(me)?.id ?? null,
-      a.type === "eat" && w.food >= w.foodCapacity, p ? [p.id, w.posOf(p), w.carrierOf(p)?.id ?? null, toolStage(w.currentAge(p))] : null]);
+      a.type === "eat" && w.food >= w.foodCapacity, personState]);
   }
 
   /** what recall draws on */

@@ -1244,7 +1244,7 @@ export class Body {
     return "";
   }
 
-  /** Use held item on another person: feed them food, clothe a baby, heal a wound. */
+  /** Use an item or bare hands to feed, dress or treat another player. */
   async useOnPerson(id: number): Promise<string> {
     // server.cpp UBABY/SELF: holding a baby, the action isn't let through (targetPlayer stays NULL)
     if ((this.world.self?.held.id ?? 0) < 0 && this.resultHints && this.world.self!.held.id === -id) {
@@ -1262,12 +1262,35 @@ export class Body {
     const n = await this.nearPlayer(id);
     if (typeof n === "string") return n;
     const heldId = this.world.self?.held.id ?? 0;
-    const r = await this.act(`UBABY ${n.p[0]} ${n.p[1]} -1 ${id}`, n.p[0], n.p[1]);
+    // Resolve the same person again after walking and entering the action window.
+    // A moving patient may have left. Never fall back to a nearby bystander.
+    await this.actionWindow();
+    const target = this.world.players.get(id);
+    if (!target || target.id === this.world.selfId || this.world.carrierOf(target))
+      return `couldn't reach ${this.person(id)}: they must be another person on the ground`;
+    const [x, y] = this.world.posOf(target);
+    const self = this.world.self;
+    if (!self) return "couldn't reach them: no longer in the world";
+    const [sx, sy] = this.world.posOf(self);
+    if (Math.abs(x - sx) + Math.abs(y - sy) > 1) return `couldn't reach ${this.person(id)}: they moved away`;
+    if (self.held.id !== heldId || this.conditionBlock()) return "nothing happened (your hands changed)";
+    const injury = target.held.id;
+    const treatingWound = this.gd.condition(injury)?.kind === "wound" && !this.gd.isFood(heldId);
+    const r = await this.actNow(`UBABY ${x} ${y} -1 ${id}`, x, y);
+    // A multi-use treatment can change the patient without changing our item.
+    // Report only observed changes. A cleaned wound may still require treatment.
+    const after = this.world.players.get(id);
+    if (treatingWound && after && after.held.id !== injury) {
+      const condition = this.gd.condition(after.held.id);
+      if (condition?.kind === "wound")
+        return `${this.person(id)}'s ${this.gd.name(injury)} changed to ${this.gd.name(after.held.id)}`;
+      if (!after.dying && !condition) return `${this.person(id)} no longer has a ${this.gd.name(injury)}`;
+    }
     if (r.heldBefore !== r.heldAfter) return `gave/used ${r.heldBefore} on ${this.person(id)}; now holding ${r.heldAfter}`;
-    this.noteNoop({ kind: "feed", x: n.p[0], y: n.p[1], held: heldId, target: 0, person: id });
+    this.noteNoop({ kind: "feed", x, y, held: heldId, target: injury, person: id });
+    if (treatingWound) return `nothing happened (no change observed in ${this.person(id)}'s ${this.gd.name(injury)})`;
     // server.cpp: a baby under 3 (defaultActionAge) refuses food above babyFeedingLevel (2); the client shows the refusal
-    const o = this.world.players.get(id);
-    if (o && heldId > 0 && this.gd.isFood(heldId) && this.world.currentAge(o) < 3) return `${this.person(id)} refused the ${this.gd.name(heldId)}: a baby under 3 only takes food when starving (2 food or less); a woman aged 14-40 nurses a baby by holding it`;
+    if (after && heldId > 0 && this.gd.isFood(heldId) && this.world.currentAge(after) < 3) return `${this.person(id)} refused the ${this.gd.name(heldId)}: a baby under 3 only takes food when starving (2 food or less); a woman aged 14-40 nurses a baby by holding it`;
     if (heldId === 0) return `used bare hands on ${this.person(id)}: nothing happened (you're holding nothing)`;
     // server.cpp UBABY: on another person a held item can heal a wound, feed or clothe; nothing else
     const kind = heldId > 0 && !this.gd.isFood(heldId) && this.gd.objects.get(heldId)?.clothing === "n" ? ` (${withArticle(this.gd.name(heldId))} is not food or clothing, so it can't be fed to or put on ${this.person(id)})` : "";

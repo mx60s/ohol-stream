@@ -252,11 +252,12 @@ test("TRACE_FORMAT=1 (the pilot's files as they are): the mode probe sends trace
     const [first, second, think] = fake.bodies;
     for (const b of [first, second]) {
       assert.deepEqual([b.tool_choice, b.parallel_tool_calls, b.response_format.type, b.chat_template_kwargs.enable_thinking, b.max_tokens], ["none", false, "structural_tag", false, 400]);
-      assert.equal(b.tools.length, 14);
+      assert.equal(b.tools.length, 15);
+      assert.ok(b.tools.some((t: { function: { name: string } }) => t.function.name === "use_on_person"));
       assert.match(b.messages[0].content, /^You are a person in a world\./);
     }
     assert.deepEqual(first.messages.map((m: { role: string }) => m.role), ["system", "user"]);
-    assert.match(first.messages[1].content, /\n\nHands: empty\. Food: 9 of 20\. Heat: [a-z ]+\.$/);
+    assert.match(first.messages[1].content, /\n\nHands: empty\. Food: 9 of 20\. Weather: [a-z ]+\.$/);
     assert.deepEqual(second.messages.map((m: { role: string }) => m.role), ["system", "user", "assistant", "user"]);
     assert.match(second.messages[2].content, /<tool_call>\n\{"name": "use", "arguments": \{"target": "Stone"\}\}\n<\/tool_call>$/);
     assert.match(second.messages[3].content, /^<tool_response>\n[\s\S]*\n<\/tool_response>$/);

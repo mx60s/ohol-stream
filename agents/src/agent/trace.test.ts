@@ -23,7 +23,7 @@ import { call, sleep, traceCfg, traceRig, type TraceRig } from "./trace-rig.ts";
 const gd = new GameData();
 const doc = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../docs/trace-format.md"), "utf8");
 const names = (age: number, thinkTurns: number | null = 6) => traceTools({ age, thinkTurns }).map((t) => t.function.name);
-const ADULT = ["look", "recall", "remember", "set_goal", "think", "go", "use", "drop", "eat", "give", "pick_up_baby", "say", "emote", "wait"];
+const ADULT = ["look", "recall", "remember", "set_goal", "think", "go", "use", "drop", "eat", "give", "use_on_person", "pick_up_baby", "say", "emote", "wait"];
 
 // --- the fixed text
 
@@ -43,8 +43,8 @@ test("the system prompt and the tool descriptions are the written spec's, word f
   assert.match(tools.find((t) => t.function.name === "say")!.function.description, /within 16 tiles/);
 });
 
-test("14 tools for an adult; jump when carried or under 3, pick_up_baby from 10, think from 3 and only with thinking turns on", () => {
-  assert.equal(names(23).length, 14);
+test("adult tool menu, age gates and optional thinking turns", () => {
+  assert.equal(names(23).length, 15);
   assert.deepEqual(names(1), ["look", "recall", "remember", "set_goal", "go", "use", "drop", "eat", "give", "say", "emote", "wait", "jump"]);
   assert.deepEqual(names(5), ADULT.filter((n) => n !== "pick_up_baby"));
   assert.deepEqual(names(10), ADULT);
@@ -70,7 +70,7 @@ test("the request: tools, tool_choice none, one call, and a structural tag that 
   assert.equal((req.response_format as any).type, "structural_tag");
   assert.deepEqual(f.elements[0], { type: "regex", pattern: "([^<\\n]{1,300}\\n)?" });
   const tags = f.elements[1];
-  assert.deepEqual([tags.type, tags.at_least_one, tags.stop_after_first, tags.tags.length], ["tags_with_separator", true, true, 14]);
+  assert.deepEqual([tags.type, tags.at_least_one, tags.stop_after_first, tags.tags.length], ["tags_with_separator", true, true, ADULT.length]);
   assert.equal(tags.tags[6].begin, '<tool_call>\n{"name": "use", "arguments": ');
   assert.equal(tags.tags[6].end, "}\n</tool_call>");
   assert.deepEqual(traceResponseFormat(tools), req.response_format);
@@ -522,7 +522,7 @@ test("a scripted life: the opening, each result, the closing line on every messa
     "",
     "Hands: empty. Food: 13 of 20. Weather: cold.",
   ].join("\n"));
-  assert.equal((first.opts.extra as any).tools.length, 14);
+  assert.equal((first.opts.extra as any).tools.length, ADULT.length);
   assert.equal((first.opts.extra as any).tool_choice, "none");
   // every world message ends with the line of hands, food and heat, and results are wrapped as tool responses
   for (let i = 0; i < R.calls.length; i++) assert.match(body(R, i), /(^|\n\n)Hands: .+\. Food: \d+ of \d+\. Weather: (?:comfortable|cold|cool|warm|hot)\.$/, `message ${i}`);
@@ -739,7 +739,7 @@ test("think: the thinking call continues the conversation, and its conclusion is
   assert.match(tm[5].content, /^<tool_response>\nYou are thinking\. Your body stands still\.\n\nYou have saved nothing yet\.[\s\S]*Your goal: Find food\.\n\nYou are at \(0, 0\) on grassland\.[\s\S]*\n\nHands: empty\. Food: 13 of 20\. Weather: cold\.\n\nWhat matters most to you now[\s\S]*"goal":"[^"]+"\}\n<\/tool_response>$/);
   const o = R.thinkCalls[0].opts;
   assert.deepEqual([o.maxTokens, o.stream, o.isolated], [1900, true, true]);
-  assert.deepEqual([(o.extra as any).chat_template_kwargs, (o.extra as any).tool_choice, (o.extra as any).tools.length, (o.extra as any).response_format], [{ enable_thinking: true }, "none", 14, undefined]);
+  assert.deepEqual([(o.extra as any).chat_template_kwargs, (o.extra as any).tool_choice, (o.extra as any).tools.length, (o.extra as any).response_format], [{ enable_thinking: true }, "none", ADULT.length, undefined]);
   // she stood still for THINK_TURNS rounds; the conclusion is the result of the think call, and the message is not kept
   assert.equal(R.calls[2].turn - R.calls[1].turn, 6);
   assert.equal(body(R, 2), "You thought for 6 turns. Water first, then the hatchet. Your goal is now: Make a Stone Hatchet near the pond.\n\nHands: empty. Food: 13 of 20. Weather: cold.");
@@ -925,7 +925,7 @@ test("on the wire: the client sends the tools and the grammar, and reads a call 
       const r = await llm.chat(messages, traceCallOptions({ llmReplyMaxTokens: 400, llmReasoningStyle: "vllm", traceToolChoice: toolChoice, traceThought: "text" }, tools));
       const body = fake.bodies.at(-1);
       assert.deepEqual([body.tool_choice, body.parallel_tool_calls, body.max_tokens, body.chat_template_kwargs, body.response_format.type], [toolChoice, false, 400, { enable_thinking: false }, "structural_tag"]);
-      assert.equal(body.tools.length, 14);
+      assert.equal(body.tools.length, ADULT.length);
       assert.deepEqual(body.messages, messages.map((m) => ({ role: m.role, content: m.content })));
       assert.equal(Array.isArray(r.toolCalls), toolChoice === "auto");
       const p = parseTraceReply(r.text, r.toolCalls);
@@ -966,7 +966,7 @@ test("TRACE_WIRE=native: native tool messages with stable ids and cache breakpoi
   assert.ok(!R.calls.at(-1)!.messages.some((m) => /good progress|only by calling/.test(m.content)));
   const retried = R.lines.find((l) => l.noCallRetry)!;
   assert.deepEqual([retried.firstReply, retried.canonicalReply], ["I have made good progress so far.", '<tool_call>\n{"name": "look", "arguments": {}}\n</tool_call>']);
-  // the request: the same 14 tools as native definitions, one call, no grammar, no vLLM fields
+  // the request: the same 15 tools as native definitions, one call, no grammar, no vLLM fields
   assert.deepEqual([(o0.extra as any).tool_choice, (o0.extra as any).parallel_tool_calls, (o0.extra as any).response_format, (o0.extra as any).chat_template_kwargs], ["auto", false, undefined, undefined]);
   assert.deepEqual((o0.extra as any).tools, traceTools({ age: 23, thinkTurns: 6 }));
   assert.deepEqual([o0.json, o0.noFallback, o0.maxTokens], [false, true, 400]);
