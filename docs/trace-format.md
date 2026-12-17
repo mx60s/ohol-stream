@@ -587,6 +587,16 @@ from the next request, including opening snapshots after a cut. The stored conve
 ordinary sightings stay intact. Category searches such as clothing still return examples as
 part of the requested answer. They leave the open page alone.
 
+When a short item lookup misses, the book can suggest up to four reachable titles.
+It checks spelling, alternate words, and products of the named process. For example,
+`cooked egg` can suggest Cooked Omelette, and `clay pot` can suggest Clay Bowl or
+Clay Crock. A single word such as `cooking` that would otherwise select a long
+partial match also gets a choice when multiple craftable titles fit. A player can
+still open the long page by asking for its full title. Suggestions leave the open
+recipe and the lookup history unchanged. They appear only in the reply to that
+search. Person and place recall, notes and the original client search still work
+as before.
+
 With `TRACE_DECAY_INFO=1`, a specific recipe lookup includes one line of approximate lifetimes
 from creation. The page lists dependencies. Printed order does not account for decay, travel
 or the quantities consumed. The one-time lifetime list in recipe-only mode can use up to 240

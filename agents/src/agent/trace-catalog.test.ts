@@ -72,6 +72,48 @@ test("loose recipe searches offer real catalog names without steps, directions o
   }
 });
 
+test("broad activities, containers and misspellings offer craftable titles without opening a page", () => {
+  const c = context();
+  function titles(query: string) {
+    const shown = recallTopic(query, c, 21, title => assert.fail(`${query} opened ${title}`));
+    assert.doesNotMatch(shown, /Your open recipe|How it is made|Where you have seen|^- .+ on .+:/m);
+    // Count complete catalog titles only, so a single long title cannot match multiple short ones.
+    const options = new Set(shown.split(/[:,.\n]/).map(s => s.trim()).filter(name => gd.idByName(name) != null));
+    assert.ok(options.size, shown);
+    for (const title of options) {
+      const exact = search(gd, title);
+      assert.ok(exact.kind === "steps" && exact.steps.length && exact.goals.every(id => gd.name(id) === title), title);
+    }
+    return [...options];
+  }
+  for (const q of ["cook", "cooking"]) {
+    const choices = titles(q);
+    assert.ok(choices.filter(title => /^Cooked /.test(title)).length >= 2, choices.join(", "));
+  }
+  const pots = titles("pot");
+  assert.ok(pots.some(t => /\bBowl\b/.test(t)), pots.join(", "));
+  assert.ok(pots.some(t => /\bCrock\b/.test(t)), pots.join(", "));
+  assert.ok(titles("kindlng").includes("Kindling"));
+  for (const q of ["farm", "farming", "agriculture"]) {
+    assert.ok(titles(q).some(t => /\b(?:Tilled|Planted|Sprouts)\b/.test(t)), q);
+  }
+  assert.ok(titles("wheat farm").some(t => /\bPlanted Wheat\b/.test(t)));
+});
+
+test("full names still select their page and legacy searches retain the original partial hits", () => {
+  const c = context();
+  function selected(query: string, recipeOnly: boolean) {
+    const names: string[] = [];
+    recallTopic(query, { ...c, traceRecipeOnly: recipeOnly }, 21, title => { names.push(title); return false; });
+    return names;
+  }
+  for (const title of ["Cooking Turkey Broth", "Copper Pot", "Kindling", "Clay Bowl"]) {
+    assert.deepEqual(selected(title, true), [title]);
+  }
+  assert.deepEqual(selected("cooking", false), ["Cooking Turkey Broth"]);
+  assert.deepEqual(selected("pot", false), ["Copper Pot"]);
+});
+
 test("a loose search leaves the book closed or keeps the same page until explicit selection or close", async () => {
   const r = rig(["cooked eggs", "Fire", "clay pot", "cooked egg", "Cooked Omelette", "clear recipe", "water"]);
   await r.until(() => r.calls.length >= 7);
