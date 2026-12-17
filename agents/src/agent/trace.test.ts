@@ -1197,7 +1197,8 @@ test("review wordings: who was picked up, kinds of thing, names ending in a brac
     return noticesDue(c, emptyMemory(), { newLife: false, alerts: [], heard: [], foreign: () => false, assignedSurnames: false }).notices.map((n) => n.key);
   };
   assert.deepEqual(due("Snowball"), []);
-  assert.deepEqual(due("Knife"), ["weapon"]);
+  // The item-specific animal use precedes the shared rule for attacks on people.
+  assert.deepEqual(due("Knife"), [`weapon:${gd.idByName("Knife")}`, "weapon"]);
 });
 
 test("Now in view stays short: kinds she has not been told of, a few of them, and her own things when she comes back to them", async () => {
