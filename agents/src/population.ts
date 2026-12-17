@@ -30,6 +30,7 @@ import type { LeadershipResponse, MapCellTuple, MapResponse, MinimapResponse, Pl
 import { buildLeadership } from "./leadership.ts";
 import { GraveBook, type Player, type TriedNothing, type World } from "./game/world.ts";
 import { LoginScheduler, type AdmissionState, type LoginDeps } from "./logins.ts";
+import { givenNotice } from "./agent/salience.ts";
 import { LANGUAGES_MIN_PLAYERS } from "./agent/observe.ts";
 import { FileClockPort, TurnCoordinator, type ClockPort, type TurnClockOptions } from "./turnclock.ts";
 import { LiveTesterGoals, taskFor } from "./agent/tester.ts";
@@ -576,7 +577,10 @@ export class Population implements SpeechSink {
         if (!to || !me) return;
         // as the receiver knows the giver (a stranger by description)
         const who = to.personRef(me.id);
-        to.noteSalient({ reason: givenNotice(who, item, at), urgent: false, t: Date.now() });
+        const w = to.world;
+        const here = w?.self && w.posOf(w.self);
+        const beside = !!here && Math.max(Math.abs(at[0] - here[0]), Math.abs(at[1] - here[1])) <= 1;
+        to.noteSalient({ reason: givenNotice(who, item, at, beside), urgent: false, t: Date.now() });
       },
     };
     // the civ mean of a newborn's genome: our living adults, ages from the game
@@ -2262,9 +2266,4 @@ export function readTurnState(logDir: string): SavedTurnState | null {
   }
 }
 
-/** the receiver's notice of a give: "LIRA put a Stone down next to you at (3, 4)"; a baby already described (PERSON_NAMES:
- * "the baby girl with the red rose") takes no second article */
-export function givenNotice(who: string, item: string, at: [number, number]): string {
-  const thing = /^(a|an|the) /.test(item) ? item : `${/^[AEIOU]/i.test(item) ? "an" : "a"} ${item}`;
-  return `${who} put ${thing} down next to you at (${at[0]}, ${at[1]})`;
-}
+export { givenNotice };

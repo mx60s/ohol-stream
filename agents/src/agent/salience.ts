@@ -7,6 +7,16 @@ import type { World, Player, Heard } from "../game/world.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
 import { ANIMAL_JUMP_TILES } from "../game/body.ts";
 
+/** Only a confirmed give has a recipient. Report where it landed, since
+ * the item can move again before they get a turn. A child is set down. */
+export function givenNotice(who: string, item: string, at: [number, number], beside = true): string {
+  const thing = /^(a|an|the|your) |^someone$/.test(item) ? item : withArticle(item);
+  const where = (beside ? " beside you" : "") + ` at (${at[0]}, ${at[1]})`;
+  if (/^(?:(?:a|an|the|your) )?(?:baby|boy|girl|child)\b|^someone$/.test(item))
+    return `${who} put ${thing} down${where}`;
+  return `${who} gave you ${thing}. It was set down${where}`;
+}
+
 export interface Salient {
   reason: string;
   /** urgent = worth abandoning a walk/craft for */

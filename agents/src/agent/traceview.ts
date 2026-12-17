@@ -11,7 +11,7 @@ import { BIOMES, conditionLine, thingName, THINKING_MARK, timedDecay } from "./o
 import { heatWord, personAge } from "./compact.ts";
 import { sexWord, type PeopleView } from "./people.ts";
 import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses } from "./babycare.ts";
-import { isHungryBabyCry } from "./salience.ts";
+import { givenNotice, isHungryBabyCry } from "./salience.ts";
 import { gameSecondsFor, turnsFor, turnsTextWall, type TurnClock } from "./turns.ts";
 import { MAX_PEOPLE, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
@@ -737,7 +737,23 @@ export function meanwhileText(c: ViewCtx, m: MeanwhileInput): string | null {
     if (aboutMine || e.kind === "war") seen.push(e);
     else if (m.othersActions && actor != null) latest.set(actor, e);
   }
-  for (const e of [...seen, ...latest.values()].sort((a, b) => a.t - b.t)) out.push(seenClause(c, e));
+  // A give can also arrive as an ordinary visible drop. Replace just
+  // that observation when giver, item and landed tile all agree. The
+  // matching alert below is then removed by the usual de-duplication.
+  for (const e of [...seen, ...latest.values()].sort((a, b) => a.t - b.t)) {
+    const drop = e.kind === "did" && e.people[0] && m.alerts.length
+      ? /^\{0\} put down (.+) at \((-?\d+), (-?\d+)\)$/.exec(e.text) : null;
+    if (drop) {
+      const who = c.pv.ref(e.people[0].id);
+      const at: Pos = [Number(drop[2]), Number(drop[3])];
+      const gift = [true, false].map(near => givenNotice(who, drop[1], at, near)).find(s => m.alerts.includes(s));
+      if (gift) {
+        out.push(alertText(c, gift));
+        continue;
+      }
+    }
+    out.push(seenClause(c, e));
+  }
   out.push(...deaths);
   for (const a of new Set(m.alerts)) {
     if (SPEECH_REASON.test(a) || m.skip?.test(a)) continue;

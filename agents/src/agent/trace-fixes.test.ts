@@ -1217,3 +1217,25 @@ test("manual meals let a starving player choose a different action, then eat on 
   assert.ok(R.game.food > 2);
   assert.equal(R.events.filter(e => e.data?.reflex).length, 0);
 });
+
+test("the receiver sees one explicit gift, with the original location even if someone moved", () => {
+  const R = lena([]), c = ctx(R);
+  const giver = c.pv.ref(2);
+  const place = (x: number, id = 2): SeenEvent => ({
+    t: 0, kind: "did", text: `{0} put down a Cold Goose Egg at (${x}, 0)`, people: [{ id }],
+  });
+  const gift = `${giver} gave you a Cold Goose Egg. It was set down beside you at (-1, 0)`;
+  const render = (seen: SeenEvent[], alerts: string[]) => meanwhileText(c, { heard: [], seen, alerts, othersActions: true })!;
+  const message = render([], [gift]);
+  assert.match(message, /gave you a Cold Goose Egg\. It was set down beside you at \(-1, 0\)\.$/);
+  assert.equal(render([place(-1)], [gift]), message);
+  assert.doesNotMatch(render([place(-1)], []), /gave you/);
+  for (const different of [place(1), place(-1, 3), { ...place(-1), text: "{0} put down a Basket at (-1, 0)" }]) {
+    assert.match(render([different], [gift]), /put down/);
+  }
+  const far = gift.replace(" beside you", "").replace("(-1,", "(-9,");
+  assert.equal(render([place(-9)], [far]), render([], [far]));
+  assert.doesNotMatch(render([place(-9)], [far]), /set down beside you/);
+  const take: SeenEvent = { t: 1, kind: "did", text: "{0} picked up a Cold Goose Egg at (-1, 0)", people: [{ id: 3 }] };
+  assert.match(render([place(-1), take], [gift]), /gave you .*picked up/);
+});

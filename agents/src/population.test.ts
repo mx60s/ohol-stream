@@ -470,8 +470,10 @@ test("personality: agents, players and the run carry the family's descriptor whe
 
 test("a give's notice to the receiver: one article, also for a baby already described (PERSON_NAMES)", async () => {
   const { givenNotice } = await import("./population.ts");
-  assert.equal(givenNotice("LIRA", "Stone", [3, 4]), "LIRA put a Stone down next to you at (3, 4)");
-  assert.equal(givenNotice("LIRA", "Apple", [3, 4]), "LIRA put an Apple down next to you at (3, 4)");
-  assert.equal(givenNotice("#8 LIRA", "baby #13 MIRA", [3, 4]), "#8 LIRA put a baby #13 MIRA down next to you at (3, 4)");
-  assert.equal(givenNotice("LIRA", "the baby girl with the orange milkweed", [3, 4]), "LIRA put the baby girl with the orange milkweed down next to you at (3, 4)");
+  assert.equal(givenNotice("LIRA", "Cold Goose Egg", [-508, 272], false),
+    "LIRA gave you a Cold Goose Egg. It was set down at (-508, 272)");
+  assert.equal(givenNotice("LIRA", "Stone", [3, 4]), "LIRA gave you a Stone. It was set down beside you at (3, 4)");
+  assert.equal(givenNotice("LIRA", "Apple", [3, 4]), "LIRA gave you an Apple. It was set down beside you at (3, 4)");
+  assert.equal(givenNotice("#8 LIRA", "baby #13 MIRA", [3, 4]), "#8 LIRA put a baby #13 MIRA down beside you at (3, 4)");
+  assert.equal(givenNotice("LIRA", "the baby girl with the orange milkweed", [3, 4]), "LIRA put the baby girl with the orange milkweed down beside you at (3, 4)");
 });
