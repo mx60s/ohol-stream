@@ -98,7 +98,7 @@ test("required thoughts ask for one short, complete sentence in the game and its
 
 You hold one thing at a time. The world goes on far past what you can see; walking there reveals it. Everything else about this world is yours to discover.
 
-Each turn you take one action by calling one tool. Before the call, write your thought in one short, complete sentence. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the heat.
+Each turn you take one action by calling one tool. Before the call, write your thought in one short, complete sentence. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the local weather.
 
 Call look to see everything around you again. look and recall each take your turn.
 
@@ -486,7 +486,7 @@ test("trace repeat guard suppresses the fourth and fifth look before dispatch an
   for (const i of [4, 5]) {
     const wire = R.world(i);
     assert.ok(wire.startsWith(`<tool_response>\n${TRACE_REPEAT_NOTICE}`));
-    assert.match(wire, /Hands: empty\. Food: \d+ of \d+\. Heat: .*\n<\/tool_response>$/);
+    assert.match(wire, /Hands: empty\. Food: \d+ of \d+\. Weather: .*\n<\/tool_response>$/);
     assert.doesNotMatch(wire, /You are at|People:|Stone|Thought \d/);
     assert.ok(R.calls[i].messages.at(-2)!.content?.includes(call("look", {}, `Thought ${i}.`)));
   }

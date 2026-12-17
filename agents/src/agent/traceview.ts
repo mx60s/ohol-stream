@@ -1,5 +1,5 @@
 // What the trace format's world messages say (TRACE_FORMAT=1; docs/trace-format.md): the look, the closing line
-// "Hands: ... Food: N of M. Heat: ...", what is new in view, what happened meanwhile, the results of actions as plain
+// "Hands: ... Food: N of M. Weather: ...", what is new in view, what happened meanwhile, the results of actions as plain
 // sentences, name targeting, what she has seen (for recall) and the notices told once. Pure functions over the
 // character's own World: nothing here knows more than her client was sent.
 
@@ -492,18 +492,18 @@ export function handsText(c: ViewCtx): string {
   return c.gd.describeStack(me.held);
 }
 
-/** Keep the five heat bands. The consequence is faster food loss, with no direct damage. */
-export function traceHeat(heat: number): string {
+/** Weather is the player’s local heat reading, including the effects of clothing and warmth. */
+export function traceWeather(heat: number): string {
   const band = heatWord(heat);
   if (band === "comfortable") return "comfortable.";
   const label = band === "very cold" ? "cold" : band === "cold" ? "cool" : band === "very hot" ? "hot" : "warm";
-  return `${label}. Food drains faster.`;
+  return `${label}.`;
 }
 
 /** The closing line of every world message: hands, food and heat as they are now. */
 export function statusLine(c: ViewCtx): string {
   const w = c.w;
-  return `Hands: ${handsText(c)}. Food: ${w.food} of ${w.foodCapacity}. Heat: ${traceHeat(w.heat)}`;
+  return `Hands: ${handsText(c)}. Food: ${w.food} of ${w.foodCapacity}. Weather: ${traceWeather(w.heat)}`;
 }
 
 /** Who she is, for the opening: "You are LENA KRETZSCHMER, 23, the first of the Kretzschmer family. You wear a purple lily in your hair." */

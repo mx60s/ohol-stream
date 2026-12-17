@@ -485,7 +485,7 @@ export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" 
   const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase, cfg.traceTimedCrafts, cfg.traceRecipeOnly, cfg.traceCommunity);
   const messages: ChatMessage[] = !cfg.traceStrictReply && sample?.[0]?.content === system ? sample : [
     { role: "system", content: system },
-    { role: "user", content: "You are a woman, 20.\nYou are at (0, 0) on grassland.\nPeople: nobody in view.\nClose by: Wild Gooseberry Bush 2 north.\nWater: none in view.\n\nHands: empty. Food: 6 of 20. Heat: comfortable." },
+    { role: "user", content: "You are a woman, 20.\nYou are at (0, 0) on grassland.\nPeople: nobody in view.\nClose by: Wild Gooseberry Bush 2 north.\nWater: none in view.\n\nHands: empty. Food: 6 of 20. Weather: comfortable." },
   ];
   const opts: ChatOptions = cfg.traceWire === "native" ? { maxTokens: cfg.llmReplyMaxTokens ?? 400, json: false, noFallback: true, extra: traceNativeRequest(tools) } : traceCallOptions(cfg, tools, cfg.traceStrictReply ? age : undefined);
   const names = tools.map((t) => t.function.name);

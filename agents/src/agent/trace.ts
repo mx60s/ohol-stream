@@ -20,7 +20,7 @@ export const TRACE_SYSTEM = `You are a person in a world. Everyone else is an in
 
 You hold one thing at a time. The world goes on far past what you can see; walking there reveals it. Everything else about this world is yours to discover.
 
-Each turn you take one action by calling one tool. You may write one short thought before the call. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the heat.
+Each turn you take one action by calling one tool. You may write one short thought before the call. After each action you are told what it did and anything else that happened around you, including anything new that has come into view, then what is in your hands, your food and the local weather.
 
 Call look to see everything around you again. look and recall each take your turn.
 
