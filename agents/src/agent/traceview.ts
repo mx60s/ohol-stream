@@ -1408,6 +1408,48 @@ function clothingExamples(gd: GameData, slots: string): string[] {
   return [...simplest.values()].sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name)).map((x) => x.name);
 }
 
+const catalogTerms = (name: string) => single(normFull(name)).split(" ").filter((w) => w && !["of", "with", "and", "the", "a", "an"].includes(w));
+
+/** A process can be a verb in the query and a participle in the catalog.
+ * Match only real titles or a named input to the corresponding transformation.
+ * Offer titles for confirmation. Never infer a new open page or a next move. */
+function processTitles(gd: GameData, words: string): string[] {
+  const parts = /^(?:how (?:can i |do i |to ))?([a-z]{3,}) (.+)$/.exec(words);
+  if (!parts) return [];
+  const stem = parts[1].replace(/ing$/, "").replace(/e$/, "");
+  if (stem.length < 3) return [];
+  const verb = stem + "ed";
+  const items = catalogTerms(parts[2]);
+  if (!items.length) return [];
+  const match = (name: string) => {
+    const terms = catalogTerms(name);
+    return items.every(term => terms.includes(term));
+  };
+  const titles = new Set<string>();
+  const sources = new Set<number>();
+  for (const o of gd.objects.values()) {
+    if (o.parent || o.person || gd.isPlaceholder(o.id) || !Number.isFinite(gd.depth(o.id))) continue;
+    const name = gd.name(o.id);
+    if (!match(name)) continue;
+    if (catalogTerms(name).includes(verb)) titles.add(name);
+    sources.add(o.id);
+  }
+  // A named input can include extra words absent from the finished item's
+  // title (e.g. a seed head). Do not combine matches across unrelated inputs.
+  if (!titles.size) for (const id of sources) {
+    for (const t of [...gd.usesAsActor(id), ...gd.usesAsTarget(id)]) {
+      if (t.actor < 0 || t.target <= 0 || t.lastUseActor || t.lastUseTarget || gd.transition(t.actor, t.target) !== t) continue;
+      for (const product of [t.newTarget, t.newActor]) {
+        if (product <= 0 || product === t.actor || product === t.target || gd.get(product)?.parent ||
+            gd.isPerson(product) || gd.isPlaceholder(product) || !Number.isFinite(gd.depth(product))) continue;
+        const name = gd.name(product);
+        if (catalogTerms(name).includes(verb)) titles.add(name);
+      }
+    }
+  }
+  return [...titles].sort();
+}
+
 /** Try the actual client search first. If it misses, require matching whole catalog words, in any order. */
 function recipeSearch(gd: GameData, topic: string, words: string): SearchResult {
   const direct = search(gd, topic);
@@ -1416,17 +1458,21 @@ function recipeSearch(gd: GameData, topic: string, words: string): SearchResult 
     const alias = search(gd, words);
     if (alias.kind !== "none") return alias;
   }
-  const terms = (name: string) => single(normFull(name)).split(" ").filter((w) => w && !["of", "with", "and", "the", "a", "an"].includes(w));
-  const requested = terms(words);
+  const requested = catalogTerms(words);
   if (!requested.length) return direct;
   const matches = new Map<string, number>();
   for (const o of gd.objects.values()) {
     if (o.parent || o.person || gd.isPlaceholder(o.id)) continue;
     const name = cleanName(o.name);
-    const parts = terms(name);
+    const parts = catalogTerms(name);
     if (requested.every((w) => parts.includes(w))) matches.set(name, parts.length);
   }
-  if (!matches.size) return direct;
+  if (!matches.size) {
+    const names = processTitles(gd, words);
+    if (!names.length) return direct;
+    return names.length <= 6 ? { kind: "several", query: topic, names }
+      : { kind: "tooMany", query: topic, names: names.slice(0, 6), count: names.length };
+  }
   const best = Math.min(...matches.values());
   const names = [...matches].filter(([, size]) => size === best).map(([name]) => name).sort();
   // A single generic word may fit only part of an unrelated item ("sparks" -> Spark Terminal).

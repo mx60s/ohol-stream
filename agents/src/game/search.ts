@@ -101,6 +101,21 @@ function fillLine(gd: GameData, path: Transition[]): string {
 
 type RecipeStep = { t: Transition; makes: number; fill?: Transition[] };
 
+function ordinaryProducer(gd: GameData, t: Transition, depth: number, mode: SearchMode): boolean {
+  if (t.actor < -1 || t.target === 0 || t.lastUseActor || t.lastUseTarget) return false;
+  if (t.actor > 0 && gd.depth(t.actor) >= depth) return false;
+  if ((t.target > 0 ? gd.depth(t.target) : 0) >= depth) return false;
+  if (isDummy(gd, t.actor) || isDummy(gd, t.target)) return false;
+  // Some hand-only effects share -1 with ground. A real ground use must
+  // actually leave a product on the tile.
+  return mode === "client" || t.target !== -1 || gd.groundUse(t.actor) === t;
+}
+
+function eatingByproduct(gd: GameData, t: Transition): boolean {
+  return t.actor > 0 && t.target === -1 && t.newTarget === 0 && t.newActor > 0 &&
+    t.newActor !== t.actor && gd.isFood(t.actor) && gd.transition(t.actor, -1) === t;
+}
+
 /**
  * Walk back from the goals: for each object on the frontier, the producing
  * transition with the lowest max(actor depth, target depth) whose
@@ -108,7 +123,8 @@ type RecipeStep = { t: Transition; makes: number; fill?: Transition[] };
  * skipping last-use and dummy variants; its actor and target join the next
  * frontier. Returns the chosen transitions with the object each one makes,
  * in walk order (goal first). The client mode keeps the original walk.
- * Agent mode may recover a missing step with a verified fill sequence.
+ * Agent mode can fill a missing step from a verified repeated fill, an
+ * equal-depth pour from a vessel, or a byproduct left in hand by eating.
  */
 export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "client"): RecipeStep[] {
   const produces = producesMap(gd);
@@ -123,20 +139,26 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
       let best: Transition | null = null;
       let bestD = Infinity;
       for (const t of produces.get(o) ?? []) {
-        const aD = t.actor > 0 ? gd.depth(t.actor) : 0;
-        const tD = t.target > 0 ? gd.depth(t.target) : 0;
-        if (!(t.actor >= -1 && (t.actor <= 0 || aD < oD) && t.target !== 0 && tD < oD) || used.has(t)) continue;
-        if (t.lastUseActor || t.lastUseTarget) continue;
-        // The client can select a non-playable hand-only edge here, e.g.
-        // filling a bowl on bare ground. Follow a real producer in agent mode.
-        if (mode === "agent" && t.target === -1 && gd.groundUse(t.actor) !== t) continue;
-        if (isDummy(gd, t.actor) || isDummy(gd, t.target)) continue;
-        const d = Math.max(aD, tD);
+        if (used.has(t) || !ordinaryProducer(gd, t, oD, mode)) continue;
+        const d = Math.max(t.actor > 0 ? gd.depth(t.actor) : 0, t.target > 0 ? gd.depth(t.target) : 0);
         if (d < bestD) (bestD = d), (best = t);
       }
       // Always prefer an ordinary recipe. A missing dependency can itself be
       // a full container, even if the requested product has a normal recipe.
       const fill = !best && mode === "agent" ? fillPath(gd, o, produces.get(o) ?? []) : undefined;
+      if (!best && !fill && mode === "agent" && oD > 0 && Number.isFinite(oD)) {
+        // The client depth table does not always give the contents a
+        // larger depth than a filled vessel. Cross exactly one tie only
+        // when the vessel has an independent, strictly shallower producer.
+        best = (produces.get(o) ?? []).find(t => {
+          if (t.target !== -1 || t.actor <= 0 || t.actor === o || t.lastUseActor || t.lastUseTarget ||
+              isDummy(gd, t.actor) || used.has(t)) return false;
+          if (eatingByproduct(gd, t)) return t.newActor === o && gd.depth(t.actor) < oD;
+          return t.newTarget === o && gd.groundUse(t.actor) === t && gd.depth(t.actor) === oD &&
+            t.newActor > 0 && gd.depth(t.newActor) < oD &&
+            (produces.get(t.actor) ?? []).some(other => ordinaryProducer(gd, other, oD, "agent"));
+        }) ?? null;
+      }
       const inputs = best ?? fill?.[0];
       if (!inputs) continue;
       for (const id of [inputs.actor, inputs.target]) if (id > 0 && !seen.has(id)) (seen.add(id), next.push(id));
@@ -192,7 +214,26 @@ export function firstStepFirst<T extends { t: Transition; makes: number }>(gd: G
 /** Resolve normal client matches, then render the chosen hint mode. */
 export function search(gd: GameData, words: string, mode: SearchMode = "agent"): SearchResult {
   const query = words.trim().replace(/\s+/g, " ");
-  const hits = matchObjects(gd, query);
+  let hits = matchObjects(gd, query);
+  // A label copied from the view must resolve to that state. In particular
+  // the raw catalog can give a crop and its edible product the same name.
+  // Keep the client lookup and ordinary, unambiguous searches unchanged.
+  if (mode === "agent" && (query.includes("(") ||
+      hits.some(id => cleanName(gd.get(id)!.name).toLowerCase() === query.toLowerCase() &&
+        gd.name(id).toLowerCase() !== query.toLowerCase()))) {
+    const label = query.toLowerCase();
+    const exact: number[] = [];
+    for (const o of gd.objects.values()) {
+      if (!o.parent && !o.person && !gd.isPlaceholder(o.id) && gd.name(o.id).toLowerCase() === label)
+        exact.push(o.id);
+    }
+    // An unsuffixed plant/product collision has one edible label. Keep
+    // generic tree queries pointing to the natural version with a branch.
+    if (exact.length && (query.includes("(") || exact.some(id => gd.isFood(id)))) {
+      const depth = Math.min(...exact.map(id => gd.depth(id)));
+      hits = exact.filter(id => gd.depth(id) === depth);
+    }
+  }
   // A visible debris variant is a valid agent lookup. Keep the client and generic lookup unchanged.
   if (!hits.length && mode === "agent" && /^Milkweed Debris /i.test(query)) {
     const label = query.toLowerCase().replace(/[()]/g, "");
@@ -210,7 +251,9 @@ export function search(gd: GameData, words: string, mode: SearchMode = "agent"):
   const fillLines: number[] = [];
   for (const { t, fill } of firstStepFirst(gd, chosen)) {
     if (fill && t !== fill.at(-1)) continue;
-    const line = fill ? fillLine(gd, fill) : stepLine(gd, t);
+    const line = fill ? fillLine(gd, fill) : mode === "agent" && eatingByproduct(gd, t)
+      ? `- Eating ${gd.name(t.actor)} leaves ${gd.name(t.newActor)} in your hand`
+      : stepLine(gd, t);
     if (fill && !lines.has(line)) fillLines.push(lines.size);
     lines.add(line);
   }

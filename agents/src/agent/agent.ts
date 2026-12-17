@@ -41,6 +41,7 @@ import { search, searchSection, searchSummary, type SearchResult } from "../game
 import { cleanText } from "../safety.ts";
 import type { TurnAgent, TurnLink, TurnStatus } from "../turnclock.ts";
 import { sameBirth } from "../lives.ts";
+import { groundConflict, namesGround, nearestGround } from "./trace-ground.ts";
 import { besideObservation, rememberLookup } from "./recipe-memory.ts";
 import { recentPlaces, withSightings } from "./recent-places.ts";
 import { traceCraftingPanel } from "./trace-crafting.ts";
@@ -2429,6 +2430,11 @@ export class Agent implements TurnAgent<TurnPlan> {
       tile = [cuedWalk.x, cuedWalk.y];
       q = undefined;
     }
+    if (a.type === "use" && namesGround(q)) {
+      tile ??= nearestGround(w, this.gd);
+      return JSON.stringify([stateSig(w, a, tile), w.carrierOf(me)?.id ?? null,
+        tile && groundConflict(w, this.gd, tile)]);
+    }
     if (a.type === "go" && q) {
       const dest = compassDestination(w.posOf(me), q);
       if (dest !== null) {
@@ -2557,6 +2563,16 @@ export class Agent implements TurnAgent<TurnPlan> {
         [a.x, a.y] = dest;
         return null;
       }
+    }
+    // A ground request names the empty space itself. Do not discard its
+    // coordinates or let it turn into a use on whatever occupies the tile.
+    if (a.type === "use" && namesGround(a.target)) {
+      const tile: [number, number] | null = hasXY()
+        ? [Math.round(a.x!), Math.round(a.y!)] : nearestGround(w, this.gd);
+      if (!tile) return "nothing happened (there is no bare ground in view)";
+      [a.x, a.y] = tile;
+      const check = () => groundConflict(w, this.gd, tile);
+      return check() ?? await b.use(...tile, a.item, check);
     }
     // a name and coordinates together: the name wins, unless a thing of that name is at the coordinates
     let xyDropped = false;

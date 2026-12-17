@@ -343,6 +343,14 @@ out can come back under a clearer name. A name is resolved when the action runs,
 7. A name that fits nothing is refused, and the result says what is near instead:
    `Nothing happened: you see nothing called "Unicorn" here and remember none; close by: Stone 1 north, Big Hard Rock 5 south-east.`
 
+For `use`, a request for “ground”, “bare ground”, “empty ground”, “open ground” or “empty tile”
+names the empty space itself. With x and y, only that visible tile is eligible. An object or
+floor there is named in the refusal. Without coordinates the nearest observed free bare tile
+is used, starting underfoot and then by Manhattan distance. Unknown terrain and tiles occupied
+by other players are excluded. The client checks the chosen cell again after approaching it.
+This dispatches one normal game use. It never substitutes a drop, swap, second action or a
+different ingredient. The rules for names such as “Bowl of Ground Pepper” are unchanged.
+
 For drop, a target that names what she holds is not a place: it is a plain drop next to her. (In the second run on
 the real model 41 of 68 drops named the thing in hand, and the harness looked for a place called that.) The thing in
 her hands by its name, or the baby in her arms by name, by flower or as "your baby". Only when a container in view has
@@ -543,6 +551,19 @@ requires switching the items describes both decisions. Up to two timers show a h
 whose next named stage falls within 300 game seconds. The open recipe's materials take priority, with the
 shortest time first. A timer gives an upper bound for an item first seen
 in that state and an approximate countdown for a witnessed change. Both count game turns.
+
+**Catalog lookup.** The agent view can distinguish visible labels such as `Wild Carrot (plant)`
+and `Wild Carrot`. Generic tree queries keep the natural variant. If a lookup has no ordinary
+match, a process such as “planting wheat” or “till a row” can match catalog names with a
+corresponding participle. The subject must match one title or one ingredient of that
+transformation. Results list candidate titles for a deliberate second lookup. This search
+does not select a recipe, change the open page or use the player's hand or position to rank
+a move. Some phrasings still have no matches.
+
+The agent recipe walk can also include the result of eating when a byproduct has no ordinary
+producer, and a pour onto bare ground when the vessel and contents have equal catalog depth.
+The latter requires a supported ground transition, a returned item of lower depth and a separate
+lower-depth producer for the vessel. These changes leave the client-mode search unchanged.
 
 **A single open recipe.** For a fresh trace game, set `TRACE_CRAFTING_HELP=1` and
 `TRACE_RECIPE_ONLY=1`. The latter defaults to 0 for historical profiles. This mode takes

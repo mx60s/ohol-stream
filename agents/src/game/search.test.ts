@@ -209,3 +209,50 @@ test("a missing middle transition invalidates the entire repeated fill", (ctx) =
   ctx.mock.method(gd, "transition", (a: number, b: number) => a === berry && b === second ? undefined : lookup(a, b));
   assert.deepEqual(search(gd, "Bowl of Gooseberries"), search(gd, "Bowl of Gooseberries", "client"));
 });
+
+test("an equal-depth pour supplies the missing soil and keeps the earlier vessel recipe", () => {
+  const soil = id("Fertile Soil"), bowl = id("Bowl of Soil");
+  const t = gd.groundUse(bowl)!;
+  assert.equal(t.newTarget, soil);
+  assert.equal(t.newActor, id("Clay Bowl"));
+  assert.equal(gd.depth(bowl), gd.depth(soil));
+  const row = search(gd, "Shallow Tilled Row");
+  assert.equal(row.kind, "steps");
+  const i = row.steps.indexOf(stepLine(gd, t));
+  assert.ok(i > 0 && row.steps.slice(0, i).some(line => line.endsWith("you get Bowl of Soil")));
+  assert.ok(row.steps.slice(i + 1).some(line => line.includes("Skewer on Fertile Soil:")));
+  assert.equal(row.steps.filter(s => s === stepLine(gd,t)).length, 1);
+  const client = search(gd, "Fertile Soil","client");
+  assert.equal(client.kind, "steps");
+  assert.deepEqual(client.steps, []);
+  const noPour = Object.create(gd) as GameData;
+  noPour.groundUse = i => i === bowl ? undefined : gd.groundUse(i);
+  assert.equal(walkBack(noPour,[soil],"agent").length,0);
+});
+
+test("eating byproducts are named as such and do not appear as fake ground recipes", () => {
+  const pouch = search(gd, "Full Water Pouch");
+  assert.equal(pouch.kind, "steps");
+  const k = pouch.steps.indexOf("- Eating Cooked Rabbit leaves Rabbit Bones in your hand");
+  assert.ok(k > 0 && pouch.steps.slice(0,k).some(line => line.endsWith("it leaves Cooked Rabbit")));
+  assert.ok(pouch.steps.slice(k+1).some(line=>line.includes("Rabbit Bones")));
+  assert.ok(!pouch.steps.some(line=>line.includes("Cooked Rabbit on the ground")));
+  const edible = search(gd, "Cooked Rabbit");
+  assert.equal(edible.kind, "steps");
+  const [food] = edible.goals;
+  assert.ok(gd.isFood(food));
+  assert.equal(gd.groundUse(food), undefined);
+  assert.equal(gd.name(gd.transition(food, -1)!.newActor), "Rabbit Bones");
+  const peel = search(gd, "Banana Peel");
+  assert.equal(peel.kind,"steps");
+  assert.equal(peel.steps.at(-1),"- Eating Banana leaves Banana Peel in your hand");
+});
+
+test("a generic tree lookup still finds the natural tree while a detailed visible label resolves exactly", () => {
+  for (const q of ["Maple Tree","Maple Tree (with branch)"]) {
+    const found = search(gd,q);
+    assert.equal(found.kind,"steps");
+    assert.deepEqual(found.goals.map(n=>gd.name(n)), ["Maple Tree (with branch)"]);
+    assert.deepEqual(found.steps,[]);
+  }
+});
