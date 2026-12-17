@@ -60,3 +60,35 @@ test("subject searches leave people, places, exact unfinished items and unrelate
     assert.deepEqual(picked, [title]);
   }
 });
+
+test("goose and geese include the cooked page with a remembered pond and carcass in hand", () => {
+  const c = { ...context(), held: ["Dead Canada Goose"] };
+  c.places["Canada Goose Pond with Egg"] = { id: 1261, at: [[3, 2]] };
+  c.kept = [{ t: 1, text: "I brought the goose home." }];
+  const before = { ...c.lookups };
+  for (const q of ["goose", "geese", "Canada Goose", "wild geese"]) {
+    const result = offer(q, c);
+    assert.match(result, /Related recipes: Canada Goose Pond, Dead Canada Goose, Plucked Goose, Cooked Goose\./);
+    assert.doesNotMatch(result, /How it is made|Flint Chip|Hot Coals|Your open recipe/);
+    if (q === "goose") {
+      assert.match(result, /Canada Goose Pond with Egg: .*\(3, 2\)/);
+      assert.equal(result.split("I brought the goose home.").length, 2);
+    }
+  }
+  assert.deepEqual(c.lookups, before);
+  const chosen: string[] = [];
+  const cooked = recallTopic("Cooked Goose", c, 21, (name, steps) => {
+    chosen.push(name);
+    assert.ok(steps.some(s => s.includes("Flint Chip on Dead Canada Goose")));
+    assert.ok(steps.some(s => s.includes("Skewered Goose on Hot Coals")));
+    assert.ok(steps.some(s => s.includes("bare hands on Cooked Goose")));
+    return false;
+  });
+  assert.match(cooked, /Your open recipe: Cooked Goose/);
+  assert.deepEqual(chosen, ["Cooked Goose"]);
+  assert.doesNotMatch(recallTopic("gooseberry", c, 21), /Cooked Goose/);
+  assert.doesNotMatch(recallTopic("goose egg", c, 21), /Cooked Goose/);
+  assert.doesNotMatch(recallTopic("goose", { ...c, traceRecipeOnly: false }, 21), /Cooked Goose/);
+  c.people["2"] = { name: "GOOSE NOLING", x: 1, y: 6 };
+  assert.match(offer("goose", c), /last saw them at \(1, 6\)/);
+});

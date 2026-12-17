@@ -1708,6 +1708,7 @@ function animalTitles(key: string, words: string): string[] | undefined {
 indexTopic("wolfskin", "Wolf Skin", "Wolf Hat");
 indexTopic("mouflon meat|wild sheep meat|cook mouflon|cook mutton", "Raw Mutton", "Cooked Mutton");
 indexTopic("boar meat|wild boar meat|pork|cook pork|cook boar|roast boar", "Raw Pork", "Bowl of Carnitas");
+indexTopic("goose|geese|wild goose|wild geese|canada goose|canada geese", "Canada Goose Pond", "Dead Canada Goose", "Plucked Goose", "Cooked Goose");
 indexTopic("goose meat|cook goose", "Plucked Goose", "Cooked Goose");
 indexTopic("shot goose|dead wild goose", "Pond with Dead Goose", "Dead Canada Goose");
 indexTopic("serve turkey|turkey meat|cook turkey|eat turkey", "Plucked Turkey", "Cooked Turkey", "Turkey Slice on Plate");
@@ -2070,13 +2071,15 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   } else if (shelter && !place) {
     const parts = shelterExamples(c.gd);
     if (parts.length) return [`Shelter parts: ${parts.join(", ")}.`, ...(notesPart ? [notesPart] : [])].join("\n");
-  } else if (canSuggest && !nonItem && !place && (r.kind === "none" || broad)) {
+  } else if (canSuggest && !nonItem &&
+      // Seeing a Canada Goose Pond should not erase the book results for "goose".
+      // Include a partial sighting below the list. Exact memories retain priority.
+      (!place || (subjects.length && nameMatch(t, place.name) === 1)) && (r.kind === "none" || broad)) {
     const suggestions = subjects.length ? subjects : nearbyRecipes(c.gd, wordsForRecipe, !!broad);
     const label = subjects.some(name => c.gd.depth(c.gd.idByName(name)!) === 0) ? "titles" : "recipes";
     if (suggestions.length >= (broad ? 2 : 1)) {
       L.push(`No exact match for "${t}". Related ${label}: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);
-      if (notesPart) L.push(notesPart);
-      return L.join("\n");
+      if (!place) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
     }
   }
   if (r.kind === "none") {
