@@ -18,6 +18,9 @@ const sentence = "Before starting a timed task, gather the supplies you’ll nee
 const treatment = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + sentence;
 const timing = "Some crafts have steps that must be done quickly once you start. It can help to plan ahead and gather what you’ll need in one place.";
 const paragraph = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share, and move on if food runs short.";
+const community = "Over generations, a community may need to store food, organize supply routes, develop tools and new ways of working, raise children, pass on skills, hunt, or defend itself. People can share these tasks.";
+const communityOnly = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + community;
+const communityHome = communityOnly + "\n\n" + paragraph;
 const homeOnly = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + paragraph;
 const together = homeOnly + "\n\n" + timing;
 const reply = { text: call("look", {}, "I will look."), model: "fake", finishReason: "stop",
@@ -29,6 +32,8 @@ test("each optional prompt appears once in real ordinary and think requests, wit
   for (const [flags, system] of [
     [{}, TRACE_SYSTEM_THOUGHT_REQUIRED],
     [{ tracePrepareSupplies: true }, treatment],
+    [{ traceCommunity: true }, communityOnly],
+    [{ traceCommunity: true, traceHomeBase: true }, communityHome],
     [{ traceHomeBase: true }, homeOnly],
     [{ traceHomeBase: true, traceTimedCrafts: true }, together],
     [{ traceTimedCrafts: true }, TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + timing],
@@ -46,6 +51,7 @@ test("each optional prompt appears once in real ordinary and think requests, wit
       assert.deepEqual(messages[0], { role: "system", content: system });
       const text = messages.map(m => m.content).join("\n");
       assert.equal(text.split(sentence).length - 1, Number(system === treatment));
+      assert.equal(text.split(community).length - 1, Number(system.includes(community)));
       assert.equal(text.split(paragraph).length - 1, Number(system.includes(paragraph)));
       assert.equal(text.split(timing).length - 1, Number(system.includes(timing)));
       const logged = replayFields({ ...reply, sentMessages: messages }, null);
@@ -64,6 +70,9 @@ test("all trace thought formats preserve the control and sample-backed probes st
   for (const thought of ["arg", "required", "text"]) {
     const base = traceSystem(thought);
     assert.equal(traceSystem(thought, false), base);
+    const book = traceSystem(thought, false, false, false, true);
+    assert.equal(traceSystem(thought, false, true, false, true, false), book + "\n\n" + paragraph);
+    assert.equal(traceSystem(thought, false, true, false, true, true), [book, community, paragraph].join("\n\n"));
     assert.equal(traceSystem(thought, true), base + "\n\n" + sentence);
     assert.equal(traceSystem(thought, false, true), base + "\n\n" + paragraph);
     assert.equal(traceSystem(thought, true, true), base + "\n\n" + sentence + "\n\n" + paragraph);
@@ -79,6 +88,9 @@ test("all trace thought formats preserve the control and sample-backed probes st
   assert.equal(homeSample[0].content, homeOnly);
   assert.equal(traceProbeRequest(home, homeSample).messages, homeSample);
   assert.equal(traceProbeRequest(on, homeSample).messages[0].content, treatment);
+  const shared = traceProbeRequest({ ...home, traceCommunity: true }, homeSample).messages;
+  assert.equal(shared[0].content, communityHome);
+  assert.equal(traceProbeRequest(home, shared).messages[0].content, homeOnly);
 });
 
 test("teacher-matched overlays serialize the opt-in and preserve the strict grammar and both probe prompts", () => {
@@ -98,6 +110,13 @@ test("teacher-matched overlays serialize the opt-in and preserve the strict gram
     writeFileSync(flag, "TRACE_HOME_BASE=1\n");
     const home = effective([...files, flag]);
     assert.throws(() => effective([flag]), /TRACE_HOME_BASE=1 requires TRACE_FORMAT=1/);
+    writeFileSync(flag, "TRACE_COMMUNITY=1\n");
+    const communityState = effective([...files, flag]);
+    assert.throws(() => effective([flag]), /TRACE_COMMUNITY=1 requires TRACE_FORMAT=1/);
+    writeFileSync(flag, "TRACE_COMMUNITY=yes\n");
+    assert.throws(() => effective([flag]), /TRACE_COMMUNITY must be 0 or 1/);
+    writeFileSync(flag, "TRACE_COMMUNITY=1\nTRACE_HOME_BASE=1\n");
+    const sharedHome = effective([...files, flag]);
     writeFileSync(flag, "TRACE_TIMED_CRAFTS=yes\n");
     assert.throws(() => effective([flag]), /TRACE_TIMED_CRAFTS must be 0 or 1/);
     writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=1\nTRACE_TIMED_CRAFTS=1\n");
@@ -108,9 +127,11 @@ test("teacher-matched overlays serialize the opt-in and preserve the strict gram
     const off = control.config as Config, on = treated.config as Config;
     assert.equal(off.tracePrepareSupplies, false);
     assert.equal(off.traceHomeBase, false);
+    assert.equal(off.traceCommunity, false);
+    assert.deepEqual(communityState.config, { ...off, traceCommunity: true });
     assert.deepEqual(on, { ...off, tracePrepareSupplies: true });
     assert.deepEqual(home.config, { ...off, traceHomeBase: true });
-    for (const [state, expected] of [[control, TRACE_SYSTEM_THOUGHT_REQUIRED], [treated, treatment], [home, homeOnly], [joint, together]] as const) {
+    for (const [state, expected] of [[control, TRACE_SYSTEM_THOUGHT_REQUIRED], [treated, treatment], [home, homeOnly], [communityState, communityOnly], [sharedHome, communityHome], [joint, together]] as const) {
       assert.deepEqual(consistency(state), []);
       const cfg = state.config as Config;
       const mode = traceProbe(cfg), probe = traceProbeRequest(cfg);
@@ -126,7 +147,7 @@ test("teacher-matched overlays serialize the opt-in and preserve the strict gram
     assert.throws(() => effective([flag]), /TRACE_PREPARE_SUPPLIES must be 0 or 1/);
     writeFileSync(flag, "TRACE_HOME_BASE=yes\n");
     assert.throws(() => effective([flag]), /TRACE_HOME_BASE must be 0 or 1/);
-    writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=0\nTRACE_HOME_BASE=0\n");
+    writeFileSync(flag, "TRACE_PREPARE_SUPPLIES=0\nTRACE_HOME_BASE=0\nTRACE_COMMUNITY=0\n");
     assert.deepEqual(effective([...files, flag]).config, off);
   } finally {
     rmSync(dir, { recursive: true, force: true });

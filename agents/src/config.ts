@@ -673,6 +673,8 @@ export const config = {
   traceMenuOnLook: env.TRACE_MENU_ON_LOOK === "1",
   /** Include one general sentence about preparing for timed tasks in the trace system prompt. */
   tracePrepareSupplies: env.TRACE_PREPARE_SUPPLIES === "1",
+  /** Describe possible community needs without assigning anyone a task. */
+  traceCommunity: env.TRACE_COMMUNITY === "1",
   /** Add the home base paragraph independently of the timed task setting. */
   traceHomeBase: env.TRACE_HOME_BASE === "1",
   /** Optional explanation of time pressure, with no new tools or item-specific instructions. */
@@ -950,6 +952,8 @@ export type Config = typeof config;
   if (config.traceBookPosition && (!config.traceWorkingMemory || !config.traceCraftingHelp || config.traceWire !== "qwen")) problems.push("TRACE_BOOK_POSITION=1 requires TRACE_WORKING_MEMORY=1, TRACE_CRAFTING_HELP=1 and TRACE_WIRE=qwen");
   if (env.TRACE_PREPARE_SUPPLIES !== undefined && !["0", "1"].includes(env.TRACE_PREPARE_SUPPLIES)) problems.push("TRACE_PREPARE_SUPPLIES must be 0 or 1");
   if (config.tracePrepareSupplies && !config.traceFormat) problems.push("TRACE_PREPARE_SUPPLIES=1 requires TRACE_FORMAT=1");
+  if (env.TRACE_COMMUNITY !== undefined && !["0", "1"].includes(env.TRACE_COMMUNITY)) problems.push("TRACE_COMMUNITY must be 0 or 1");
+  if (config.traceCommunity && !config.traceFormat) problems.push("TRACE_COMMUNITY=1 requires TRACE_FORMAT=1");
   if (env.TRACE_HOME_BASE !== undefined && !["0", "1"].includes(env.TRACE_HOME_BASE)) problems.push("TRACE_HOME_BASE must be 0 or 1");
   if (env.TRACE_TIMED_CRAFTS !== undefined && !["0", "1"].includes(env.TRACE_TIMED_CRAFTS)) problems.push("TRACE_TIMED_CRAFTS must be 0 or 1");
   if (config.traceHomeBase && !config.traceFormat) problems.push("TRACE_HOME_BASE=1 requires TRACE_FORMAT=1");

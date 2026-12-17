@@ -492,10 +492,18 @@ export function handsText(c: ViewCtx): string {
   return c.gd.describeStack(me.held);
 }
 
+/** Keep the five heat bands. The consequence is faster food loss, with no direct damage. */
+export function traceHeat(heat: number): string {
+  const band = heatWord(heat);
+  if (band === "comfortable") return "comfortable.";
+  const label = band === "very cold" ? "cold" : band === "cold" ? "cool" : band === "very hot" ? "hot" : "warm";
+  return `${label}. Food drains faster.`;
+}
+
 /** The closing line of every world message: hands, food and heat as they are now. */
 export function statusLine(c: ViewCtx): string {
   const w = c.w;
-  return `Hands: ${handsText(c)}. Food: ${w.food} of ${w.foodCapacity}. Heat: ${heatWord(w.heat)}.`;
+  return `Hands: ${handsText(c)}. Food: ${w.food} of ${w.foodCapacity}. Heat: ${traceHeat(w.heat)}`;
 }
 
 /** Who she is, for the opening: "You are LENA KRETZSCHMER, 23, the first of the Kretzschmer family. You wear a purple lily in your hair." */
@@ -1286,8 +1294,8 @@ export const NOTICE = {
   bornDead: (girl: boolean | null) => `You gave birth to a baby${girl == null ? "" : girl ? " girl" : " boy"}. ${girl == null ? "The baby" : girl ? "She" : "He"} died straight away.`,
   carrying: (girl: boolean | null) => `Your arms are full while you carry ${girl === false ? "him" : "her"}. Put ${girl === false ? "him" : "her"} down to pick up or use anything else.`,
   capacity: (now: number, was: number) => `You can now hold ${now} food, ${now > was ? "up" : "down"} from ${was}.`,
-  cold: "You are cold. You will get hungrier a little faster until you're not anymore.",
-  hot: "You are hot. You will get hungrier a little faster until you're not anymore.",
+  cold: "Cold makes your food meter drop faster. It does no direct harm.",
+  hot: "Heat makes your food meter drop faster. It does no direct harm.",
   noLongerCold: "You are no longer cold.",
   noLongerHot: "You are no longer hot.",
   /** food falling to half and to a quarter of what she can hold, each time it crosses downward; and at the last pips */

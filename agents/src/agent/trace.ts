@@ -37,13 +37,14 @@ export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(
 
 const PREPARE_SUPPLIES = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
 const TIMED_CRAFTS = "Some crafts have steps that must be done quickly once you start. It can help to plan ahead and gather what you’ll need in one place.";
+const COMMUNITY = "Over generations, a community may need to store food, organize supply routes, develop tools and new ways of working, raise children, pass on skills, hunt, or defend itself. People can share these tasks.";
 const HOME_BASE = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share, and move on if food runs short.";
 
 /** Decisions and thinking share the same system prompt throughout a life. */
-export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false, recipeOnly = false): string {
+export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false, recipeOnly = false, traceCommunity = false): string {
   const system = thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
   const intro = recipeOnly ? system.replace(LOOKUP + " ", "") + "\n\n" + RECIPE_BOOK : system;
-  return [intro, prepareSupplies && PREPARE_SUPPLIES, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
+  return [intro, prepareSupplies && PREPARE_SUPPLIES, traceCommunity && COMMUNITY, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
 }
 
 export interface ToolDef {

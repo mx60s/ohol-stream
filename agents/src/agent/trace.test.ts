@@ -518,38 +518,38 @@ test("a scripted life: the opening, each result, the closing line on every messa
     "People: LENA III (your baby, 1, blue milkweed in hair) on the ground beside you. LENA II (your daughter, 4, orange iris in hair) 8 tiles east. A woman, 23, with a white poppy, 9 tiles west.",
     "Close by: Stone 1 north. Maple Tree 2 south. Tule Reeds 2 north-west. Canada Goose Pond 3 north-west. 2 Wild Onion (plant), nearest 4 north-east. Big Hard Rock 5 south-east.",
     "Water: Canada Goose Pond 3 north-west.",
-    "You are cold. You will get hungrier a little faster until you're not anymore. You will remember this.",
+    "Cold makes your food meter drop faster. It does no direct harm. You will remember this.",
     "",
-    "Hands: empty. Food: 13 of 20. Heat: very cold.",
+    "Hands: empty. Food: 13 of 20. Heat: cold. Food drains faster.",
   ].join("\n"));
   assert.equal((first.opts.extra as any).tools.length, 14);
   assert.equal((first.opts.extra as any).tool_choice, "none");
   // every world message ends with the line of hands, food and heat, and results are wrapped as tool responses
-  for (let i = 0; i < R.calls.length; i++) assert.match(body(R, i), /(^|\n\n)Hands: .+\. Food: \d+ of \d+\. Heat: [a-z ]+\.$/, `message ${i}`);
+  for (let i = 0; i < R.calls.length; i++) assert.match(body(R, i), /(^|\n\n)Hands: .+\. Food: \d+ of \d+\. Heat: (?:comfortable|(?:cold|cool|warm|hot)\. Food drains faster)\.$/, `message ${i}`);
   for (let i = 1; i < R.calls.length; i++) assert.match(R.world(i), /^<tool_response>\n[\s\S]*\n<\/tool_response>$/);
-  assert.equal(body(R, 1), "You picked up the Stone.\n\nHands: Stone. Food: 13 of 20. Heat: very cold.");
+  assert.equal(body(R, 1), "You picked up the Stone.\n\nHands: Stone. Food: 13 of 20. Heat: cold. Food drains faster.");
   // the conversation grows by two messages a turn, the earlier ones unchanged (the prefix cache)
   for (let i = 1; i < R.calls.length; i++) {
     assert.equal(R.calls[i].messages.length, R.calls[i - 1].messages.length + 2);
     assert.deepEqual(R.calls[i].messages.slice(0, R.calls[i - 1].messages.length - 1), R.calls[i - 1].messages.slice(0, -1));
   }
   assert.equal(R.calls[1].messages[2].content, 'The Stone is right there. I will pick it up.\n<tool_call>\n{"name": "use", "arguments": {"target": "Stone"}}\n</tool_call>');
-  assert.match(body(R, 2), /^You walked 3 tiles to \(3, [23]\) and ate a Wild Onion\. You set the Stone down to eat and picked it back up\.\n\nHands: Stone\. Food: 17 of 20\. Heat: very cold\.$/);
-  assert.match(body(R, 3), /^You walked \d+ tiles to \(\d+, -\d+\) and used the Stone on the Big Hard Rock\. It became a Sharp Stone\.\n(Now in view: Milkweed \d+ [a-z-]+\.\n)?\nHands: Sharp Stone\. Food: 17 of 20\. Heat: very cold\.$/);
+  assert.match(body(R, 2), /^You walked 3 tiles to \(3, [23]\) and ate a Wild Onion\. You set the Stone down to eat and picked it back up\.\n\nHands: Stone\. Food: 17 of 20\. Heat: cold\. Food drains faster\.$/);
+  assert.match(body(R, 3), /^You walked \d+ tiles to \(\d+, -\d+\) and used the Stone on the Big Hard Rock\. It became a Sharp Stone\.\n(Now in view: Milkweed \d+ [a-z-]+\.\n)?\nHands: Sharp Stone\. Food: 17 of 20\. Heat: cold\. Food drains faster\.$/);
   assert.match(body(R, 4), /^You put the Sharp Stone down at \(\d+, -\d+\)\.\n\nHands: empty\./);
   assert.doesNotMatch(body(R, 4), /Now in view/, "a thing she put down herself is not new in view");
   // the baby: picked up by her own name (LENA II's name begins the same way), the carrying notice once, then set down
   assert.match(body(R, 5), /^You walked \d+ tiles to \(\d+, -?\d+\) and picked up LENA III\. She was hungry and fed, and is full now\..* The pick-up cost you 1 food\.\nYour arms are full while you carry her\. Put her down to pick up or use anything else\. You will remember this\.\nThis baby's food does not drain while you hold them\.\n(Now in view: .*\n)?\nHands: LENA III \(your baby\)\. Food: 16 of 20\./);
   assert.match(body(R, 6), /^You set LENA III down at \(\d+, -?\d+\)\.\n\nHands: empty\./);
-  assert.equal(body(R, 7), "Nothing happened: your hands are already empty.\n\nHands: empty. Food: 16 of 20. Heat: very cold.");
+  assert.equal(body(R, 7), "Nothing happened: your hands are already empty.\n\nHands: empty. Food: 16 of 20. Heat: cold. Food drains faster.");
   // look: the whole picture again, and nothing "new in view" after it
   assert.match(body(R, 8), /^You are at \(\d+, -?\d+\) on grassland\.\nPeople: LENA III \(your baby, 1, blue milkweed in hair\) on the ground beside you\..*\nClose by: .*Sharp Stone \d+ [a-z-]+\..*\nWater: Canada Goose Pond \d+ [a-z-]+\.\n\nHands: empty\./);
   // a name that fits nothing: refused, with what is near instead
   assert.match(body(R, 9), /^Nothing happened: you see nothing called "Unicorn" here and remember none; close by: .+\.\n\nHands: empty\./);
   assert.doesNotMatch(body(R, 9), /Now in view/);
   // the numbers notice: once, with the words as they came out; the second time one short sentence
-  assert.equal(body(R, 10), 'You said "MEET ME AT BY THE POND".\nNumbers cannot be spoken. Your words came out as "MEET ME AT BY THE POND". Use landmarks. You will remember this.\n\nHands: empty. Food: 16 of 20. Heat: very cold.');
-  assert.equal(body(R, 11), 'You said "COME AT". The numbers were left out.\n\nHands: empty. Food: 16 of 20. Heat: very cold.');
+  assert.equal(body(R, 10), 'You said "MEET ME AT BY THE POND".\nNumbers cannot be spoken. Your words came out as "MEET ME AT BY THE POND". Use landmarks. You will remember this.\n\nHands: empty. Food: 16 of 20. Heat: cold. Food drains faster.');
+  assert.equal(body(R, 11), 'You said "COME AT". The numbers were left out.\n\nHands: empty. Food: 16 of 20. Heat: cold. Food drains faster.');
   assert.match(body(R, 12), /^Saved\.\n\nHands/);
   assert.match(body(R, 13), /^Your goal is set\.\n\nHands/);
   assert.doesNotMatch(R.calls.map((_, i) => body(R, i)).slice(13).join("\n"), /Make a Stone Hatchet[\s\S]*Make a Stone Hatchet[\s\S]*Make a Stone Hatchet/, "the goal is not shown each turn");
@@ -563,16 +563,16 @@ test("a scripted life: the opening, each result, the closing line on every messa
   assert.equal(body(R, 15), [
     "What you saved:", "1. Bare hands get the branch from a Maple Tree.", "",
     "What you have learned:",
-    "- You are cold. You will get hungrier a little faster until you're not anymore.",
+    "- Cold makes your food meter drop faster. It does no direct harm.",
     "- Your arms are full while you carry her. Put her down to pick up or use anything else.",
     '- Numbers cannot be spoken. Your words came out as "MEET ME AT BY THE POND". Use landmarks.', "",
     "Your goal: Make a Stone Hatchet.", "",
-    "Hands: empty. Food: 16 of 20. Heat: very cold.",
+    "Hands: empty. Food: 16 of 20. Heat: cold. Food drains faster.",
   ].join("\n"));
   // a notice is told once: the second pick-up says nothing about full arms, and "cold" was said only in the opening
   assert.doesNotMatch(body(R, 16), /Your arms are full/);
   const all = R.calls.at(-1)!.messages.map((m) => m.content).join("\n");
-  assert.equal(all.split("You are cold. You will get hungrier").length - 1, 2, "once when told, once in the recall");
+  assert.equal(all.split("Cold makes your food meter drop faster").length - 1, 2, "once when told, once in the recall");
   // records: the life log's events keep their shapes (thought, action with the raw result), llm.jsonl has the messages
   assert.deepEqual(R.events.slice(0, 2).map((e) => [e.kind, e.text]), [["thought", "The Stone is right there. I will pick it up."], ["action", 'use "Stone" -> use: tile (0,1) Stone -> nothing; holding nothing -> Stone']]);
   assert.deepEqual(R.events[1].data.action, { type: "use", target: "Stone", x: 0, y: 1 });
@@ -736,13 +736,13 @@ test("think: the thinking call continues the conversation, and its conclusion is
   // the same system prompt and history, then the think call and its message: all she remembers, a look, the question
   assert.deepEqual(tm.slice(0, 4), R.calls[1].messages);
   assert.equal(tm[4].content, 'I need a plan.\n<tool_call>\n{"name": "think", "arguments": {}}\n</tool_call>');
-  assert.match(tm[5].content, /^<tool_response>\nYou are thinking\. Your body stands still\.\n\nYou have saved nothing yet\.[\s\S]*Your goal: Find food\.\n\nYou are at \(0, 0\) on grassland\.[\s\S]*\n\nHands: empty\. Food: 13 of 20\. Heat: very cold\.\n\nWhat matters most to you now[\s\S]*"goal":"[^"]+"\}\n<\/tool_response>$/);
+  assert.match(tm[5].content, /^<tool_response>\nYou are thinking\. Your body stands still\.\n\nYou have saved nothing yet\.[\s\S]*Your goal: Find food\.\n\nYou are at \(0, 0\) on grassland\.[\s\S]*\n\nHands: empty\. Food: 13 of 20\. Heat: cold\. Food drains faster\.\n\nWhat matters most to you now[\s\S]*"goal":"[^"]+"\}\n<\/tool_response>$/);
   const o = R.thinkCalls[0].opts;
   assert.deepEqual([o.maxTokens, o.stream, o.isolated], [1900, true, true]);
   assert.deepEqual([(o.extra as any).chat_template_kwargs, (o.extra as any).tool_choice, (o.extra as any).tools.length, (o.extra as any).response_format], [{ enable_thinking: true }, "none", 14, undefined]);
   // she stood still for THINK_TURNS rounds; the conclusion is the result of the think call, and the message is not kept
   assert.equal(R.calls[2].turn - R.calls[1].turn, 6);
-  assert.equal(body(R, 2), "You thought for 6 turns. Water first, then the hatchet. Your goal is now: Make a Stone Hatchet near the pond.\n\nHands: empty. Food: 13 of 20. Heat: very cold.");
+  assert.equal(body(R, 2), "You thought for 6 turns. Water first, then the hatchet. Your goal is now: Make a Stone Hatchet near the pond.\n\nHands: empty. Food: 13 of 20. Heat: cold. Food drains faster.");
   assert.ok(!R.calls[2].messages.some((m) => /You are thinking/.test(m.content)));
   assert.equal(R.agent.goal, "Make a Stone Hatchet near the pond.");
   assert.equal(R.lines.find((l) => l.kind === "think")!.outcome, "kept");
@@ -755,7 +755,7 @@ test("nudges, an urgent interruption and the starvation reflex arrive as part of
   R.coord.start();
   const end = Date.now() + 15_000;
   while (R.calls.length < 4 && Date.now() < end) await sleep(5);
-  assert.equal(body(R, 3), 'Nothing happened: your hands are already empty.\nYou have done the same thing (drop) 3 times in a row and nothing has changed. You could stop and think it over ("think").\n\nHands: empty. Food: 13 of 20. Heat: very cold.');
+  assert.equal(body(R, 3), 'Nothing happened: your hands are already empty.\nYou have done the same thing (drop) 3 times in a row and nothing has changed. You could stop and think it over ("think").\n\nHands: empty. Food: 13 of 20. Heat: cold. Food drains faster.');
   while (!R.lines.some((l) => /same thing/.test(l.observation ?? "")) && Date.now() < end) await sleep(5);
   assert.equal(R.lines.find((l) => /same thing/.test(l.observation ?? ""))!.repeatNudge, true);
   // her baby cries while she waits: the wait ends early, and the cry is in the next message
@@ -771,7 +771,7 @@ test("nudges, an urgent interruption and the starvation reflex arrive as part of
   while (R.calls.length < 6 && Date.now() < end) await sleep(5);
   await R.coord.stop();
   assert.match(body(R, 5), /^You waited 1 turn\.\nYou were starving, so your body went for food at once\. You walked \d+ tiles to \(\d+, \d+\) and ate a Wild Onion\.\n/);
-  assert.match(body(R, 5), /\n\nHands: empty\. Food: 6 of 20\. Heat: very cold\.$/);
+  assert.match(body(R, 5), /\n\nHands: empty\. Food: 6 of 20\. Heat: cold\. Food drains faster\.$/);
   assert.ok(R.events.some((e) => e.kind === "action" && e.data?.reflex));
 });
 
@@ -788,7 +788,7 @@ test("the window in play: past TRACE_TURNS_MAX the oldest turns are dropped at o
   const cut = R.calls[8].messages;
   // the opening after the cut: her earlier years, who she is, and the look and closing line of the moment the window
   // now starts at (she held nothing and stood at (0, 0) again by then), not of the present
-  assert.match(cut[1].content, /^Your earlier years:\n- Ages 14 to 18: You founded the Kretzschmer family near the Canada Goose Pond\.\n- Ages 18 to 23: You had a daughter, LENA II, and a baby, LENA III\.\n\nYou are LENA KRETZSCHMER, 23, the first of the Kretzschmer family\. You wear a purple lily in your hair\.\nYou are at \(0, 0\) on grassland\.\nPeople: [\s\S]*\nClose by: .*Stone 3 east\..*\nWater: .*\n\nHands: empty\. Food: 13 of 20\. Heat: very cold\.$/);
+  assert.match(cut[1].content, /^Your earlier years:\n- Ages 14 to 18: You founded the Kretzschmer family near the Canada Goose Pond\.\n- Ages 18 to 23: You had a daughter, LENA II, and a baby, LENA III\.\n\nYou are LENA KRETZSCHMER, 23, the first of the Kretzschmer family\. You wear a purple lily in your hair\.\nYou are at \(0, 0\) on grassland\.\nPeople: [\s\S]*\nClose by: .*Stone 3 east\..*\nWater: .*\n\nHands: empty\. Food: 13 of 20\. Heat: cold\. Food drains faster\.$/);
   // the turns kept are the latest ones, unchanged
   assert.deepEqual(cut.slice(2, 8), R.calls[7].messages.slice(10));
   assert.equal(cut.length, 10);
@@ -842,7 +842,7 @@ test("resume: the conversation, pending results and what she was told are saved 
   // the first request after the restart: the same opening and turns, then the pending result and the closing line
   assert.deepEqual(m.slice(0, 4), before);
   assert.equal(m[4].content, '<tool_call>\n{"name": "drop", "arguments": {}}\n</tool_call>');
-  assert.match(m[5].content, /^<tool_response>\nYou set LENA III down at \(\d+, -?\d+\)\.\n(?:[\s\S]*\n)?\nHands: empty\. Food: \d+ of 20\. Heat: [a-z ]+\.\n<\/tool_response>$/);
+  assert.match(m[5].content, /^<tool_response>\nYou set LENA III down at \(\d+, -?\d+\)\.\n(?:[\s\S]*\n)?\nHands: empty\. Food: \d+ of 20\. Heat: (?:comfortable|(?:cold|cool|warm|hot)\. Food drains faster)\.\n<\/tool_response>$/);
   // what she was told before the restart is not told again
   assert.doesNotMatch(R2.calls.at(-1)!.messages.slice(4).map((x) => x.content).join("\n"), /Your arms are full while you carry her/);
   assert.doesNotMatch(m[5].content, /You were born|You are the first of/);
@@ -980,7 +980,7 @@ test("TRACE_WIRE=native: native tool messages with stable ids and cache breakpoi
   const w2 = o2.wire as any[];
   assert.deepEqual(w2.map((m) => m.role), ["system", "user", "assistant", "tool", "assistant", "tool"]);
   assert.deepEqual(w2[2], { role: "assistant", content: "The Stone is right there.", tool_calls: [{ id: "call_1", type: "function", function: { name: "use", arguments: '{"target":"Stone"}' } }] });
-  assert.deepEqual([w2[3].role, w2[3].tool_call_id, w2[3].content], ["tool", "call_1", "You picked up the Stone.\n\nHands: Stone. Food: 13 of 20. Heat: very cold."]);
+  assert.deepEqual([w2[3].role, w2[3].tool_call_id, w2[3].content], ["tool", "call_1", "You picked up the Stone.\n\nHands: Stone. Food: 13 of 20. Heat: cold. Food drains faster."]);
   assert.deepEqual([w2[4].content, w2[4].tool_calls[0].id, w2[4].tool_calls[0].function.name], [null, "call_2", "drop"]);
   // only the system prompt and the last message carry a breakpoint; what came before is the previous request, unchanged
   assert.equal(JSON.stringify(w2).split("cache_control").length - 1, 2);

@@ -136,7 +136,7 @@ export function traceProbe(cfg: Config): { age: number; tools: ToolDef[]; system
   const t = thinkPromptOptions(cfg);
   const thoughtArg = cfg.traceThought === "arg";
   const tools = traceTools({ age, thinkTurns: t ? t.turns : null, thoughtArg });
-  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase, cfg.traceTimedCrafts, cfg.traceRecipeOnly);
+  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase, cfg.traceTimedCrafts, cfg.traceRecipeOnly, cfg.traceCommunity);
   const opening = `${identityText(c)}\n${lookText(c)}\n\n${statusLine(c)}`;
   const result = "You picked up the Stone.\n\nHands: Stone. Food: 9 of 20. Heat: comfortable.";
   const first: ChatMessage[] = [{ role: "system", content: system }, { role: "user", content: opening }];
