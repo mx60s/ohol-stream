@@ -138,6 +138,8 @@ test("optional, validated with trace crafting and reads the active game data", (
 });
 
 test("the optional recipe-only lookup includes short-lived early ingredients and flags incomplete lists", () => {
+  const heading = "These items change after these many turns, approximately: ";
+  const legacy = "Usual lifetimes from creation (approx. turns): ";
   const game = new FakeGame(gd);
   game.addPlayer({ ...me });
   game.start();
@@ -147,14 +149,18 @@ test("the optional recipe-only lookup includes short-lived early ingredients and
   const lookup = (topic: string, ctx = c) => {
     let page: string[] | undefined;
     const text = recallTopic(topic, ctx, 23, (_, steps) => { page = steps; return false; });
-    const footer = text.split("\n").find(t => t.includes("lifetimes from creation"));
+    const footer = text.split("\n").find(t => t.startsWith(heading) || t.startsWith(legacy));
     assert.ok(page);
-    assert.doesNotMatch(page.join("\n"), /lifetimes from creation/);
+    assert.doesNotMatch(page.join("\n"), /lifetimes from creation|These items change/);
+    if (footer) {
+      assert.ok(footer.startsWith(ctx.traceRecipeOnly ? heading : legacy));
+      assert.ok(footer.length <= (ctx.traceRecipeOnly ? 300 : 240));
+    }
     return { footer, page };
   };
   for (const q of ["Wet Planted Wheat", "Carrot Row", "Bowl of Water"]) {
     const { footer, page } = lookup(q);
-    assert.match(footer!, /^Usual lifetimes/);
+    assert.ok(footer!.endsWith("."));
     for (const item of ["Leaf 50", "Juniper Tinder 50", "Ember Shaft ", "Ember Leaf 4.2"]) {
       assert.ok(footer!.split(": ")[1].split(", ").some(s => s.startsWith(item)), item);
     }
@@ -165,7 +171,8 @@ test("the optional recipe-only lookup includes short-lived early ingredients and
     assert.deepEqual(lookup(q, { ...c, traceDecayInfo: false }), { footer: undefined, page });
   }
   const long = lookup("Loom");
-  assert.match(long.footer!, /^Some usual lifetimes/);
-  assert.ok(long.footer!.length <= 300);
-  assert.equal(lookup("Fire").footer, lookup("Fire", { ...c, traceRecipeOnly: false }).footer);
+  assert.match(long.footer!, /\d …$/);
+  assert.ok(long.footer!.slice(heading.length, -2).length <= 240);
+  const oldFire = lookup("Fire", { ...c, traceRecipeOnly: false }).footer!;
+  assert.equal(lookup("Fire").footer, oldFire.replace(legacy, heading));
 });

@@ -1384,8 +1384,10 @@ function recipeLifetimes(c: ViewCtx, goals: number[], recipe: ReturnType<typeof 
     } else if (entries.length >= 8 || entries.join(", ").length + item.length > 188) break;
     entries.push(item);
   }
-  const label = partial ? "Some usual lifetimes" : "Usual lifetimes";
-  return entries.length ? `${label} from creation (approx. turns): ${entries.reverse().join(", ")}.` : "";
+  if (!entries.length) return "";
+  const items = entries.reverse().join(", ");
+  if (!c.traceRecipeOnly) return `Usual lifetimes from creation (approx. turns): ${items}.`;
+  return `These items change after these many turns, approximately: ${items}${partial ? " …" : "."}`;
 }
 
 const PLACE_KINDS: Record<string, { label: string; test: (gd: GameData, id: number) => boolean }> = {

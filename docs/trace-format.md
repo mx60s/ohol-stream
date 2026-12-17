@@ -590,7 +590,8 @@ part of the requested answer. They leave the open page alone.
 With `TRACE_DECAY_INFO=1`, a specific recipe lookup includes one line of approximate lifetimes
 from creation. The page lists dependencies. Printed order does not account for decay, travel
 or the quantities consumed. The one-time lifetime list in recipe-only mode can use up to 240
-characters for names and values. “Some usual lifetimes” marks a partial list. It does not
+characters for names and values. Its heading reads “These items change after these many
+turns, approximately” and a trailing ellipsis marks a partial list. This line does not
 change the stored recipe or issue new instructions on later turns.
 
 The game shows visible changes and timers without selecting combinations, ranking timers
