@@ -40,6 +40,8 @@ export class FakeGame {
   private moveSeqDone = 0;
   /** dropping onto a loose item swaps them, as the real server does (off by default: older tests expect a refusal) */
   dropSwaps = false;
+  /** Simulate a rejected line of sight without duplicating the server's map logic. */
+  rangedUseBlocked = false;
 
   /** > 0: a MOVE takes this many ms per tile and can be replaced by a new MOVE before it ends (default: instant) */
   walkMsPerTile = 0;
@@ -174,7 +176,9 @@ export class FakeGame {
       }
       case "USE": {
         const [x, y] = n;
-        if (!this.near(me, x, y)) return this.later({ type: "PU", updates: [this.pu(me)] });
+        const range = this.gd.get(me.held)?.useDistance ?? 1;
+        const distant = !this.rangedUseBlocked && range > 1 && Math.hypot(x - me.x, y - me.y) <= range;
+        if (!this.near(me, x, y) && !distant) return this.later({ type: "PU", updates: [this.pu(me)] });
         const target = this.tile(x, y);
         // An unnamed empty tile is bare ground, not object id zero.
         const t = !target && n.length === 2 ? this.gd.groundUse(me.held)

@@ -51,7 +51,7 @@ no coordinates.
 | `set_goal` | `text` | Set a goal in your own words. It can hold one goal or several, why they matter to you, and what success would look like. Set one when you have none, reach it, or decide it no longer fits. |
 | `think` | none | Spend this turn thinking, when you need a new goal or face a complicated situation. Your body stands still for 6 turns while the world goes on, and you can think far longer than usual. Urgent things pull you out at once. End by setting a goal; you can keep your current one if it still fits. |
 | `go` | `target`, or `x`, `y` | Walk toward a named thing or person, or absolute coordinates x,y. A direction alone like "west" aims one tile away. To explore new ground, try "12 tiles north-west". Each call walks up to 20 steps along the path and may stop early at an obstacle. |
-| `use` | `target`, or `x`, `y` | Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk to it first. Empty hands pick up a small thing, or take the top item out of a container. |
+| `use` | `target`, or `x`, `y` | Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk closer if needed. Empty hands pick up a small thing, or take the top item out of a container. |
 | `drop` | `target`, or `x`, `y` (all optional) | Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it. |
 | `eat` | `target` (optional) | Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that. |
 | `give` | `person` | Give what you hold to another person by name or flower. Food is offered directly to a child under 5. Otherwise you set the item down beside the person. Refused food is also set down. |
@@ -65,6 +65,10 @@ A baby under three and anyone still being carried can use `jump` ("Wriggle out o
 The game offers `use_on_person` from age three and `pick_up_baby` from age 10. With thinking turns enabled,
 `think` is available from age three.
 The number of turns in the `think` description is `THINK_TURNS`. The distance in `say` is the server's speech radius.
+
+**Using an item at a distance.** As in the human client, `use` skips the approach when a held item has a
+matching transition and the target is within its extended range. Distance is Euclidean. The server checks
+line of sight. A blocked attempt ends there without walking up or retrying.
 
 **Helping someone.** With food in hand, `use_on_person {"person":"Mary"}` feeds Mary directly if she is hungry.
 With the same food, `give {"person":"Mary"}` normally leaves it beside her. Both actions can feed a starving baby.

@@ -101,7 +101,7 @@ export function traceTools(o: ToolOptions): ToolDef[] {
   }
   out.push(
     tool("go", `Walk toward a named thing or person, or absolute coordinates x,y. A direction alone like "west" aims one tile away. To explore new ground, try "12 tiles north-west". Each call walks up to ${GO_MAX_TILES} steps along the path and may stop early at an obstacle.`, { target: str, x: int, y: int }),
-    tool("use", "Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk to it first. Empty hands pick up a small thing, or take the top item out of a container.", { target: str, x: int, y: int }),
+    tool("use", "Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk closer if needed. Empty hands pick up a small thing, or take the top item out of a container.", { target: str, x: int, y: int }),
     tool("drop", "Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it.", { target: str, x: int, y: int }),
     tool("eat", "Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that.", { target: str }),
     tool("give", "Give what you hold to another person by name or flower. Food is offered directly to a child under 5. Otherwise you set the item down beside the person. Refused food is also set down.", { person: str }, ["person"]),

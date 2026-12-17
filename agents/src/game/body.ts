@@ -590,11 +590,18 @@ export class Body {
     // from beside the site, including after a separate go onto the stakes.
     // The client table has blocksWalking but not floorHugging. Prefer an
     // adjacent tile rather than rejecting other potentially legal uses.
-    const input = this.world.objAt(x, y).id;
+    const seen = this.world.cell(x, y);
+    const input = seen?.obj.id ?? 0;
     const before = this.world.self?.held.id ?? 0;
-    const makes = before > 0 && input > 0 ? this.gd.transition(before, input)?.newTarget : undefined;
+    const pair = before > 0 && input > 0 ? this.gd.transition(before, input) : undefined;
+    const makes = pair?.newTarget;
     const solid = !!makes && this.gd.isPermanent(makes) && this.gd.blocksWalking(makes) && !this.gd.blocksWalking(input);
-    const a = await this.approach(x, y, Infinity, solid);
+    // LivingLifePage sends USE from here for a matching pair in range. The server
+    // checks line of sight. A rejected shot never triggers a second, closer try.
+    const range = pair ? this.gd.get(before)?.useDistance ?? 1 : 1;
+    const origin = this.pos;
+    const ranged = origin && range > 1 && Math.hypot(x - origin[0], y - origin[1]) <= range;
+    const a = ranged ? (this.carriedNoWalk() ?? "arrived") : await this.approach(x, y, Infinity, solid);
     if (a !== "arrived") return `couldn't reach (${x},${y}): ${a}`;
     const heldId = this.world.self?.held.id ?? 0;
     const blocked = this.conditionBlock();
@@ -606,6 +613,16 @@ export class Body {
     if (changed) return changed;
     const cell = this.world.cell(x, y);
     const target = cell?.obj.id ?? 0;
+    if (ranged) {
+      // A turn boundary can change either end of the shot, even for an explicit x,y.
+      const me = this.world.self;
+      if (!me || me.held.id !== before) return "nothing happened (your hands changed)";
+      if (this.world.carrierOf(me)) return "nothing happened (someone is carrying you)";
+      if (me.moving || me.x !== origin[0] || me.y !== origin[1])
+        return "nothing happened (you moved before you could act)";
+      if (target !== input || cell?.since !== seen?.since)
+        return `nothing happened (the target at (${x},${y}) changed before you could act)`;
+    }
     const r = await this.actNow(`USE ${x} ${y}${target > 0 ? " " + target : ""}`, x, y);
     if (Body.unchanged(r)) this.noteNoop({ kind: "use", x, y, held: heldId, target });
     const out = this.summarize("use", x, y, r);
