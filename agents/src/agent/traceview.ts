@@ -203,7 +203,7 @@ export function personText(c: ViewCtx, p: Player): string {
     else if (!nurses(w, carrier)) {
       const left = fedSecondsLeft(w, p.id);
       if (hungry) bits.push("crying with hunger");
-      else if (left != null && left > 0) bits.push(`full for ${turnsTextWall(left, c.clock)}`);
+      else if (left != null && left > 0) bits.push(`may get hungry in ${turnsTextWall(left, c.clock)}`);
       else if (left != null && hungry == null) bits.push("getting hungry");
     }
   } else if (hungry && !nurses(w, carrier)) bits.push("crying with hunger");
@@ -338,7 +338,7 @@ export const CRY_EVERY_OTHER = 5;
  * replace. A woman is told when her own baby under 3 becomes hungry, wherever she is, and again every CRY_EVERY_MOTHER
  * rounds while it stays hungry within hearing; any other adult within hearing gets a shorter line every CRY_EVERY_OTHER
  * rounds. A sound a hungry baby makes (a word, a face) is heard as that crying, at once, and is not quoted. When her
- * estimate of how long her baby stays full on the ground runs out she is told once. Nothing is marked here: the caller
+ * estimate of time before her baby gets hungry on the ground runs out she is told once. Nothing is marked here: the caller
  * keeps `cry` and `ground` once the message is answered.
  */
 export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard[]; seen: readonly SeenEvent[]; round: number }): { lines: string[]; heard: Set<Heard>; seen: Set<SeenEvent>; cry: Record<string, number>; ground: Record<string, number> } {

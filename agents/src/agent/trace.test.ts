@@ -40,6 +40,10 @@ test("the system prompt and the tool descriptions are the written spec's, word f
     assert.equal(t.function.description, row[1], t.function.name);
     assert.doesNotMatch(t.function.description, /—/);
   }
+  const pickup = tools.find((t) => t.function.name === "pick_up_baby")!.function.description;
+  assert.match(pickup, /under 5 with empty hands/);
+  assert.match(pickup, /14 to 40 automatically nurses any hungry baby/);
+  assert.match(pickup, /1 food, even if the baby refuses/);
   assert.match(tools.find((t) => t.function.name === "say")!.function.description, /within 16 tiles/);
 });
 
@@ -305,6 +309,8 @@ test("results read as plain sentences: the walk, what changed, and refusals as '
   assert.equal(resultText("drop", "not holding anything", { action: { type: "drop" } }), "Nothing happened: your hands are already empty.");
   assert.equal(resultText('eat "Wild Onion"', "ate Wild Onion; food 13 -> 19/20; picked Stone back up", { action: { type: "eat" }, from: [-300, 438], to: [-298, 435] }),
     "You walked 3 tiles to (-298, 435) and ate a Wild Onion. You set the Stone down to eat and picked it back up.");
+  assert.equal(resultText("pick_up_baby", "picked up LENA III: it has more than 2 food and did not nurse. On the ground it may get hungry in about 6 turns. The pick-up cost you 1 food.", { action: { type: "pick_up_baby" }, pronoun: "she" }),
+    "You picked up LENA III. She has more than 2 food and did not nurse. On the ground she may get hungry in about 6 turns. The pick-up cost you 1 food.");
   assert.equal(resultText("pick_up_baby", "picked up LENA III: it was hungry and fed, and is full now. On the ground it stays full for about 6 turns. The pick-up cost you 1 food.", { action: { type: "pick_up_baby" }, from: [-297, 440], to: [-300, 438], pronoun: "she" }),
     "You walked 3 tiles to (-300, 438) and picked up LENA III. She was hungry and fed, and is full now. On the ground she stays full for about 6 turns. The pick-up cost you 1 food.");
   assert.equal(resultText("go (3, 4)", "arrived", { action: { type: "go" }, from: [0, 0], to: [3, 4] }), "You walked 4 tiles to (3, 4).");

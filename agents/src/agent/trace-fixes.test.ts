@@ -137,7 +137,7 @@ test("any sound a hungry baby makes is told as hungry crying, not quoted; other 
   assert.deepEqual(babyLines(c, { cry: {}, ground: {} }, { heard: [heard(3, "MAMA")], seen: [], round: 11 }).lines, []);
 });
 
-test("when her estimate of how long her baby stays full runs out she is told once; in trace mode the estimate counts down", async () => {
+test("when her estimate of time before her baby gets hungry runs out she is told once; in trace mode the estimate counts down", async () => {
   const R = lena([]);
   const w = R.game.world, c = ctx(R);
   (w as unknown as { foodTime: number }).foodTime = 10;
@@ -147,7 +147,7 @@ test("when her estimate of how long her baby stays full runs out she is told onc
   assert.equal(b.lines.length, 1);
   assert.match(b.lines[0], /^LENA III has been on the ground for about \d+ turns and will be getting hungry\.$/);
   assert.deepEqual(babyLines(c, b, { heard: [], seen: [], round: 6 }).lines, [], "once per time she is set down");
-  // the life in play: after her pick-up and drop the look's "full for about N turns" comes from a record that is kept
+  // the life in play: after her pick-up and drop the look's "may get hungry in about N turns" comes from a record that is kept
   // current in trace mode (it was only kept current when a page was built, so it never ran out)
   const L = lena([call("pick_up_baby", { person: "LENA III" }), call("drop", {}), call("wait", { turns: 1 }), call("wait", { turns: 1 })]);
   await L.until(() => L.calls.length >= 4, 30_000);

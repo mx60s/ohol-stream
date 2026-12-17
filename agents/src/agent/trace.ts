@@ -104,12 +104,12 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     tool("use", "Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk to it first. Empty hands pick up a small thing, or take the top item out of a container.", { target: str, x: int, y: int }),
     tool("drop", "Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it.", { target: str, x: int, y: int }),
     tool("eat", "Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that.", { target: str }),
-    tool("give", "Give what you hold to another person, by name or flower. A starving baby is fed. Anything else is set down beside them to pick up.", { person: str }, ["person"]),
+    tool("give", "Give what you hold to another person by name or flower. Food is offered directly to a child under 5. Otherwise you set the item down beside the person. Refused food is also set down.", { person: str }, ["person"]),
   );
   if (o.age >= 3) out.push(tool("use_on_person",
-    "Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. Feed someone who is hungry, dress a small child, or treat a wound. Food does not heal wounds.",
+    "Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress a small child or treat a wound. Food does not heal wounds.",
     { person: str }, ["person"]));
-  if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up and carry a baby or small child by name or flower. For your own baby in view, you can use "my baby".', { person: str }, ["person"]));
+  if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up a child under 5 with empty hands. Use a name, a flower or "my baby" for your own baby in view. A woman aged 14 to 40 automatically nurses any hungry baby she picks up. Each pickup costs her 1 food, even if the baby refuses. The child’s food stops draining in her arms.', { person: str }, ["person"]));
   out.push(
     tool("say", `Say these words aloud. People within ${SPEECH_RADIUS_TILES} tiles hear you.`, { text: str }, ["text"]),
     tool("emote", `Show a face or gesture to people near you: ${Object.keys(EMOTES).join(", ")}.`, { name: str }, ["name"]),

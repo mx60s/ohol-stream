@@ -1200,10 +1200,10 @@ export class Body {
     const nursed = !refused();
     notePickup(w, o, nursed);
     const left = fedSecondsLeft(w, id);
-    const stays = left != null && this.turnMs > 0 ? ` On the ground it stays full for ${turnsTextWall(left, { cycleMs: this.turnMs, timeScale: 1 })}.` : "";
+    const stays = left != null && this.turnMs > 0 ? ` On the ground it may get hungry in ${turnsTextWall(left, { cycleMs: this.turnMs, timeScale: 1 })}.` : "";
     return nursed
       ? `: it was hungry and fed, and is full now.${stays}${cost}`
-      : `: it is full and will not feed right now.${stays}${cost}`;
+      : `: it has more than 2 food and did not nurse.${stays}${cost}`;
   }
 
   /** Pick up a baby (or anyone small enough). */

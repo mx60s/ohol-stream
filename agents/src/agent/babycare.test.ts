@@ -37,15 +37,15 @@ test("pick_up_baby says whether the baby nursed, how long it stays fed set down,
   // no refusal shown: it nursed. Capacity lrint(0.5) + 4; (cap - 2) pips at 2 turns each
   const cap = babyFoodCapacity(g.world.currentAge(g.world.players.get(2)!));
   const r = await body.pickUpBaby(2);
-  assert.equal(r, `picked up baby #2: it was hungry and fed, and is full now. On the ground it stays full for about ${(cap - 2) * 2} turns. The pick-up cost you 1 food.`);
+  assert.equal(r, `picked up baby #2: it was hungry and fed, and is full now. On the ground it may get hungry in about ${(cap - 2) * 2} turns. The pick-up cost you 1 food.`);
   assert.match(obsOf(g, true), /^Your babies: #2 in your arms \(its food doesn't drain while you hold it\)\.$/m);
   assert.match(obsOf(g, false), /^Your babies: #2 in your arms\.$/m, "without RESULT_HINTS the line is unchanged");
   assert.match(await body.drop(), /holding baby/);
-  assert.match(obsOf(g, true), new RegExp(`^Your babies: #2 on the ground at \\(-?\\d+, -?\\d+\\) \\(full for about ${(cap - 2) * 2} turns more; it cries "F" when hungry\\)\\.$`, "m"));
+  assert.match(obsOf(g, true), new RegExp(`^Your babies: #2 on the ground at \\(-?\\d+, -?\\d+\\) \\(may get hungry in about ${(cap - 2) * 2} turns and cry "F"\\)\\.$`, "m"));
   // picked up again while fed: the server shows the refusal on the baby
   const again = body.pickUpBaby(2);
   setTimeout(() => g.world.handle({ type: "PE", emotes: [{ id: 2, emot: REFUSE_FOOD_EMOTE, ttl: 5 }] }), 50);
-  assert.match(await again, /^picked up baby #2: it is full and will not feed right now\. On the ground it stays full for about \d+ turns\. The pick-up cost you 1 food\.$/);
+  assert.match(await again, /^picked up baby #2: it has more than 2 food and did not nurse\. On the ground it may get hungry in about \d+ turns\. The pick-up cost you 1 food\.$/);
   await body.drop();
   obsOf(g, true);
   // long enough on the ground: hungry

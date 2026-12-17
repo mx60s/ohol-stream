@@ -54,9 +54,9 @@ no coordinates.
 | `use` | `target`, or `x`, `y` | Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk to it first. Empty hands pick up a small thing, or take the top item out of a container. |
 | `drop` | `target`, or `x`, `y` (all optional) | Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it. |
 | `eat` | `target` (optional) | Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that. |
-| `give` | `person` | Give what you hold to another person, by name or flower. A starving baby is fed. Anything else is set down beside them to pick up. |
-| `use_on_person` | `person` | Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. Feed someone who is hungry, dress a small child, or treat a wound. Food does not heal wounds. |
-| `pick_up_baby` | `person` | Pick up and carry a baby or small child by name or flower. For your own baby in view, you can use "my baby". |
+| `give` | `person` | Give what you hold to another person by name or flower. Food is offered directly to a child under 5. Otherwise you set the item down beside the person. Refused food is also set down. |
+| `use_on_person` | `person` | Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress a small child or treat a wound. Food does not heal wounds. |
+| `pick_up_baby` | `person` | Pick up a child under 5 with empty hands. Use a name, a flower or "my baby" for your own baby in view. A woman aged 14 to 40 automatically nurses any hungry baby she picks up. Each pickup costs her 1 food, even if the baby refuses. The child’s food stops draining in her arms. |
 | `say` | `text` | Say these words aloud. People within 16 tiles hear you. |
 | `emote` | `name` | Show a face or gesture to people near you: happy, mad, angry, sad, devious, joy, blush, hubba, ill, yoohoo, hmph, love, oreally, shock, point, wait, wave, here, upyours. |
 | `wait` | `turns` | Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer. |
@@ -172,7 +172,7 @@ Lena
     pick_up_baby {"person": "LENA III"}
 
 world
-    You walked 4 tiles to (-300, 438) and picked up LENA III. She was hungry and fed, and is full now. On the ground she stays full for about 6 turns. The pick-up cost you 1 food.
+    You walked 4 tiles to (-300, 438) and picked up LENA III. She was hungry and fed, and is full now. On the ground she may get hungry in about 6 turns. The pick-up cost you 1 food.
 
     Hands: LENA III (your baby). Food: 18 of 20. Weather: cold.
 
@@ -191,7 +191,7 @@ Lena
 
 world
     You are at (-300, 438) on grassland.
-    People: LENA III (your baby, 1) on the ground beside you, full for about 6 turns. LENA II (your daughter, 4) 6 tiles east, standing still. A woman, 23, with a white poppy, 10 tiles west, carrying a girl, 3, with an orange tulip.
+    People: LENA III (your baby, 1) on the ground beside you, may get hungry in about 6 turns. LENA II (your daughter, 4) 6 tiles east, standing still. A woman, 23, with a white poppy, 10 tiles west, carrying a girl, 3, with an orange tulip.
     Close by: Sharp Stone 4 north-east, where you left it. Big Hard Rock 5 north-east. Maple Tree with a branch 2 south. Tule Reeds 2 north-west. Wild Onion 6 north-east.
     Water: Canada Goose Pond 2 north-west.
 
@@ -488,7 +488,7 @@ pick-up (`agents/src/agent/babycare.ts`); else a food cry heard from it ("F", "F
 - Any other adult (14 or older) within hearing, every 5 rounds: "ELIRA is crying with hunger, 5 tiles east."
 - Any sound a hungry baby makes (a word, a face such as "ill") is told as that crying at once, to everyone who gets
   these lines, and is not quoted.
-- When her estimate of how long her baby stays full on the ground runs out, once per time she sets it down: "ELIRA has
+- When her estimate of time before her baby gets hungry on the ground runs out, once per time she sets it down: "ELIRA has
   been on the ground for about 20 turns and will be getting hungry." (The estimate was never counted down in trace
   mode before this: the look said "full for about 20 turns" for as long as the baby lay there.)
 - The look says "crying with hunger" for a hungry baby.
