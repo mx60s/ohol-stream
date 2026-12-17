@@ -56,6 +56,55 @@ test("only an explicit choice of a search result switches the current book", asy
   assert.doesNotMatch(text(4), /Your open recipe:/);
 });
 
+test("loose recipe searches offer real catalog names without steps, directions or an automatic choice", () => {
+  const c = context();
+  for (const [query, expected] of [
+    ["cooked egg", /\bCooked Omelette\b/],
+    ["cooked eggs", /\bCooked Omelette\b/],
+    ["clay pot", /\b(?:Wet )?Clay Bowl\b/],
+  ] as const) {
+    const shown = recallTopic(query, c, 21, () => assert.fail("a loose match selected a recipe"));
+    const title = shown.match(expected)?.[0];
+    assert.ok(title, shown);
+    const exact = search(gd, title);
+    assert.ok(exact.kind === "steps" && exact.steps.length > 0, title);
+    assert.doesNotMatch(shown, /Your open recipe|How it is made|Where you have seen|^- .+ on .+:|\buse .+ on |\(-?\d+,\s*-?\d+\)/im);
+  }
+});
+
+test("a loose search leaves the book closed or keeps the same page until explicit selection or close", async () => {
+  const r = rig(["cooked eggs", "Fire", "clay pot", "cooked egg", "Cooked Omelette", "clear recipe", "water"]);
+  await r.until(() => r.calls.length >= 7);
+  const pages = (i: number) => r.calls[i].messages.map(m => m.content).join("\n").match(/Your open recipe: .+\./g) ?? [];
+  assert.match(r.world(1), /Cooked Omelette/);
+  assert.deepEqual(pages(1), []);
+  assert.match(r.world(3), /Clay Bowl/);
+  assert.match(r.world(4), /Cooked Omelette/);
+  for (const i of [2, 3, 4]) assert.deepEqual(pages(i), ["Your open recipe: Fire."]);
+  assert.deepEqual(pages(5), ["Your open recipe: Cooked Omelette."]);
+  assert.deepEqual(pages(6), []);
+});
+
+test("loose matches preserve notes and place recall and leave legacy misses and nonsense alone", () => {
+  const c = context();
+  c.kept = [{ t: 1, text: "Ask Rosa about a clay pot." }];
+  c.places["Canada Goose Pond"] = { id: gd.idByName("Canada Goose Pond")!, at: [[4, 3]] };
+  const shown = recallTopic("clay pot", c, 21);
+  assert.match(shown, /Clay Bowl/);
+  assert.match(shown, /Your notes: 1\. Ask Rosa about a clay pot\./);
+  const legacy = { ...c, traceRecipeOnly: false };
+  for (const q of ["cooked egg", "cooked eggs", "clay pot"]) {
+    const old = recallTopic(q, legacy, 21);
+    assert.match(old, /know nothing called/);
+    assert.doesNotMatch(old, /Cooked Omelette|Clay Bowl/);
+  }
+  for (const q of ["where is water", "blortzish qwertz"]) {
+    assert.equal(recallTopic(q, c, 21), recallTopic(q, legacy, 21));
+  }
+  assert.match(recallTopic("water", c, 21), /Canada Goose Pond at \(4, 3\)/);
+  assert.match(recallTopic("blortzish qwertz", c, 21), /know nothing called/);
+});
+
 test("displayed plant labels are distinct from food, and client matching remains independent", () => {
   for (const name of ["Wild Carrot", "Wild Onion", "Wild Garlic"]) {
     for (const plant of [true, false]) {

@@ -1493,6 +1493,70 @@ function recipeSearch(gd: GameData, topic: string, words: string): SearchResult 
   return names.length <= 6 ? { kind: "several", query: topic, names } : { kind: "tooMany", query: topic, names: names.slice(0, 6), count: names.length };
 }
 
+/** One insertion, deletion, substitution or adjacent transposition in a catalog word. */
+function nearSpelling(a: string, b: string): boolean {
+  if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1 || a[0] !== b[0]) return false;
+  if (a.length > b.length) return nearSpelling(b, a);
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length !== b.length) return a.slice(i) === b.slice(i + 1);
+  return i < a.length && (a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2)));
+}
+
+// Alternate words describe a class of items. Only the catalog supplies names to display.
+const relatedTerms = new Map<string, string[]>([
+  ["pot", ["crock", "bowl"]], ["vessel", ["crock", "bowl", "bucket"]],
+  ["farm", ["planted", "tilled", "sprout"]],
+  ["meat", ["rabbit", "goose", "turkey", "mutton", "pork", "beef"]],
+]);
+
+/** Last resort for short book queries. A suggestion is never a selected recipe. */
+function nearbyRecipes(gd: GameData, words: string): string[] {
+  const terms = catalogTerms(words).map(t => /^(?:farming|agriculture|farmland)$/.test(t) ? "farm" : t);
+  if (!terms.length || terms.length > 3 || terms.some(w => !/^[a-z]{3,}$/.test(w))) return [];
+  // A finished item need not be named after its ingredient. Reuse the verified
+  // process search for past participles, e.g. "cooked" as well as "cook".
+  const activity = words.replace(/^(?:fry|frying|fried|boil(?:ed|ing)?|grill(?:ed|ing)?) /, "cook ").replace(/^([a-z]{3,})ed /, "$1 ");
+  const products = new Set(activity !== words ? processTitles(gd, activity) : []);
+  // Allow one missing detail when two words fit, or when the other word is
+  // descriptive. Never drop an arbitrary noun or verb from a two-word query.
+  const descriptive = /^(?:small|large|simple|basic|little|big|plain|[a-z]{3,}(?:ed|en|able|ible|less|ful|ish))$/.test(terms[0]);
+  const allowPartial = !products.size && !/^(?:plant|planting)$/.test(terms[0]) &&
+    (terms.length === 3 || (terms.length === 2 && descriptive));
+  const spellingLimit = terms.length === 1 && terms[0].length >= 5 ? 2 : terms.length;
+  const candidates = new Map<string, { rank: number; depth: number }>();
+  for (const o of gd.objects.values()) {
+    if (o.parent || o.person || gd.isPlaceholder(o.id)) continue;
+    const depth = gd.depth(o.id);
+    if (!Number.isFinite(depth) || depth === 0) continue;
+    const name = gd.name(o.id);
+    const parts = catalogTerms(name);
+    const missing = terms.filter(term => !parts.includes(term));
+    let rank: number;
+    if (products.has(name)) rank = 0;
+    else if (missing.length !== 1) continue;
+    else if (relatedTerms.get(missing[0])?.some(t => parts.includes(t)) &&
+        (missing[0] !== "meat" || gd.isFood(o.id) || parts.includes("cooked"))) rank = 1 + Math.max(0, parts.length - 3);
+    else if (parts.length <= spellingLimit &&
+        parts.some(part => !terms.includes(part) && nearSpelling(missing[0], part))) rank = 2;
+    else if (allowPartial && parts.length <= terms.length + 1 &&
+        (parts.includes(terms.at(-1)!) || (terms.length === 2 && terms[0].endsWith("ed")))) rank = 3 + parts.length;
+    else continue;
+    if (depth < (candidates.get(name)?.depth ?? Infinity)) candidates.set(name, { rank, depth });
+  }
+  const ordered = [...candidates].sort(([a, x], [b, y]) => x.rank - y.rank ||
+    x.depth - y.depth || a.length - b.length || a.localeCompare(b));
+  const titles: string[] = [];
+  for (const [name] of ordered.slice(0, 24)) {
+    const r = search(gd, name);
+    if (r.kind !== "steps" || !r.steps.length || !r.goals.every(id => gd.name(id) === name)) continue;
+    titles.push(name);
+    if (titles.length === 5) break; // one extra to know whether the list was shortened
+  }
+  return titles;
+}
+
 /**
  * What she knows about one topic: a person (who they are and where she last saw them), a kind of place ("water",
  * "food", "warmth"), or a thing (how it is made, by the game's hint search; her notes about it; where she has seen the
@@ -1586,7 +1650,12 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   if (r.kind === "none") {
     const place = rememberedPlace(t, c.places, pos, c.gameS);
     if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}${place.stale ? " (may be gone)" : ""}.`);
-    else L.push(`You know nothing called "${t}": no person you have met, no kind of place, and no thing.`);
+    else {
+      const suggestions = c.traceRecipeOnly && !where && !/^(?:my|your|our) /i.test(t)
+        ? nearbyRecipes(c.gd, wordsForRecipe) : [];
+      if (suggestions.length) L.push(`No exact match for "${t}". Related recipes: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);
+      else L.push(`You know nothing called "${t}": no person you have met, no kind of place, and no thing.`);
+    }
     if (notesPart) L.push(notesPart);
     return L.join("\n");
   }
