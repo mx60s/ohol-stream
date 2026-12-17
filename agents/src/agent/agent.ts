@@ -2018,7 +2018,8 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (first) {
       const years = this.traceYears();
       if (years) L.push(years, "");
-      L.push(identityText(c), ...(goalLine ? [goalLine] : []), lookText(c, far));
+      // Explain the water listing on entry and after weaning, without repeating it on look or window cuts.
+      L.push(identityText(c), "You don’t need to drink water.", ...(goalLine ? [goalLine] : []), lookText(c, far));
     }
     // A successful look describes the same instant as food, timers and name resolution.
     // Older saves kept the fully rendered scene. Leave interrupted and suppressed calls alone,

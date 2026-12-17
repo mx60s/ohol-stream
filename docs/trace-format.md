@@ -88,6 +88,10 @@ warning and spends no time waiting.
 
 ## 3. The conversation
 
+The first world message of a life says “You don’t need to drink water.” The fresh conversation at age three
+includes this sentence again because it replaces the infant history. A later look still lists water sources.
+The harness does not add the sentence to later looks, rebuilt history windows or saved notes.
+
 The first message opens the window: it stands in for all the turns that have faded. Then each of the agent's messages
 is an optional short thought and one tool call, and each of the world's messages says what the call did, what is new
 in view, what happened meanwhile, and closes with hands, food and heat. An example, adapted from one life:

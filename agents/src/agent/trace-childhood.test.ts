@@ -111,6 +111,15 @@ test("disabling note clearing keeps manual notes but still starts a new trace", 
   assert.equal(A.trace.turns.length, 0);
 });
 
+test("the opening explains water even without a visible pond, and looking again does not repeat it", async () => {
+  const R = rig(0.2, [call("look"), call("look")]);
+  await R.until(() => R.calls.length >= 2, 15_000);
+  assert.ok(R.world(0).includes("You don’t need to drink water."));
+  assert.match(R.world(0), /Water: none in view/);
+  assert.match(R.world(1), /Water: none in view/);
+  assert.doesNotMatch(R.world(1), /need to drink water/);
+});
+
 test("the first age-three action, native request, recall and think have no infant transcript or dependent notes", async () => {
   const R = rig(2.95, [call("recall"), call("think"), call("look")]);
   const w = R.game.world,
@@ -161,6 +170,8 @@ test("the first age-three action, native request, recall and think have no infan
     ["system", "user"],
   );
   assert.ok(R.world(0).includes(NOTICE.birthday(3, true)));
+  assert.equal(R.world(0).split("You don’t need to drink water.").length, 2);
+  assert.doesNotMatch(R.world(1), /need to drink water/);
   assert.match(R.world(0), /AYA YOSHITAKE/);
   assert.match(R.world(0), /Wild Onion/);
   assert.doesNotMatch(R.world(0), /You waited|You were born|You are a baby|you saved .*baby years/i);

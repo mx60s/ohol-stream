@@ -520,6 +520,7 @@ test("a scripted life: the opening, each result, the closing line on every messa
   assert.equal(first.messages[0].content, TRACE_SYSTEM);
   assert.equal(first.messages[1].content, [
     "You are LENA KRETZSCHMER, 23, the first of the Kretzschmer family. You wear a purple lily in your hair.",
+    "You don’t need to drink water.",
     "You are at (0, 0) on grassland.",
     "People: LENA III (your baby, 1, blue milkweed in hair) on the ground beside you. LENA II (your daughter, 4, orange iris in hair) 8 tiles east. A woman, 23, with a white poppy, 9 tiles west.",
     "Close by: Stone 1 north. Maple Tree 2 south. Tule Reeds 2 north-west. Canada Goose Pond 3 north-west. 2 Wild Onion (plant), nearest 4 north-east. Big Hard Rock 5 south-east.",
@@ -721,7 +722,7 @@ test("birthdays, a change of food capacity and a baby's tools arrive when they h
   while (R.calls.length < 6 && Date.now() < end) await sleep(5);
   await R.coord.stop();
   // a new life that is born: the birth notice, and a baby's tool list (jump, no think, no pick_up_baby)
-  assert.match(body(R, 0), /^You are a baby girl, 2, of the Kretzschmer family\. You have no first name yet\.\nYou are at \(0, 0\) on grassland\.\n[\s\S]*\nYou were born to LENA of the Kretzschmer family, and you take its name\. You are a baby\. Until you are 3 you need someone to feed you\. Use say with "F" when you are hungry\. You will remember this\.\n\nHands: empty\. Food: 5 of 20\./);
+  assert.match(body(R, 0), /^You are a baby girl, 2, of the Kretzschmer family\. You have no first name yet\.\nYou don’t need to drink water\.\nYou are at \(0, 0\) on grassland\.\n[\s\S]*\nYou were born to LENA of the Kretzschmer family, and you take its name\. You are a baby\. Until you are 3 you need someone to feed you\. Use say with "F" when you are hungry\. You will remember this\.\n\nHands: empty\. Food: 5 of 20\./);
   assert.deepEqual((R.calls[0].opts.extra as any).tools.map((t: any) => t.function.name), names(1));
   // the malformed reply: not in the conversation; the next message says the turn was lost, after the last real result
   assert.equal(R.calls[2].messages.length, R.calls[1].messages.length);
@@ -889,7 +890,7 @@ test("end to end: a founder's whole short life in trace mode on the fake game se
     await until(() => calls.length >= 9, "nine decisions");
     const world = (i: number) => calls[i].messages.at(-1)!.content.replace(/^<tool_response>\n|\n<\/tool_response>$/g, "");
     // birth: who she is, a look, the founder's notice, the closing line
-    assert.match(world(0), /^You are a woman, 14, the first of your family\. You have no first name yet\.\nYou are at \(3, 0\) on grassland\.\nPeople: nobody in view\.\nClose by: nothing\.\nWater: none in view\.\nYou are the first of your family\. Name yourself and your family by saying "I AM" and two words: your first name, then a family name\. You will remember this\.\n\nHands: empty\. Food: 20 of 20\. Weather: comfortable\.$/);
+    assert.match(world(0), /^You are a woman, 14, the first of your family\. You have no first name yet\.\nYou don’t need to drink water\.\nYou are at \(3, 0\) on grassland\.\nPeople: nobody in view\.\nClose by: nothing\.\nWater: none in view\.\nYou are the first of your family\. Name yourself and your family by saying "I AM" and two words: your first name, then a family name\. You will remember this\.\n\nHands: empty\. Food: 20 of 20\. Weather: comfortable\.$/);
     assert.match(world(1), /^You said "I AM LENA STONE"\./);
     assert.match(world(2), /^You are at \(3, 0\) on grassland\.\nPeople: nobody in view\./);
     assert.match(world(3), /^You walked 2 tiles to \(5, 2\)\.\n\nHands/);
@@ -1164,6 +1165,7 @@ test("the goal is in every opening message: after a cut she still reads it, with
   await R.until(() => R.calls.length >= 9, 30_000);
   const cutCall = R.calls.find((c, i) => i > 0 && c.messages.length < R.calls[i - 1].messages.length)!;
   assert.match(cutCall.messages[1].content, /^You are LENA KRETZSCHMER, 23, the first of the Kretzschmer family\. You wear a purple lily in your hair\.\nYour goal, set at 23: Make a Stone Hatchet\.\nYou are at /);
+  assert.doesNotMatch(cutCall.messages[1].content, /need to drink water/);
   // not every turn: the goal text is in the opening and nowhere else once the set_goal call has left the window
   assert.equal(cutCall.messages.map((m) => m.content).join("\n").split("Make a Stone Hatchet.").length - 1, 1);
   assert.doesNotMatch(R.calls[0].messages[1].content, /Your goal/, "no goal yet: no line");
