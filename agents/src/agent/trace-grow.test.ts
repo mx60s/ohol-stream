@@ -1,0 +1,100 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { GameData } from "../game/gameData.ts";
+import { search } from "../game/search.ts";
+import { recallTopic, type RecallCtx } from "./traceview.ts";
+import { call, traceRig } from "./trace-rig.ts";
+
+const gd = new GameData();
+function rig(topics: string[] = []) {
+  return traceRig({ gd, players: [{ id: 1, age: 21, x: 0, y: 0, female: true, held: 0 }],
+    over: { traceCraftingHelp: true, traceRecipeOnly: true, traceWorkingMemory: true },
+    decisions: topics.map(topic => call("recall", { topic })) });
+}
+function context() {
+  const r = rig();
+  return r.A.recallCtx(r.A.viewCtx(r.game.world)) as RecallCtx;
+}
+function suggest(q: string, ctx = context()) {
+  const result = recallTopic(q, ctx, 21, title => assert.fail(q + " selected " + title));
+  assert.doesNotMatch(result, /How it is made|Your open recipe|^- |\buse .+ on\b/im);
+  return result;
+}
+function exact(title: string) {
+  const r = search(gd, title);
+  assert.ok(r.kind === "steps" && r.steps.length && r.goals.every(id => gd.name(id) === title), title);
+}
+
+test("plant and crop searches distinguish the activity from the wild noun", () => {
+  const c = context(), before = { ...c.lookups };
+  const plant = suggest("plant", c);
+  assert.match(plant, /Dry Planted Wheat.*Wild Bean Plant/);
+  assert.ok(plant.length < 150);
+  for (const q of ["crop", "crops", "plant crops", "planting crops", "how to grow crops"]) {
+    const text = suggest(q, c);
+    assert.match(text, /Planted Beans.*Planted Wheat/);
+    assert.doesNotMatch(text, /Wild Bean Plant|Sprinkler|@/);
+  }
+  assert.deepEqual(c.lookups, before);
+  assert.match(suggest("Wild Bean Plant", c), /^Wild Bean Plant\.\nIt is found in the wild\.$/);
+  assert.doesNotMatch(suggest("plant", { ...c, traceRecipeOnly: false }), /Planting examples/);
+  assert.match(suggest("grow wheat", { ...c, traceRecipeOnly: false }), /know nothing called/);
+});
+
+test("grow and plant offer the same verified pages without selecting a noun hit", () => {
+  const c = context();
+  for (const crop of ["wheat", "carrots", "potato", "potatoes", "tomatoes", "tomato", "beans", "corn", "milkweed", "wheat seed head"]) {
+    const options = (prefix: string) => suggest(prefix + " " + crop, c).split("could be: ")[1]?.split(". Recall")[0];
+    const expected = options("plant");
+    assert.ok(expected, crop);
+    expected.split(", ").forEach(exact);
+    for (const verb of ["grow", "growing", "how to grow", "how can I grow"]) assert.equal(options(verb), expected);
+  }
+  assert.match(suggest("grow wheat", c), /Dry Planted Wheat, Wet Planted Wheat/);
+  for (const bad of ["grow water", "plant bowl", "plant tree", "grow a bowl of water", "plant fire", "grow stone", "grow wheat seed head in fertile soil pit", "grow madeup sprouts"]) {
+    assert.match(suggest(bad, c), /know nothing called/, bad);
+  }
+});
+
+test("the same wild object can have a verified cultivation route", () => {
+  const c = context();
+  for (const [q, expected] of [["Ripe Wheat", "Wet Planted Wheat"], ["Milkweed", "Wet Planted Milkweed Seed"], ["Juniper Tree", "Wet Juniper Sapling"]]) {
+    const result = suggest(q, c);
+    assert.match(result, /It is found in the wild\. Also grown/);
+    assert.ok(result.includes(expected));
+    exact(expected);
+  }
+  for (const q of ["Stone", "Wild Bean Plant", "Wild Gooseberry Bush", "Wild Onion (plant)", "Wild Garlic (plant)"]) {
+    const text = suggest(q, c);
+    assert.match(text, /found in the wild/);
+    assert.doesNotMatch(text, /not made|Also grown/);
+  }
+  // Breaking the actual final growth transition removes the second source.
+  const local = new GameData(), parent = local.transition.bind(local);
+  local.transition = (actor, target) => actor === -1 && target === 243 ? undefined : parent(actor, target);
+  assert.doesNotMatch(suggest("Ripe Wheat", { ...c, gd: local }), /Also grown/);
+});
+
+test("people, notes, places and existing pages survive a topic search", async () => {
+  const c = context();
+  c.kept = [{ t: 1, text: "Ask Mira what crops she likes." }];
+  assert.match(suggest("crops", c), /Your notes: 1\. Ask Mira/);
+  c.people["2"] = { name: "PLANT CAMP", x: 1, y: 6 };
+  assert.match(suggest("plant", c), /last saw them at \(1, 6\)/);
+  c.places["Crops"] = { id: 242, at: [[2, 1]] };
+  assert.match(suggest("crops", c), /^Crops: you have seen one at \(2, 1\).*\nYour notes/);
+  c.places["Ripe Wheat"] = { id: 242, at: [[4, 3]] };
+  assert.match(suggest("Ripe Wheat", c), /Ripe Wheat at \(4, 3\)/);
+  const r = rig(["plant", "Fire", "grow corn", "Ripe Wheat", "plant crops", "Wet Planted Wheat", "clear recipe", "water"]);
+  await r.until(() => r.calls.length >= 8);
+  const pages = (i: number) => r.calls[i].messages.map(m => m.content).join("\n").match(/Your open recipe: .+\./g) ?? [];
+  assert.deepEqual(pages(1), []);
+  for (const i of [2, 3, 4, 5]) assert.deepEqual(pages(i), ["Your open recipe: Fire."]);
+  assert.deepEqual(pages(6), ["Your open recipe: Wet Planted Wheat."]);
+  assert.deepEqual(pages(7), []);
+  const selected: string[] = [];
+  for (const q of ["Growing Squash Plant", "Wild Carrot", "Wild Carrot (plant)"]) {
+    recallTopic(q, c, 21, t => { selected.push(t); return false; });
+  }
+  assert.deepEqual(selected, ["Growing Squash Plant", "Wild Carrot", "Wild Carrot (plant)"]);
+});

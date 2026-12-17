@@ -1456,9 +1456,246 @@ function verifiedTitles(gd: GameData, names: string[], limit: number): string[] 
   return titles;
 }
 
+// Index concepts separately from titles. These are cross-references, never instructions
+// or automatic page changes. Match complete phrases, before substring and typo guesses.
+const subjectIndex = new Map<string, readonly string[]>();
+function indexTopic(phrases: string, ...titles: string[]) {
+  for (const phrase of phrases.split("|")) subjectIndex.set(subjectKey(phrase), titles);
+}
+function subjectKey(phrase: string) {
+  return single(normFull(phrase).replace(/\b(axes|knives|branches|bushes|torches|boxes|leaves|dishes)\b/g, w =>
+    w === "knives" ? "knife" : w === "leaves" ? "leaf" : w === "axes" ? "axe" : w.slice(0, -2)))
+    .replace(/\b(?:the|a|an|of|and|with)\b/g, "").replace(/\s+/g, " ").trim();
+}
+
+// Materials and tools
+indexTopic("tool|stone tool|survival tool", "Sharp Stone", "Stone Hatchet", "Stone Hoe", "Flint Chip");
+indexTopic("sharp rock|sharpened stone|sharpen stone|stone blade", "Sharp Stone");
+indexTopic("rock|small rock|hard rock|large rock", "Stone", "Big Hard Rock", "Flat Rock");
+indexTopic("flint tool|flint knife|flint shard|piece of flint", "Flint Chip", "Flint Arrowhead");
+indexTopic("cutting tool|blade|stone knife", "Sharp Stone", "Flint Chip", "Knife");
+indexTopic("stone ax|stone axe|hand axe|hand ax|rock axe|small axe|small curved hatchet", "Stone Hatchet");
+indexTopic("ax|axe|woodcutting axe|chopping tool", "Stone Hatchet", "Steel Axe");
+indexTopic("branch|wood|wooden stick|stick|twig|timber|lumber|dry wood", "Straight Branch", "Small Curved Branch", "Firewood", "Kindling");
+indexTopic("log|wood log|tree trunk|cut wood", "Butt Log", "Firewood");
+indexTopic("long straight branch|straight stick", "Straight Branch");
+indexTopic("curved branch|bent branch|curved stick", "Small Curved Branch");
+indexTopic("pole|wooden pole|shaft|wooden shaft", "Long Straight Shaft", "Short Shaft", "Small Curved Shaft");
+indexTopic("long shaft|straight shaft|long stick|long wooden shaft", "Long Straight Shaft");
+indexTopic("short stick|small shaft|short pole", "Short Shaft");
+indexTopic("string|cord|cordage|twine|fiber|fibre|plant fiber|binding", "Thread", "Rope", "Milkweed Stalk");
+indexTopic("milk weed|milkweed plant|milkweed fiber", "Milkweed", "Milkweed Stalk");
+indexTopic("milkweed thread|thread from milkweed", "Thread");
+indexTopic("milkweed rope|rope from milkweed", "Rope");
+indexTopic("reed|tule", "Tule Reeds", "Harvested Tule", "Reed Bundle");
+indexTopic("cart|handcart|wagon|wheel barrow", "Hand Cart", "Wheelbarrow");
+indexTopic("knife|steel knife|butcher knife|hunting knife", "Knife");
+indexTopic("hammer|wooden hammer|blacksmith hammer", "Mallet", "Smithing Hammer");
+indexTopic("pickaxe|pick axe|mining pick|pickax", "Steel Mining Pick");
+indexTopic("digging tool|digging stick|spade|digging", "Shovel", "Skewer");
+indexTopic("saw|wood saw|handsaw", "Bow Saw");
+indexTopic("smithing|blacksmith|blacksmithing|metalworking", "Forge", "Firing Forge", "Smithing Hammer");
+indexTopic("iron|iron vein|iron mine|iron rock", "Iron Ore", "Muddy Iron Vein");
+indexTopic("steel|steel bar", "Steel Ingot", "Forged Steel Crucible");
+
+// Containers, pottery and water
+indexTopic("storage|container|storage container|carrying container", "Basket", "Wooden Box", "Clay Bowl", "Clay Crock");
+indexTopic("bag|pack", "Basket", "Backpack");
+indexTopic("reed basket|woven basket|straw basket|empty basket|basket weaving", "Basket");
+indexTopic("pottery|ceramic|clay pottery|fired clay", "Clay Bowl", "Clay Plate", "Clay Crock", "Adobe Kiln");
+indexTopic("vessel|pot|cooking pot|pot for cooking", "Clay Crock", "Clay Bowl", "Copper Pot");
+indexTopic("clay pot|clay vessel|clay container|clay jar|ceramic pot", "Clay Crock", "Clay Bowl", "Wet Clay Crock");
+indexTopic("crock|fired crock|ceramic crock", "Clay Crock");
+indexTopic("bowl|cup|clay cup|fired bowl|fired clay bowl|ceramic bowl|empty bowl", "Clay Bowl");
+indexTopic("plate|dish|ceramic plate|fired clay plate", "Clay Plate");
+indexTopic("wet plate|unfired plate|unfired clay plate", "Wet Clay Plate");
+indexTopic("wet bowl|unfired bowl|unfired clay bowl|raw clay bowl", "Wet Clay Bowl");
+indexTopic("wet crock|wet clay pot|unfired crock|unfired clay pot", "Wet Clay Crock");
+indexTopic("clay source|dig clay|potter clay", "Clay Deposit", "Clay Pit", "Clay");
+indexTopic("clay kiln|brick kiln|mud kiln|pottery kiln|ceramic kiln", "Adobe Kiln");
+indexTopic("hot kiln|lit kiln|firing kiln|burning kiln|fire kiln", "Firing Adobe Kiln");
+indexTopic("oven|clay oven|brick oven|mud oven|baking oven|bread oven|stove", "Adobe Oven");
+indexTopic("hot oven|lit oven|burning oven", "Hot Adobe Oven", "Burning Adobe Oven");
+indexTopic("wood tongs|kiln tongs|pottery tongs|wooden tong", "Wooden Tongs");
+indexTopic("furnace|kiln furnace|smelter", "Adobe Kiln", "Forge", "Adobe Oven");
+indexTopic("water container|water vessel|carry water|water carrier|water storage", "Bowl of Water", "Empty Water Pouch", "Full Water Pouch", "Empty Bucket");
+indexTopic("collect water in a bowl|water bowl|bowl filled with water|bowl with water|water in a bowl|clay bowl of water|fill bowl with water", "Bowl of Water");
+indexTopic("water pouch|water bag|water skin|waterskin|canteen|water flask", "Empty Water Pouch", "Full Water Pouch");
+indexTopic("bucket|wooden bucket|water bucket|bucket of water", "Empty Bucket", "Full Bucket of Water");
+indexTopic("water source|freshwater|fresh water|water supply|watering hole|pond water", "Canada Goose Pond", "Natural Spring", "Shallow Well");
+indexTopic("goose pond|pond with goose|pond with egg|water pond", "Canada Goose Pond", "Canada Goose Pond with Egg");
+indexTopic("spring|water spring", "Natural Spring", "Hot Spring");
+indexTopic("dig a well|water well|well building", "Ready Well Site", "Shallow Well", "Deep Well");
+
+// Fire, clothes, shelter and care
+indexTopic("fire pit|fire making|firemaking|cooking fire|bonfire|flame", "Fire");
+indexTopic("fire lighting|ignition|fire starting kit|fire making kit|fire starting tool|bow drill|friction drill", "Fire Bow Drill", "Bow Drill Bow", "Fire");
+indexTopic("firebow drill|fire bowdrill|bow drill for fire|fire making drill", "Fire Bow Drill");
+indexTopic("drill bow|bow for drill|bow for fire drill", "Bow Drill Bow");
+indexTopic("dry tinder|tinder bundle|tinder pile|tinder nest|juniper bark|shredded juniper bark|tinder from juniper", "Juniper Tinder");
+indexTopic("smouldering tinder|smoking tinder|smoldering kindling", "Smoldering Tinder");
+indexTopic("lit tinder|flaming tinder|ignited tinder", "Burning Tinder");
+indexTopic("ember|glowing ember|hot ember", "Ember Shaft", "Ember Leaf");
+indexTopic("ember leaf|burning leaf|hot leaf|leaf with ember|glowing leaf", "Ember Leaf");
+indexTopic("burning shaft|hot shaft|glowing shaft|shaft with ember", "Ember Shaft");
+indexTopic("torch|burning stick|lit stick|carry fire|fire brand", "Firebrand", "Ember Leaf");
+indexTopic("coal|embers from fire|glowing coal", "Hot Coals", "Charcoal");
+indexTopic("fuel|fire fuel|wood fuel|fuel for fire|fuel for campfire", "Kindling", "Firewood", "Charcoal");
+indexTopic("small kindling|kindling wood|chopped kindling|dry kindling|split kindling", "Kindling");
+indexTopic("fire wood|logs for fire|wood for fire|chopped firewood", "Firewood");
+indexTopic("keep campfire lit|keep fire going|rekindle|rekindle fire|relight fire|feed fire", "Fire", "Large Fast Fire", "Large Slow Fire", "Hot Coals");
+indexTopic("jacket|coat|warm coat|fur coat|fur jacket|winter gear|warm layers|cold weather gear|blanket|fur blanket", "Rabbit Fur Coat", "Rabbit Fur Shawl", "Sealskin Coat");
+indexTopic("tunic|shirt|cloth shirt|warm tunic|warm shirt", "Rag Shirt", "Rabbit Fur Shawl");
+indexTopic("rabbit coat|rabbit skin coat|rabbit hide coat|rabbit fur jacket|coat of rabbit fur", "Rabbit Fur Coat");
+indexTopic("winter clothing|wearables", "Rabbit Fur Coat", "Rabbit Fur Hat", "Rabbit Fur Shoe");
+indexTopic("rabbit fur cap|rabbit hat|bunny fur hat", "Rabbit Fur Hat");
+indexTopic("grass skirt|reed clothing", "Reed Skirt");
+indexTopic("loin cloth|legwear|leggings", "Rag Loincloth", "Rabbit Fur Loincloth");
+indexTopic("hat|head covering|hood|cap|fur hat|warm hat", "Rabbit Fur Hat", "Straw Hat", "Rag Hat");
+indexTopic("shoe|boot|warm boots|fur boots|moccasins|fur shoe|warm shoe", "Rabbit Fur Shoe", "Rag Shoe", "Wooden Shoe");
+indexTopic("pelt|fur|animal skin|hide|animal hide", "Rabbit Fur", "Wolf Skin", "Seal Skin");
+indexTopic("rabbit pelt|rabbit hide|rabbit skin|bunny fur", "Rabbit Fur");
+indexTopic("sewing|sewing kit|sewing tool|sew clothes|sewing needle|needle", "Bone Needle", "Needle and Thread");
+indexTopic("threaded needle|needle with thread|sewing needle and thread|stitches|stitch wound|suture", "Needle and Thread");
+indexTopic("back pack|rucksack|knapsack|back bag", "Backpack");
+indexTopic("home|base|camp|camp site|campsite|home base|base camp|settlement|village", "Home Marker", "Pine Wall", "Adobe Wall");
+indexTopic("home beacon|home sign|camp marker|base marker|mark home", "Home Marker");
+indexTopic("wall|house wall|shelter wall|wall construction", "Adobe Wall", "Pine Wall", "Plaster Wall");
+indexTopic("wood wall|wooden wall|wooden house wall", "Pine Wall");
+indexTopic("mud wall|clay wall|mud brick wall", "Adobe Wall");
+indexTopic("brick|mud brick|adobe brick|clay brick", "Adobe", "Adobe Wall");
+indexTopic("door|doorway|wooden door|wood door|house door", "Pine Door");
+indexTopic("floor|flooring|wooden floor|wood floor|wooden flooring", "Pine Floor");
+indexTopic("stake|wooden stake|wood stake|wall stake|building stake|construction stake", "Stakes", "Auto-Orienting Wall Stakes", "Floor Stakes");
+indexTopic("wooden panel|wood panel|wood wall panel", "Pine Panel");
+indexTopic("wooden fence|fencing|gate|animal pen", "Fence", "Property Fence", "Property Gate");
+indexTopic("box|crate|wooden crate|storage box|chest", "Wooden Box");
+indexTopic("medicine|healing|first aid|first aid kit|medical supply|healthcare|wound care|heal a wound|treat wound", "Sterile Wool Pad", "Bowl of Sterile Pads", "Needle and Thread");
+indexTopic("bandage|dressing|sterile dressing|gauze|band aid|clean cloth|sterile pad|sterile wool|clean wool pad|sterilized wool pad", "Sterile Wool Pad");
+indexTopic("wolf bite|treat bite|bite treatment|heal bite wound|clean wound", "Clean Bite Wound", "Sterile Wool Pad");
+indexTopic("boar bite|boar wound|heal hog cut", "Clean Hog Cut", "Sterile Wool Pad");
+
+// Hunting and fishing
+indexTopic("weapon|spear|wooden spear|hunting spear|stone spear|javelin|crossbow|weaponry|hunting weapon|weapons for hunting|defense weapon", "Bow and Arrow", "Knife", "War Sword");
+indexTopic("hunt|hunting|hunting tool|hunting equipment|hunting animal", "Bow and Arrow", "Snare");
+indexTopic("hunting bow|archery|archery bow|longbow|long bow|bow for hunting|bow weapon|archer's bow", "Bow and Arrow", "Yew Bow", "Arrow");
+indexTopic("wooden bow", "Bow Drill Bow", "Yew Bow", "Bow and Arrow");
+indexTopic("bow with arrow|loaded bow", "Bow and Arrow");
+indexTopic("bow made of yew|yew wood bow", "Yew Bow");
+indexTopic("wooden arrow|finished arrow|hunting arrow", "Arrow");
+indexTopic("arrowhead|arrow head|arrow tip|flint arrow head", "Flint Arrowhead");
+indexTopic("feather|arrow feather|arrow fletching", "Goose Feather", "Turkey Feather", "Fletching");
+indexTopic("quiver|arrow case|arrow bag", "Arrow Quiver", "Empty Arrow Quiver");
+indexTopic("trap|animal trap|hunting trap|trapping|trapping animal|traps for rabbits|rabbit trap|bunny trap|rabbit snare|rope trap|snare trap", "Snare", "Snared Rabbit Hole");
+indexTopic("rabbit den|rabbit burrow|rabbit hole|bunny hole|rabbit warren", "Rabbit Hole", "Rabbit Family Hole");
+indexTopic("set snare|set rabbit trap|snared hole|trap on rabbit hole|rabbit hole with snare|set trap", "Snared Rabbit Hole", "Snared Rabbit Family Hole");
+indexTopic("bait|animal bait", "Flat Rock with Rabbit Bait", "Worm");
+indexTopic("rabbit bait|bunny bait|snare bait|bait for rabbit trap|trap bait|mashed burdock", "Flat Rock with Rabbit Bait", "Rabbit Bait Bag");
+indexTopic("baited trap|baited rabbit trap|baited snare|baited rabbit hole|bait snare", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole");
+indexTopic("rabbit|bunny|bunnies|catch rabbit|trap rabbit|trapped rabbit|hunt rabbit", "Snared Rabbit", "Dead Rabbit");
+indexTopic("skin rabbit|butcher rabbit|skinning|rabbit meat|raw rabbit", "Skinned Rabbit", "Rabbit Fur");
+indexTopic("fish|fishing|catch fish|go fishing|fishing gear|fishing tool|fish catching", "Fishing Pole", "Baited Fishing Pole", "Cast Fishing Pole");
+indexTopic("fishing rod|fish pole|fish rod|fishpole|rod for fishing|hooked fishing pole|fishing pole with hook|fishing line with hook|hook|fishhook|fishing hook|fish hook|hook for fishing pole|bone hook", "Fishing Pole");
+indexTopic("unhooked fishing pole|hookless fishing pole|fishing rod without hook|pole without hook|unbaited hookless rod", "Fishing Pole without Hook");
+indexTopic("line|fishing line|fish line|line for fishing", "Fishing Pole", "Thread");
+indexTopic("earthworm|dig worms", "Worm", "Worm Pit");
+indexTopic("fish bait|fishing bait|bait for fish|worm bait|fish food", "Worm", "Baited Fishing Pole");
+indexTopic("baited fishing rod|baited pole|pole with worm|bait fishing pole|fishing pole with bait", "Baited Fishing Pole");
+indexTopic("cast line|cast fishing rod|cast fishing line|ice fishing|fish in ice hole|fishing hole", "Cast Fishing Pole", "Ice Hole");
+indexTopic("fishing net|fish net|netting|shrimp net|cast net", "Net", "Cast Net");
+
+// Food, planting, and cooking
+indexTopic("wild food|edible plant|forage|foraging|things to eat|edible food|food source", "Gooseberry", "Wild Carrot", "Wild Onion", "Burdock Root");
+indexTopic("berry|wild berry|edible berry|berry picking", "Gooseberry", "Wild Gooseberry Bush");
+indexTopic("goose berry|gooseberries|wild gooseberries", "Gooseberry");
+indexTopic("berry bush|gooseberry bush|wild berry bush", "Wild Gooseberry Bush", "Domestic Gooseberry Bush");
+indexTopic("garlic|garlic bulb|wild garlic clove", "Wild Garlic", "Garlic Clove");
+indexTopic("burdock plant|dig burdock|edible root", "Burdock Root", "Dug Burdock");
+indexTopic("cactus|prickly pear|barrel cactus fruit", "Cactus Fruit", "Fruiting Barrel Cactus");
+indexTopic("banana tree|banana fruit", "Banana", "Banana Plant");
+indexTopic("egg|raw egg|chicken egg|fresh egg|wild goose egg", "Cold Goose Egg", "Bowl of Goose Eggs");
+indexTopic("meat|wild meat|animal meat|game meat", "Skinned Rabbit", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
+indexTopic("fruit|wild fruit", "Gooseberry", "Cactus Fruit", "Banana");
+indexTopic("vegetable|veggies", "Wild Carrot", "Wild Onion", "Burdock Root");
+indexTopic("ration|meal|prepared food|food supply", "Bowl of Gooseberries", "Cooked Rabbit", "Cooked Goose", "Slice of Bread");
+indexTopic("garden|gardening|farming methods|growing food", "Deep Tilled Row", "Dry Planted Wheat", "Dry Planted Carrots");
+indexTopic("farm tool|farming tool|farm equipment|gardening tool|tilling tool", "Stone Hoe", "Steel Hoe", "Skewer", "Basket of Soil");
+indexTopic("soil|dirt|fertile earth|planting soil|garden soil", "Fertile Soil Deposit", "Fertile Soil Pile", "Basket of Soil", "Bowl of Soil");
+indexTopic("soil deposit|fertile soil source|dirt deposit|fertile dirt deposit", "Fertile Soil Deposit");
+indexTopic("soil pit|dirt pit|empty soil pit", "Fertile Soil Pit");
+indexTopic("soil pile|pile of soil|pile of fertile soil|dirt pile|soil heap", "Fertile Soil Pile");
+indexTopic("basket with soil|soil basket|basket of dirt|basket of fertile soil|collect soil in basket|fill basket with soil", "Basket of Soil");
+indexTopic("bowl of dirt|soil bowl|clay bowl with soil|bowl of fertile soil", "Bowl of Soil");
+indexTopic("fertilizer|fertiliser|compost|compost heap|compost pile", "Dry Compost Pile", "Wet Compost Pile", "Composted Soil");
+indexTopic("till|tilling|tilled soil|tilled row|till row|till soil|plow|plough|plowed field|farm plot|planting bed|field|tilled earth", "Deep Tilled Row", "Shallow Tilled Row");
+indexTopic("deeply tilled row|deep tilled soil|deep row|deep tilling", "Deep Tilled Row");
+indexTopic("farming hoe|farm hoe|garden hoe|hand hoe", "Stone Hoe", "Steel Hoe");
+indexTopic("seed|crop seed|seedling", "Wheat Seed Head", "Carrot Seed Head", "Gooseberry Seed", "Milkweed Seed");
+indexTopic("irrigation|watering|water crops|watering plants|watering can", "Bowl of Water", "Wet Planted Wheat", "Wet Planted Carrots");
+indexTopic("wheat seed|wheat seedhead|seed wheat", "Wheat Seed Head");
+indexTopic("carrot seed|carrot seedhead", "Carrot Seed Head", "Bowl of Carrot Seeds");
+indexTopic("berry seed|goose berry seed", "Gooseberry Seed");
+indexTopic("corn seed|maize seed", "Corn Kernel", "Bowl of Corn Seeds");
+indexTopic("wheat harvest|harvest wheat|harvesting wheat|cut wheat|wheat bundle|wheat sheaves|grain|wheat grain", "Harvested Wheat", "Wheat Sheaf", "Threshed Wheat");
+indexTopic("hay|wheat straw", "Straw");
+indexTopic("cook|cooking|cooked", "Cooked Omelette", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
+indexTopic("wild carrot plant|carrot plant|seeding carrots in wild", "Wild Carrot (plant)", "Seeding Wild Carrot");
+indexTopic("wild mushroom|mushroom", "Psilocybe Mushroom");
+indexTopic("cook meat|cooked meat|roast meat|cooked food|cooking food", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
+indexTopic("omelet|omelette|egg omelet|hot egg|goose omelette|fried egg|cook egg|cooked egg|cook goose egg|cooked goose egg", "Cooked Omelette", "Omelette");
+indexTopic("flat stone|large flat stone", "Flat Rock");
+indexTopic("hot rock|hot stone|heated flat rock|hot flat stone|cooking stone|heated rock|frying pan|skillet|griddle|pan", "Hot Flat Rock");
+indexTopic("wooden skewer|roasting stick|cooking skewer", "Skewer");
+indexTopic("loaf|loaf of bread|baking bread", "Baked Bread");
+indexTopic("flour|ground wheat|wheat flour|grind wheat|flour bowl", "Bowl of Flour");
+indexTopic("dough|bread dough|leavened dough|wheat dough", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
+indexTopic("pie|pies|baking|bake pie|meat pie", "Cooked Berry Pie", "Cooked Rabbit Pie", "Cooked Carrot Pie");
+indexTopic("berry pie|gooseberry pie|fruit pie|bake berry pie", "Cooked Berry Pie", "Raw Berry Pie");
+indexTopic("soup|broth", "Turkey Broth", "Bowl of Turkey Broth");
+
+indexTopic("hunt wolf|shoot wolf|kill wolf|wolf hunting", "Shot Wolf", "Dead Wolf with Arrow");
+indexTopic("hunt boar|shoot boar|wild boar hunting|hunt wild boar|shoot wild boar", "Shot Boar", "Dead Boar");
+indexTopic("hunt turkey|shoot turkey|turkey hunting|dead turkey", "Shot Turkey");
+indexTopic("hunt goose|shoot goose|kill goose|goose hunting", "Pond with Dead Goose", "Dead Canada Goose");
+indexTopic("hunt bison|shoot bison|buffalo hunting|hunt buffalo|dead buffalo", "Shot Bison", "Dead Bison");
+indexTopic("roast rabbit|roasted rabbit|grilled rabbit|cooked rabbit meat", "Cooked Rabbit");
+indexTopic("roast goose|roasted goose|grilled goose", "Cooked Goose");
+indexTopic("roast turkey|roasted turkey|grilled turkey|turkey dinner", "Cooked Turkey", "Carved Turkey on Plate");
+
+// "Water wheat" and "watered carrots" are searches for wet planted titles.
+// Require a complete match on the crop, so "water bottle" never gets a farm page.
+function wateringTitles(gd: GameData, key: string): string[] {
+  const query = /^(?:water|watered|watering) (?:dry )?(?:planted )?(.+)$/.exec(key);
+  if (!query) return [];
+  const titles = processTitles(gd, "plant " + query[1]).filter(name => /^Wet Planted /.test(name) &&
+    subjectKey(name.slice(12)).replace(/ seed$/, "") === query[1].replace(/ seed$/, ""));
+  return verifiedTitles(gd, titles, 4);
+}
+
+function subjectTitles(gd: GameData, topic: string, words: string): string[] {
+  const key = subjectKey(words.replace(/^how (?:can i|do i|to) /, ""));
+  if (words === "bows") return verifiedTitles(gd, ["Bow Drill Bow", "Yew Bow", "Bow and Arrow"], 3);
+  const lit = /^(?:how (?:can i |do i |to ))?light(?:ing)? (?:an? |the )?(?:adobe )?(kiln|oven)$/.exec(normFull(topic));
+  if (lit) return verifiedTitles(gd, lit[1] === "kiln" ? ["Firing Adobe Kiln"] : ["Burning Adobe Oven", "Hot Adobe Oven"], 2);
+  const names = subjectIndex.get(key) ?? subjectIndex.get(key.replace(/^(?:basic|simple|small|primitive|early) /, ""));
+  if (!names) {
+    const singular = single(words);
+    const item = singular !== words ? gd.idByName(singular) : null;
+    if (item != null && normFull(gd.name(item)) === singular) {
+      const name = gd.name(item);
+      if (gd.depth(item) === 0 || verifiedTitles(gd, [name], 1).length) return [name];
+    }
+    return wateringTitles(gd, key);
+  }
+  return names.filter(name => {
+    const r = search(gd, name);
+    return r.kind === "steps" && r.goals.every(id => gd.name(id) === name && (r.steps.length > 0 || gd.depth(id) === 0));
+  }).slice(0, 4);
+}
+
 function shelterTopic(words: string): boolean {
   const subject = words.replace(/^(?:simple|basic) /, "").replace(/ (?:construction|structure|framework)$/, "");
-  return /^(?:shelters?|huts?|houses?|housing|lean ?tos?|tents?|buildings?)$/.test(subject);
+  return /^(?:shelters?|huts?|houses?|housing|lean ?tos?|tents?|buildings?|structures?|cabins?|shacks?|home)$/.test(subject);
 }
 
 /** Plain material + part names exclude stakes, unfinished walls and open doors. */
@@ -1612,6 +1849,40 @@ function nearbyRecipes(gd: GameData, words: string, ambiguous: boolean): string[
   return verifiedTitles(gd, ordered.map(([name]) => name), 5);
 }
 
+/** A wild object's shortest recipe has no steps. Check the actual tile changes
+ * from a tilled row before naming a second source for the very same object. */
+function grownTitles(gd: GameData, goal: number): string[] {
+  const row = gd.idByName("Deep Tilled Row");
+  if (row == null) return [];
+  const paths = new Map<number, string[]>([[row, []]]);
+  for (const [tile, titles] of paths) {
+    for (const t of gd.usesAsTarget(tile)) {
+      const next = t.newTarget;
+      if (paths.has(next) || !gd.isPermanent(next) || gd.get(next)?.parent || gd.isPlaceholder(next)) continue;
+      if (t.actor < -1 || gd.transition(t.actor, tile) !== t) continue;
+      if (t.actor > 0 && (gd.get(t.actor)?.parent || gd.isPlaceholder(t.actor) || !Number.isFinite(gd.depth(t.actor)))) continue;
+      if (next === goal) return verifiedTitles(gd, titles, 2);
+      const name = gd.name(next);
+      paths.set(next, /^Dry /.test(name) ? [name] : /^Wet /.test(name) ? [...titles, name] : titles);
+    }
+  }
+  return [];
+}
+
+function plantingExamples(gd: GameData, both: boolean): string {
+  const choices = nearbyRecipes(gd, "planting", false).slice(0, both ? 2 : 3);
+  const parts = choices.length ? [`Planting examples include ${new Intl.ListFormat("en").format(choices)}.`] : [];
+  if (both) {
+    const plants = search(gd, "plant");
+    const wild = plants.kind === "several" ? plants.names.filter(n => {
+      const id = gd.idByName(n);
+      return id != null && gd.depth(id) === 0 && !gd.isFood(id) && gd.name(id) === n;
+    }).slice(0, 2) : [];
+    if (wild.length) parts.push(`Wild plants include ${wild.join(" and ")}.`);
+  }
+  return parts.join(" ");
+}
+
 /**
  * What she knows about one topic: a person (who they are and where she last saw them), a kind of place ("water",
  * "food", "warmth"), or a thing (how it is made, by the game's hint search; her notes about it; where she has seen the
@@ -1704,7 +1975,18 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const canSuggest = c.traceRecipeOnly && !garments.length && !where && !/^(?:my|your|our) /i.test(t);
   // A broad category takes precedence over partial titles ("Wick Housing") and spelling guesses ("Horse").
   const shelter = canSuggest && shelterTopic(wordsForRecipe) && c.gd.idByName(t) == null && c.gd.idByName(wordsForRecipe) == null;
-  const r: SearchResult = shelter ? { kind: "none", query: t }
+  // A leading activity verb is distinct from a full title such as "Growing Squash Plant".
+  // Parenthesized stage qualifiers, e.g. Wild Carrot (plant), exist only on displayed titles.
+  const exact = t.includes("(") || c.gd.idByName(t) != null ||
+    (c.gd.idByName(wordsForRecipe) != null && !/^(?:how .+ )?light(?:ing)? /.test(normFull(t)));
+  const subjects = canSuggest && !exact && !shelter ? subjectTitles(c.gd, t, wordsForRecipe) : [];
+  // Family and care terms refer to people or actions. Do not send e.g. "mother" to a grave.
+  const nonItem = c.traceRecipeOnly && !exact && /^(?:baby|babies|child|children|mother|infant|newborn|starving|hungry|hunger|nurse|nursing|breastfeed|breastfeeding|childcare|feed (?:a )?(?:baby|child)|baby care|baby food|baby feeding|drink|drinking water|drink water|thirst|hydration)$/.test(wordsForRecipe);
+  const activityWords = wordsForRecipe.replace(/^(.+) (?:farm|farming|field|bed)$/, "plant $1")
+    .replace(/^(?:sow|sowing)(?= |$)/, "plant").replace(/\b(?:berries|berry bush|berry)\b/, "gooseberry").replace(/\bmaize\b/, "corn");
+  const planting = canSuggest && !subjects.length && /^(?:how (?:can i |do i |to ))?(?:(?:plant|planting|grow|growing)(?: (.+))?|crops?)$/.exec(activityWords);
+  const activity = planting && !exact;
+  const r: SearchResult = shelter || activity || subjects.length || nonItem ? { kind: "none", query: t }
     : garments.length ? search(c.gd, garments[0]) : recipeSearch(c.gd, t, wordsForRecipe);
   // Client search can reduce a category to one shallowest match. Before pinning a
   // long page, ask for a title if there are multiple genuine options. Keep exact
@@ -1713,24 +1995,37 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     /^[a-z]{3,}$/i.test(wordsForRecipe) &&
     !r.goals.some(id => single(normFull(c.gd.name(id))) === single(normFull(wordsForRecipe)));
   const place = r.kind === "none" ? rememberedPlace(t, c.places, pos, c.gameS) : null;
-  if (shelter && !place) {
+  if (activity) {
+    if (!place || nameMatch(t, place.name) !== 2) {
+      const crop = planting[1];
+      if (!crop || /^(?:a |the )?crops?$/.test(crop)) {
+        const examples = plantingExamples(c.gd, wordsForRecipe === "plant");
+        if (examples) L.push(examples);
+      } else {
+        // A bowl or water is used in planting but is not itself a crop.
+        const subject = crop.replace(/\btomatoes\b/g, "tomato").replace(/\bpotato\b/g, "potatoes");
+        const terms = catalogTerms(subject).filter(w => !["dry", "wet", "planted"].includes(w));
+        const matches = processTitles(c.gd, "plant " + subject).filter(name => terms.some(w => catalogTerms(name).includes(w)));
+        const names = verifiedTitles(c.gd, matches, 7);
+        if (names.length) L.push(names.length > 6 ? `Too many things match "${t}". For example: ${names.slice(0, 6).join(", ")}.`
+          : `"${t}" could be: ${names.join(", ")}. Recall one by its full name.`);
+      }
+    }
+  } else if (shelter && !place) {
     const parts = shelterExamples(c.gd);
     if (parts.length) return [`Shelter parts: ${parts.join(", ")}.`, ...(notesPart ? [notesPart] : [])].join("\n");
-  } else if (canSuggest && !place && (r.kind === "none" || broad)) {
-    // Missing equipment topics take precedence over spelling matches such as "spear" → "Shears".
-    const suggestions = !broad && /^(?:spear|weapon)s?$/.test(wordsForRecipe) ? verifiedTitles(c.gd, ["Bow and Arrow", "Knife", "War Sword"], 3)
-      : !broad && /^(?:hunting bow|archery)$/.test(wordsForRecipe) ? verifiedTitles(c.gd, ["Bow and Arrow", "Yew Bow", "Arrow"], 3)
-      : !broad && /^hunt(?:ing)?$/.test(wordsForRecipe) ? verifiedTitles(c.gd, ["Bow and Arrow", "Snare"], 2)
-      : nearbyRecipes(c.gd, wordsForRecipe, !!broad);
+  } else if (canSuggest && !nonItem && !place && (r.kind === "none" || broad)) {
+    const suggestions = subjects.length ? subjects : nearbyRecipes(c.gd, wordsForRecipe, !!broad);
+    const label = subjects.some(name => c.gd.depth(c.gd.idByName(name)!) === 0) ? "titles" : "recipes";
     if (suggestions.length >= (broad ? 2 : 1)) {
-      L.push(`No exact match for "${t}". Related recipes: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);
+      L.push(`No exact match for "${t}". Related ${label}: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);
       if (notesPart) L.push(notesPart);
       return L.join("\n");
     }
   }
   if (r.kind === "none") {
     if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}${place.stale ? " (may be gone)" : ""}.`);
-    else L.push(`You know nothing called "${t}": no person you have met, no kind of place, and no thing.`);
+    else if (!activity || !L.length) L.push(`You know nothing called "${t}": no person you have met, no kind of place, and no thing.`);
     if (notesPart) L.push(notesPart);
     return L.join("\n");
   }
@@ -1764,7 +2059,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       L.push(`How it is made${first < Math.floor(age) ? ` (you looked this up at ${first})` : ""}:\n${steps.map((l) => (l.startsWith("-") ? l : `- ${l}`)).join("\n")}`);
       if (selected) L.push('You will keep this recipe open. Look up another recipe to switch, or recall "clear recipe" to close it.');
     }
-    else L.push(r.goals.some((id) => c.gd.depth(id) === 0) ? "It is found in the wild; it is not made." : "You do not know how it is made.");
+    else if (r.goals.some(id => c.gd.depth(id) === 0)) {
+      const other = canSuggest && r.goals.length === 1 ? grownTitles(c.gd, r.goals[0]) : [];
+      L.push("It is found in the wild." + (other.length ? ` Also grown (${other.join(", ")}).` : ""));
+    } else L.push("You do not know how it is made.");
     if (c.traceDecayInfo && selected) {
       const times = recipeLifetimes(c, r.goals, recipe, steps);
       if (times) L.push(times);

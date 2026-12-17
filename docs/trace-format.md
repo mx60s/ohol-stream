@@ -651,6 +651,18 @@ recipe and the lookup history unchanged. They appear only in the reply to that
 search. Person and place recall, notes and the original client search still work
 as before.
 
+With the recipe-only book, a complete subject phrase takes precedence over partial
+titles and spelling guesses. For example, `jacket` offers coats and `hook` offers
+Fishing Pole. Only titles whose exact lookup returns steps or a wild source qualify.
+The book labels mixed results as related titles. The player chooses whether to open
+one, even when only one related title remains. An exact name such as
+`Fishing Pole without Hook` retains its own page.
+
+`plant` lists both examples of planting and wild plant names. `grow wheat` and
+`plant wheat` offer the same titles. When a wild object can also grow, a search
+can name its dry and wet cultivation pages. This requires transitions from a tilled
+row back to the same object ID. Similar names on their own do not qualify.
+
 In recipe-only mode, asking about a house, hut, shelter or similar building returns up to
 four craftable part names from the catalog. For example, `how to build a shelter` can return
 “Shelter parts: Pine Door, Pine Floor, Pine Wall, Adobe Wall.” The book stays on its current
