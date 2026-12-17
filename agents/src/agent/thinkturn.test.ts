@@ -763,6 +763,24 @@ test("an unreadable or cut-off ordinary reply counts against the replies' alarm;
   assert.match(R.calls[1].obs, /\(unreadable reply\) -> wasted turn: your reply had no JSON object/);
 });
 
+test("brief memory is opt-in and requires trace format and hunger assistance", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const url = new URL("../config.ts", import.meta.url);
+  const check = (more: Record<string, string>) => spawnSync(process.execPath,
+    ["--import", "tsx", "--input-type=module", "-e", `import { config } from "${url}"; console.log(config.traceBriefMemory)`],
+    { cwd: new URL("../../", import.meta.url), encoding: "utf8", env: {
+      TMPDIR: process.env.TMPDIR, TSX_DISABLE_CACHE: "1", OHOL_NO_DOTENV: "1",
+      TRACE_FORMAT: "1", PERSON_NAMES: "1", EXCLUSIVE_ACTIONS: "1", ACTION_LIST: "0", TRACE_HUNGER_ASSIST: "1", ...more,
+    } });
+  assert.equal(check({}).stdout.trim(), "false");
+  assert.equal(check({ TRACE_BRIEF_MEMORY: "0", TRACE_HUNGER_ASSIST: "0" }).stdout.trim(), "false");
+  assert.equal(check({ TRACE_BRIEF_MEMORY: "1" }).stdout.trim(), "true");
+  for (const v of ["", "yes", "2"]) assert.match(check({ TRACE_BRIEF_MEMORY: v }).stderr, /TRACE_BRIEF_MEMORY must be 0 or 1/);
+  for (const k of ["TRACE_FORMAT", "TRACE_HUNGER_ASSIST"]) {
+    assert.match(check({ TRACE_BRIEF_MEMORY: "1", [k]: "0" }).stderr, /TRACE_BRIEF_MEMORY=1 requires TRACE_FORMAT=1 and TRACE_HUNGER_ASSIST=1/);
+  }
+});
+
 test("a resumed run must have been started with the same thinking, reply and danger settings: the fields are named", async () => {
   const { mkdtempSync, mkdirSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
@@ -791,6 +809,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.ok(RESUME_FIELDS.includes("traceDecayInfo"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceDecayInfo: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceDecayInfo: true }, false).problems[0], /traceDecayInfo false/);
+  assert.ok(RESUME_FIELDS.includes("traceBriefMemory"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceBriefMemory: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, traceBriefMemory: true }, false).problems[0], /traceBriefMemory false; the settings now say true/);
   assert.ok(RESUME_FIELDS.includes("traceCraftingHelp"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, traceCraftingHelp: true }, false).problems[0], /traceCraftingHelp false/);
@@ -818,6 +839,10 @@ test("a resumed run must have been started with the same thinking, reply and dan
   assert.match(p[0], /started with other settings: llmOrdinaryThinking "on" -> "off", thinkTurns 3 -> 6; .*NEW_RUN=1/);
   assert.deepEqual(resumedSettingsProblems(dir, now, true).problems, [], "a new run compares nothing");
   assert.match(resumedSettingsProblems(dir, { ...was, thinkHint: true }, false).problems[0], /started with thinkHint null; the settings now say true/, "not recorded = different");
+  const brief = { ...was, traceFormat: true, traceHungerAssist: true, traceBriefMemory: true };
+  writeFileSync(path.join(dir, "r1-a-1", "settings.json"), JSON.stringify({ effective: { config: brief } }));
+  assert.deepEqual(resumedSettingsProblems(dir, brief, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...brief, traceBriefMemory: false }, false).problems[0], /traceBriefMemory true; the settings now say false/);
   const directYears = { ...was, memoryYearThinking: false };
   writeFileSync(path.join(dir, "r1-a-1", "settings.json"), JSON.stringify({ effective: { config: directYears } }));
   assert.deepEqual(resumedSettingsProblems(dir, directYears, false).problems, []);

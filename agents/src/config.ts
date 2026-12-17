@@ -659,6 +659,8 @@ export const config = {
   /** Include a current food suggestion at every critically hungry decision from age three. */
   autoForage: env.AUTO_FORAGE !== "0",
   traceHungerAssist: env.TRACE_HUNGER_ASSIST === "1",
+  /** Temporarily shorten ordinary trace history during repeated actions under a hunger advisory. */
+  traceBriefMemory: env.TRACE_BRIEF_MEMORY === "1",
   /** Describe the short timers in the trace and their usual lifetimes on recipe lookup. */
   traceDecayInfo: env.TRACE_DECAY_INFO === "1",
   /** A personally chosen recipe survives history cuts; show usable nearby ingredients and short-lived objects. */
@@ -934,6 +936,8 @@ export type Config = typeof config;
   if (env.AUTO_FORAGE !== undefined && !["0", "1"].includes(env.AUTO_FORAGE)) problems.push("AUTO_FORAGE must be 0 or 1");
   if (env.TRACE_HUNGER_ASSIST && !["0", "1"].includes(env.TRACE_HUNGER_ASSIST)) problems.push("TRACE_HUNGER_ASSIST must be 0 or 1");
   if (config.traceHungerAssist && !config.traceFormat) problems.push("TRACE_HUNGER_ASSIST=1 requires TRACE_FORMAT=1");
+  if (env.TRACE_BRIEF_MEMORY !== undefined && !["0", "1"].includes(env.TRACE_BRIEF_MEMORY)) problems.push("TRACE_BRIEF_MEMORY must be 0 or 1");
+  if (config.traceBriefMemory && (!config.traceFormat || !config.traceHungerAssist)) problems.push("TRACE_BRIEF_MEMORY=1 requires TRACE_FORMAT=1 and TRACE_HUNGER_ASSIST=1");
   if (env.TRACE_DECAY_INFO !== undefined && !["0", "1"].includes(env.TRACE_DECAY_INFO)) problems.push("TRACE_DECAY_INFO must be 0 or 1");
   if (config.traceDecayInfo && (!config.traceFormat || !config.traceCraftingHelp)) problems.push("TRACE_DECAY_INFO=1 requires TRACE_FORMAT=1 and TRACE_CRAFTING_HELP=1");
   if (env.TRACE_CRAFTING_HELP && !["0", "1"].includes(env.TRACE_CRAFTING_HELP)) problems.push("TRACE_CRAFTING_HELP must be 0 or 1");

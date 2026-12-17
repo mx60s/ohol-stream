@@ -45,6 +45,7 @@ import { groundConflict, namesGround, nearestGround } from "./trace-ground.ts";
 import { besideObservation, rememberLookup } from "./recipe-memory.ts";
 import { recentPlaces, withSightings } from "./recent-places.ts";
 import { traceCraftingPanel } from "./trace-crafting.ts";
+import { briefHistory, recordBriefMemory, sameWorkPeriod } from "./brief-memory.ts";
 import { traceStall } from "./trace-stall.ts";
 import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, singleRecipeView, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, keepFarPlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type FarSight, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
@@ -2034,7 +2035,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (hint) L.push(hint);
     if (hunger) L.push(hunger.text);
     const body = L.join("\n");
-    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [snapCraft, hunger?.text].filter(Boolean).join("\n")), foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters, far };
+    return { text: `${body}${body ? "\n\n" : ""}${statusLine(c)}`, snap: snapText(c, goalLine, [snapCraft, hunger?.text].filter(Boolean).join("\n")), hungerCue: hunger?.text, foodShown: hunger?.source, keys: viewKeys(c), kinds: nv.kinds, notices, due, heard, seen, babies, letters, far };
   }
 
   private craftingScene(c: ViewCtx, looked = false) {
@@ -2147,7 +2148,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       const baby = world.players.get(Number(id));
       return baby?.ancestors[0] === me.id && world.currentAge(baby) < BABY_AGE;
     });
-    const calm = memory && !ownCry && !this.traceHungerAdvice(world);
+    const calm = memory && !ownCry && !current.hungerCue;
     const places = calm && !this.cfg.traceRecipeOnly
       ? recentPlaces(this.viewCtx(world), tr.mem, tr.recipe) : "";
     const draft = places ? { ...current, text: withSightings(current.text, places) } : current;
@@ -2166,11 +2167,25 @@ export class Agent implements TurnAgent<TurnPlan> {
     // duplicate recipe rows on this request alone before cutting whole turns.
     let omitRows = false;
     const beforeCut = () => !this.cfg.traceRecipeOnly && !omitRows && (omitRows = withoutEarlierRecipeSteps(tr, draft.text) !== tr);
-    const view = () => this.cfg.traceRecipeOnly ? singleRecipeView(tr) : omitRows ? withoutEarlierRecipeSteps(tr, draft.text) : tr;
+    // Preserve migration, care, deliberate lookups, reflection and travel. The
+    // first decision in the pattern is ordinary even on a hunger threshold.
+    const briefPeriod = this.cfg.traceBriefMemory && !!current.hungerCue && tr.briefMemory !== "used" &&
+        !ownCry && !world.carrierOf(me) && me.held.id >= 0 && !this.gd.condition(me.held.id) &&
+        (current.foodShown?.kind === "nearby" || this.gd.isFood(me.held.id))
+      ? sameWorkPeriod(tr.turns) : 0;
+    let brief = briefPeriod && !this.obsUrgent ? briefHistory(tr, this.traceYears()) : null;
+    const view = () => this.cfg.traceRecipeOnly ? singleRecipeView(brief ?? tr) :
+      brief ?? (omitRows ? withoutEarlierRecipeSteps(tr, draft.text) : tr);
     const withWire = (): ChatOptions => (native ? { ...base, wire: traceNativeMessages(system, view(), draft.text, { cache }) } : base);
     // the token budget: the window is cut ahead of time whenever this request plus its reply would not fit the model's
     // context (LLM_MAX_MODEL_LEN), so the server never has to refuse it or cut the reply short
-    if (fitWindow(tr, { limit: this.cfg.llmMaxModelLen ?? 0, budget: this.cfg.llmReplyMaxTokens ?? 400, years: this.traceYears(), beforeCut, estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, view(), draft.text, wire), tools)) })) this.traceBudgetCut = true;
+    const limit = this.cfg.llmMaxModelLen ?? 0, budget = this.cfg.llmReplyMaxTokens ?? 400;
+    const estimate = () => this.traceGauge.estimate(requestChars(traceMessages(system, view(), draft.text, wire), tools));
+    // A fresh look can be large. Fall back to ordinary fitting before sending
+    // an oversized snapshot. A successful temporary view never evicts history.
+    if (brief && limit > 0 && estimate() + budget > limit) brief = null;
+    if (!brief && fitWindow(tr, { limit, budget, years: this.traceYears(), beforeCut, estimate })) this.traceBudgetCut = true;
+    const briefFields = brief ? { briefPeriod, briefOmitted: tr.turns.length - 1 } : {};
     let opts = withWire();
     // Fit the normal history first. Only this ordinary request sees past calls without
     // their action rationales. Observations (including think results) and saved turns stay intact.
@@ -2178,12 +2193,13 @@ export class Agent implements TurnAgent<TurnPlan> {
       ? traceStall(tr.turns, draft.text, calm) : 0;
     // Single failures already have a repeat guard. After a think turn, give the model
     // its full history to act on the result, even if the preceding lap still matches.
-    const callsOnly = period > 1 && tr.turns.at(-1)?.name !== "think";
+    const callsOnly = !brief && period > 1 && tr.turns.at(-1)?.name !== "think";
     // Rebuild from the new window on retry. Store the original turn and
     // record the actual observation that went over the wire in llm.jsonl.
     let shown = draft.text;
     const render = () => {
       const original = view();
+      if (brief) return traceMessages(system, original, draft.text, { ...wire, loopCompression: false });
       const { history, text } = this.cfg.traceBookPosition && calm && !native &&
           !world.carrierOf(me) && me.held.id >= 0 && !this.gd.condition(me.held.id)
         ? besideObservation(original, draft.text) : { history: original, text: draft.text };
@@ -2214,7 +2230,9 @@ export class Agent implements TurnAgent<TurnPlan> {
         }
       } catch (e0) {
         if (base.signal?.aborted) return null;
-        if (!contextLengthError(e0)) throw e0;
+        // A short request already has just its last call. There is nothing
+        // left to trim. Do not retry it unchanged or cut the real history.
+        if (brief || !contextLengthError(e0)) throw e0;
         // One context retry within the same deadline. Try dropping duplicate
         // recipe steps first, otherwise halve the window as usual.
         trimmedFor = describeLlmError(e0);
@@ -2235,7 +2253,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       // Some routers report "no endpoints support the requested parameters" as HTTP 404.
       const refusedFormat = this.cfg.traceStrictReply && !contextLengthError(e) && (requestOnlyError(e) ||
         (e instanceof LlmHttpError && e.status === 404 && /response.format|structural.tag|requested parameters/i.test(e.message)));
-      this.log.write("llm.jsonl", { t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(), ...this.thinkingField(), ...this.nudgeField(), trace: this.traceField(), error: String(e), ...(refusedFormat ? { kind: "error", traceValidationError: String(e) } : {}), ...(e instanceof LlmDeadlineError ? { deadline: true } : {}), ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}), ...this.callTags(route) });
+      this.log.write("llm.jsonl", { t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(), ...this.thinkingField(), ...this.nudgeField(), trace: { ...this.traceField(), ...briefFields }, error: String(e), ...(refusedFormat ? { kind: "error", traceValidationError: String(e) } : {}), ...(e instanceof LlmDeadlineError ? { deadline: true } : {}), ...(trimmedFor ? { contextTrimmed: trimmedFor } : {}), ...this.callTags(route) });
       this.pending = [...consumed, ...this.pending].slice(-PENDING_MAX);
       if (refusedFormat) {
         this.failTraceContract(String(e));
@@ -2249,7 +2267,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (base.signal?.aborted) return null;
     // A calls-only prompt has a different token density. Teaching it to the
     // ordinary window estimator could evict history on the next full request.
-    if (!callsOnly) this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
+    if (!brief && !callsOnly) this.traceGauge.observe(requestChars(messages, tools), res.promptTokens);
     let parsed = this.cfg.traceStrictReply ? parseStrictTraceReply(res, tools, sayLimit(age), this.cfg.traceSingleSentence, true) : parseTraceReply(res.text, res.toolCalls);
     // TRACE_WIRE=native: the call cannot be forced (Claude Sonnet 5.5 refuses a forced tool choice), and the model
     // sometimes answers with words alone, as if reporting to someone. It is asked once more within the same decision, with
@@ -2280,7 +2298,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     // `reply` the raw reply, as on the page, so readers of either format find them in the same place
     this.log.write("llm.jsonl", {
       t: Date.now(), agentId: this.id, playerId: world.selfId, lifeIndex: this.lifeIndex, ...this.roundField(),
-      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
+      ...this.thinkingField(), ...this.nudgeField(), ...(thinkContext ? { thinkContext } : {}), trace: { ...this.traceField(), ...briefFields, ...(callsOnly ? { loopIntervention: "actions", loopPeriod: period } : {}), ...(!brief && wire.loopCompression ? { compressedTurns: tr.turns.length - (messages.length - 2) / 2 } : {}) }, decisionAge: age,
       observation: shown, reply: res.text, ...(res.toolCalls ? { toolCalls: res.toolCalls } : {}), ...(firstReply != null ? { noCallRetry: true, firstReply } : {}), ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason,
       // without a wire record (a test's model) the messages are logged here, so the line always has the full list
       ...(res.sentMessages ? {} : { messages }),
@@ -2306,6 +2324,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       return { kind: "unparseable", reason: parsed.reason, cut: res.finishReason === "length" };
     }
     this.traceCommit(current, parsed.call);
+    if (this.cfg.traceBriefMemory) recordBriefMemory(tr, current.hungerCue, briefPeriod, !!brief);
     if (this.cfg.traceStrictReply) this.log.write('trace-decisions.jsonl', {t:Date.now(),agentId:this.id,playerId:world.selfId,...this.roundField()});
     const action = acted && "action" in acted ? acted.action : null;
     const reply: Record<string, any> = { thought: parsed.call.thought, ...(action ? { action } : { invalid: (acted as { error: string }).error }), ...(parsed.extra ? { extraCalls: parsed.extra } : {}) };

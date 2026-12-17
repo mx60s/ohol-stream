@@ -582,6 +582,8 @@ export interface TraceSaved {
   mem: TraceMemory;
   /** the token gauge as of her last answered message (TokenGauge), so a restart goes on from it */
   gauge?: { ratio: number; margin: number };
+  /** One temporary view per continuous hunger advisory. Absent on older saves. */
+  briefMemory?: { cue: string } | "used";
   /** Consecutive unproductive choices for this life, independent of the size of the model's history window. */
   repeatGuard?: { key: string; count: number; stage?: number; conditions?: string; lookAt?: string; listeners?: number[]; spoken?: string; heardBy?: string[] };
 }
@@ -618,6 +620,9 @@ export function readTrace(v: unknown): TraceSaved | null {
   if (turns.slice(0, -1).some((t) => t.world == null)) return null;
   const results = Array.isArray(v.results) ? v.results.filter((x): x is string => typeof x === "string") : [];
   const g = isObj(v.gauge) && Number(v.gauge.ratio) > 0 && Number(v.gauge.margin) > 0 ? { gauge: { ratio: Math.min(0.6, Math.max(0.15, Number(v.gauge.ratio))), margin: Math.min(1.5, Math.max(1.03, Number(v.gauge.margin))) } } : {};
+  const brief = v.briefMemory;
+  const briefMemory = brief === "used" ? "used" as const :
+    isObj(brief) && typeof brief.cue === "string" && brief.cue && !brief.cue.includes("\n") ? { cue: brief.cue } : undefined;
   const r = v.repeatGuard;
   const repeatGuard = isObj(r) && typeof r.key === "string" && typeof r.count === "number" && Number.isSafeInteger(r.count) && r.count >= 0
     ? { key: r.key, count: r.count, ...(typeof r.spoken === "string" ? { spoken: r.spoken } : {}),
@@ -627,7 +632,9 @@ export function readTrace(v: unknown): TraceSaved | null {
         ...(Array.isArray(r.listeners) ? { listeners: r.listeners.filter((id): id is number => typeof id === "number") } : {}),
         ...(Array.isArray(r.heardBy) ? { heardBy: r.heardBy.filter((id): id is string => typeof id === "string") } : {}) }
     : undefined;
-  return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g, ...(repeatGuard ? { repeatGuard } : {}), ...(isTraceRecipe(v.recipe) ? { recipe: v.recipe } : {}), ...(isTraceRecipe(v.openingRecipe) ? { openingRecipe: v.openingRecipe } : {}) };
+  return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g,
+    ...(briefMemory ? { briefMemory } : {}),
+    ...(repeatGuard ? { repeatGuard } : {}), ...(isTraceRecipe(v.recipe) ? { recipe: v.recipe } : {}), ...(isTraceRecipe(v.openingRecipe) ? { openingRecipe: v.openingRecipe } : {}) };
 }
 
 /** "Your earlier years:" as the opening and recall show it ("" when there are none) */
