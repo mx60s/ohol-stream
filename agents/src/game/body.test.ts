@@ -200,6 +200,41 @@ test("recipe-only mode keeps failed-use facts but omits alternatives for held it
   assert.match(await body.takeOut(0, -1), /to pick it up, "use" it with empty hands/);
 });
 
+test("a failed grab reports what happened without calling a moving animal fixed or suggesting a recipe", async () => {
+  const turkey = gd.idByName("Turkey")!;
+  assert.equal(gd.animalMove(turkey), "flee");
+  // The briefly poked turkey is a different object with the same displayed name.
+  const poked = [...gd.objects.values()].find(o => o.name.startsWith("Turkey#"))!;
+  for (const [id, recipeOnly] of [
+    [turkey, true], [poked.id, false], [gd.idByName("Penguin")!, true], [gd.idByName("Domestic Sheep")!, false],
+  ] as const) {
+    const g = setup(0, [9, 9]);
+    g.setTile(1, 0, id);
+    g.start();
+    const body = new Body(g.conn, g.world, gd);
+    body.traceRecipeOnly = recipeOnly;
+    body.resultHints = true;
+    const raw = await body.use(1, 0);
+    const animal = withArticle(gd.name(id));
+    assert.equal(raw, `use at (1,0): nothing happened (you can't pick up ${animal} with bare hands)`);
+    assert.equal(resultText("use", raw, { action: { type: "use" } }),
+      `Nothing happened: you cannot pick up ${animal} with bare hands.`);
+    assert.equal(body.lastNoop?.target, id);
+  }
+});
+
+test("failed take-out and swap do not describe a live turkey as fixed in place", async () => {
+  const g = setup(0, [9, 9]);
+  g.setTile(1, 0, gd.idByName("Turkey")!);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  body.resultHints = true;
+  assert.equal(await body.takeOut(1, 0), "take out at (1,0): nothing happened (the Turkey is not a container)");
+  g.players.get(1)!.held = SHARP_STONE;
+  g.world.self!.held = { id: SHARP_STONE, contained: [] };
+  assert.equal(await body.swap(1, 0), "swap at (1,0): nothing happened (the Turkey can't be picked up)");
+});
+
 test("recipe-only mode suppresses reverse instructions and preserves a real craft", async () => {
   const g = setup(gd.idByName("Small Curved Shaft")!, [9, 9]);
   g.setTile(1, 0, gd.idByName("Rope")!);

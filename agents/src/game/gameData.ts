@@ -458,8 +458,8 @@ export class GameData {
 
   /**
    * Animals that attack people who come close (Wild Boar, Wolf, Grizzly
-   * Bear, Rattle Snake, ...): deadlyDistance > 0, fixed in place (not a
-   * weapon lying around), and moving on their own (or a still variant of a
+   * Bear, Rattle Snake, ...): deadlyDistance > 0, cannot be picked up as a
+   * loose item, and moving on their own (or a still variant of a
    * moving one, like a resting wolf). Returns the attack distance, 0 if none.
    */
   dangerRadius(id: number): number {

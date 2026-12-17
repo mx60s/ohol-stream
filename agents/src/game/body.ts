@@ -644,8 +644,12 @@ export class Body {
       if (reverse) return `${out} (${failure}. ${reverse})`;
       return `${out} (${failure}${this.worksOn(target, held)})`;
     }
-    if (/nothing happened$/.test(out) && held === 0 && o && o.permanent && !(o.numSlots > 0) && !this.gd.transition(0, target))
-      return `${out} (bare hands do nothing on ${withArticle(this.gd.name(target))}; it's fixed in place and can't be carried${this.traceRecipeOnly ? "" : this.worksOn(target, 0)})`;
+    if (/nothing happened$/.test(out) && held === 0 && o && o.permanent && !(o.numSlots > 0) && !this.gd.transition(0, target)) {
+      // The server's permanent flag prevents pickup. Animals can still move on their own.
+      const name = withArticle(this.gd.name(target));
+      if (this.gd.animalMove(target)) return `${out} (you can't pick up ${name} with bare hands)`;
+      return `${out} (bare hands do nothing on ${name}; it's fixed in place and can't be carried${this.traceRecipeOnly ? "" : this.worksOn(target, 0)})`;
+    }
     return /nothing happened$/.test(out) ? out + this.tileNow(x, y, r.cellChanged) : out;
   }
 
@@ -839,7 +843,10 @@ export class Body {
     const o = this.gd.get(there);
     if (heldId === 0) return `${out} (your hands are empty; a swap trades what you hold for the item on the tile)`;
     if (there === 0) return `${out} (the tile at (${x},${y}) is empty; nothing there to swap with)`;
-    if (o?.permanent) return `${out} (the ${this.gd.name(there)} is fixed in place and can't be carried)`;
+    if (o?.permanent) {
+      const reason = this.gd.animalMove(there) ? "can't be picked up" : "is fixed in place and can't be carried";
+      return `${out} (the ${this.gd.name(there)} ${reason})`;
+    }
     return out + this.tileNow(x, y, r.cellChanged);
   }
 
@@ -877,7 +884,7 @@ export class Body {
     if (!/nothing happened$/.test(out)) return out;
     // server.cpp REMV: only with empty hands, from a container with something in it
     const o = this.gd.get(there);
-    const fixed = o?.permanent ? `; it's fixed in place and can't be carried` : "";
+    const fixed = o?.permanent && !this.gd.animalMove(there) ? `; it's fixed in place and can't be carried` : "";
     if (heldId !== 0) return `${out} (your hands are full: you're holding ${this.heldName()}; taking something out needs empty hands)`;
     if (there === 0) return `${out} (the tile at (${x},${y}) is empty)`;
     if (o && !(o.numSlots > 0)) return `${out} (the ${this.gd.name(there)} is not a container${fixed}${this.pickUpHint(there)})`;
