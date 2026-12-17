@@ -844,8 +844,8 @@ type TraceTextOptions = TraceFilters & {
   compactThoughts?: boolean; compactLaps?: boolean;
 };
 
-/** Apply both filters to the same original indices. A work recap already
- * carries every update in its span, including any matching failed receipts. */
+/** Use original indices for both the pickup routes and the independent
+ * exact-failure filter so surviving calls retain their lifetime IDs. */
 function visiblePairs(t: TraceSaved, draft: string, o: TraceFilters) {
   const work = o.repeatedWork ? repeatedWorkView(t, draft) : undefined;
   const hidden = o.hideFailedRepeats ? hiddenFailedTurns(t, draft) : new Set<number>();

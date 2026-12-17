@@ -657,7 +657,7 @@ export const config = {
   traceLoopCompression: env.TRACE_LOOP_COMPRESSION === "1",
   /** Suppress older copies of matching failed actions in outgoing trace history only. */
   traceHideFailedRepeats: env.TRACE_HIDE_FAILED_REPEATS === "1",
-  /** Recap repeated pickup routes and unsuccessful tool use in calm ordinary requests only. */
+  /** Recap repeated pickup and drop routes in calm ordinary requests only. */
   traceRepeatedWork: env.TRACE_REPEATED_WORK === "1",
   /** Guard repeated unproductive actions and, from age three, allow up to five waits per twelve accepted choices. */
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",

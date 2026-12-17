@@ -24,8 +24,6 @@ const visit = (x: number, y: number, item: string) => [
   step("drop", "You put the " + item + " down at (" + x + ", " + y + ").", "empty"),
 ];
 const route = () => [...visit(356, -299, "Rope"), ...visit(357, -290, "Small Curved Shaft")];
-const misses = (n = 8, held = "Thread") => Array.from({ length: n }, (_, i) =>
-  step("use", "You walked 1 tile. Nothing happened: a " + held + " does nothing on a Stone " + i + ".", held, {target: "Stone " + i}));
 
 test("two complete trips to both sites keep the latest results and every incidental observation", () => {
   const rows = [...route(), ...route()];
@@ -44,18 +42,14 @@ test("two complete trips to both sites keep the latest results and every inciden
   assert.equal(show([...visit(1, 1, "Rope"), ...visit(1, 1, "Rope"), ...visit(1, 1, "Rope")]).hidden.size, 6);
 });
 
-test("try different targets without losing their names, walks, or the final failure", () => {
-  assert.equal(show(misses(7)).hidden.size, 0);
-  const { hidden, resultsOnly, recaps } = show(misses(8));
-  assert.equal(hidden.size, 7);
-  assert.deepEqual([...resultsOnly], [7]);
-  const text = recaps.get(0)!;
-  assert.match(text, /Thread 7 times/);
-  for (let i = 0; i < 7; i++) assert.ok(text.includes("Stone " + i));
-  assert.doesNotMatch(text, /Stone 7|private action note/);
-  assert.equal(text.match(/You walked/g)?.length, 7);
-  assert.equal(show([...misses(5), ...misses(4, "Stakes")]).hidden.size, 0);
-  assert.equal(show([...misses(8), ...misses(9, "Stakes")]).recaps.size, 2);
+test("neither a series of experiments nor identical failures count as a pickup route", () => {
+  for (const distinct of [true, false]) {
+    const trials = Array.from({ length: 12 }, (_, i) => {
+      const target = distinct ? "Stone " + i : "Stone";
+      return step("use", `Nothing happened: a Thread does nothing on a ${target}.`, "Thread", { target });
+    });
+    assert.deepEqual(show(trials), { hidden: new Set(), resultsOnly: new Set(), recaps: new Map() });
+  }
 });
 
 test("a matching unfinished trip reappears if the player delivers the item or changes course", () => {
@@ -75,13 +69,13 @@ test("a matching unfinished trip reappears if the player delivers the item or ch
   assert.deepEqual([...show([...base, ...visit(356, -299, "Kindling")]).resultsOnly], latest);
 });
 
-test("separate streaks keep results in order and exclude the intervening decision", () => {
-  const rows = [...misses(), step("look", "Things in view.", "Thread"), ...misses(9)];
+test("two repeated routes keep the experiment between them intact", () => {
+  const experiment = step("use", "Nothing happened: a Stone does nothing on a Pine Tree.", "Stone");
+  const rows = [...route(), ...route(), experiment, ...route(), ...route()];
   const { hidden, resultsOnly, recaps } = show(rows);
-  assert.equal(hidden.size, 15);
-  assert.equal(hidden.has(8), false);
-  assert.deepEqual([...resultsOnly], [7, 17]);
-  assert.deepEqual([...recaps.keys()], [0, 9]);
+  assert.deepEqual([...recaps.keys()], [0, 13]);
+  assert.deepEqual([...hidden], [0, 1, 2, 3, 4, 5, 13, 14, 15, 16, 17, 18]);
+  assert.deepEqual([...resultsOnly], [6, 7, 8, 9, 10, 11, 19, 20, 21, 22, 23, 24]);
 });
 
 test("leave travel to people, delivery, active recipes, assistance, and successful actions alone", () => {
@@ -97,38 +91,16 @@ test("leave travel to people, delivery, active recipes, assistance, and successf
     const rows = [...route(), ...route()];
     rows[2] = variant;
     assert.equal(show(rows).hidden.size, 0);
-    const tries = misses();
-    tries[4] = variant;
-    assert.equal(show(tries).hidden.size, 0);
   }
-  for (const alert of ["You gave birth.", "You are hungry.", 'Your baby is crying for food.', "Your baby is crying.",
+  for (const alert of ['LAGRO said "I AM HERE".', "You gave birth.", "You are hungry.", 'Your baby is crying for food.', "Your baby is crying.",
     "You are wounded.", "Ember Leaf in your hands becomes Leaf in about 2 turns.", "Thread at (356, -299) becomes Something in 9 turns."]) {
     const rows = [...route(), ...route()];
     rows[1].world = rows[1].world!.replace("\n\n", "\n" + alert + "\n\n");
     assert.equal(show(rows).hidden.size, 0, alert);
-    const tries = misses();
-    tries[3].world = tries[3].world!.replace("\n\n", "\n" + alert + "\n\n");
-    assert.equal(show(tries).hidden.size, 0);
   }
-  const tries = misses();
-  tries[2].world = tries[2].world!.replace("11 of", "3 of");
-  assert.equal(show(tries).hidden.size, 0);
-});
-
-test("incidental timers and nearby dialogue stay in order even in a streak of failed attempts", () => {
-  const rows = misses();
-  const updates = ["Wheat Seed Head at (356, -299) gone within 42 turns, possibly sooner.", 'LAGRO said "I AM HERE".'];
-  updates.forEach((text, i) => { rows[i].world = rows[i].world!.replace("\n\n", "\n" + text + "\n\n"); });
-  const { hidden, recaps } = show(rows);
-  const text = recaps.get(0)!;
-  assert.equal(hidden.size, 7);
-  assert.ok(text.includes(updates[0]) && text.includes(updates[1]));
-  assert.ok(text.indexOf(updates[0]) < text.indexOf(updates[1]));
-  for (const alert of ["Thread in your hands gone within 6 turns.", "Stone 2 at (1, 2) becomes Sand in 5 turns."]) {
-    const live = misses();
-    live[2].world = live[2].world!.replace("\n\n", "\n" + alert + "\n\n");
-    assert.equal(show(live).hidden.size, 0);
-  }
+  const rows = [...route(), ...route()];
+  rows[2].world = rows[2].world!.replace("11 of", "3 of");
+  assert.equal(show(rows).hidden.size, 0);
 });
 
 test("a long recap shows status changes once and preserves the last status", () => {

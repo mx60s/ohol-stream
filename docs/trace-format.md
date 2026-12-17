@@ -590,29 +590,26 @@ the game log. `trace.hiddenFailedRepeats` counts omitted pairs in an ordinary re
 A successful use or a different outcome for that command breaks the match. This setting
 does not suppress choices or replace the repeat guard. Leave `TRACE_LOOP_COMPRESSION` off.
 
-**Repeated work.** In a fresh trace game, `TRACE_REPEATED_WORK=1` summarizes two
-specific patterns in ordinary action requests. This experiment defaults to off. It works
-with the native wire, including `TRACE_HIDE_FAILED_REPEATS=1`. Leave
+**Repeated pickup routes.** In a fresh trace game, `TRACE_REPEATED_WORK=1` summarizes
+repeated trips to pick up items and put them back. The setting defaults to off. It works
+with either wire format and with `TRACE_HIDE_FAILED_REPEATS=1`. Leave
 `TRACE_LOOP_COMPRESSION` off.
 
-* After at least eight consecutive failed uses of one held item, a summary lists the earlier
-  targets. Walking, incidental notices and the latest result stay visible. A changed item,
-  a successful use or an unrelated action breaks this pattern.
-* An identical route with two to four pickups followed by drops must occur twice. A
-  single pickup and drop must repeat three times. The detector compares item names,
-  walks and actual drop locations. It keeps every result from the latest complete pass
-  and any unfinished repetition at the end of the window. If a later result diverges,
-  the commands from that unfinished trip reappear, including any delivery.
+The detector requires two complete passes through a route of two to four pickups and
+drops, or three passes for a single pickup and drop. It compares item names, walks
+and actual drop locations.
+Trying a tool on different targets leaves those attempts visible. The separate repeated
+failure setting above can still hide earlier copies of an identical refusal.
 
-For each matching sequence the renderer leaves out the player's commands and action
-notes. It appends the recap and recent results to the previous visible result or the
-opening. Surviving native calls retain their IDs. All original turns remain in the save.
+For a matching route, the renderer omits the player's commands and action notes. It appends
+a recap and the full results of the latest pass to the previous visible result or the opening.
+The same applies to a matching unfinished pass at the end of the window. If a later result
+diverges, the commands from that unfinished trip reappear, including any delivery.
 
-The filter skips urgent requests, young babies, care and thinking turns. It leaves the
-action menu, saved goals, reader events and underlying history unchanged.
+The filter skips urgent requests, young babies, care and thinking turns. It preserves
+native call IDs, action menus, saved goals, reader events and the original history.
 `trace.hiddenRepeatedWork` counts the action pairs summarized on that request.
-An omitted pair contributes to only one counter. When a window shrinks the game
-recomputes the summary from the surviving turns.
+When the window shrinks, the game recomputes the summary from the surviving turns.
 
 **A single open recipe.** For a fresh trace game, set `TRACE_CRAFTING_HELP=1` and
 `TRACE_RECIPE_ONLY=1`. The latter defaults to 0 for historical profiles. This mode takes

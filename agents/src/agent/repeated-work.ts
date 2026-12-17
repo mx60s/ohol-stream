@@ -5,8 +5,7 @@ type Summary = {
   resultsOnly: Set<number>;
   recaps: Map<number, string>;
 };
-type Receipt = { line: string; rest: string; hand: string; turn: TraceTurn };
-const WALK = /^You walked \d+ tiles?(?: to \(-?\d+, -?\d+\))?\. /;
+type Receipt = { line: string; rest: string; hand: string; name: string };
 const HAND = /^Hands: (.+?)\. Food: (\d+) of (\d+)\./;
 const CARE = /\b(?:hungry|hunger|starving|crying|baby|babies|nurs(?:e|ing)|birth|wound(?:ed)?|bleeding|attacked|died|dying|sick)\b/i;
 const TIMER = /\b(?:becomes?|disappears?|gone|expires?) (?:soon|[^.\n]*?\b(?:within|in) .*?turns?\b)|\bmay (?:become|disappear) .+soon\./i;
@@ -15,35 +14,11 @@ const TIMER = /\b(?:becomes?|disappears?|gone|expires?) (?:soon|[^.\n]*?\b(?:wit
 // reconstruct unseen tiles. A different result or any uncertain state breaks a run.
 function receipt(turn: TraceTurn, text: string): Receipt | null {
   if (turn.recipe !== undefined || !["go", "use", "drop"].includes(turn.name) ||
-      CARE.test(text) || /changed the tile|play was interrupted/.test(text)) return null;
+      CARE.test(text) || TIMER.test(text) || /\b(?:said|cried|says) "|changed the tile|play was interrupted/.test(text)) return null;
   const status = HAND.exec(text.slice(text.lastIndexOf("\n") + 1));
   if (!status || Number(status[2]) <= Math.max(3, Number(status[3]) / 4)) return null;
   const [line, ...rest] = text.split("\n");
-  const result = { turn, line, rest: rest.join("\n").trim(), hand: status[1] };
-  // On failed experiments, incidental timers and speech stay in the recap
-  // verbatim. Only permit a timer for another, clearly named ground item.
-  // Keep the complete action if a timer could concern the tool or target.
-  if (TIMER.test(text) || /\b(?:said|cried|says) "/.test(text)) {
-    const miss = refusal(result);
-    if (!miss || TIMER.test(line)) return null;
-    for (const update of rest) {
-      if (!TIMER.test(update)) continue;
-      const item = /^(.+?) at \(-?\d+, -?\d+\) /.exec(update)?.[1];
-      if (!item || miss.item.includes(item) || miss.target.includes(item)) return null;
-    }
-  }
-  return result;
-}
-
-// A series of failed experiments on different targets can evade exact call
-// matching. Preserve the target of each refusal, movement, local changes and
-// all notices, and keep the newest reply intact.
-function refusal(r: Receipt | null) {
-  if (!r || r.turn.name !== "use" || r.hand === "empty") return null;
-  const line = r.line.replace(WALK, "");
-  const hit = /^Nothing happened: (?:a|an|the) (.+?) does nothing on (?:a|an|the) (.+)\.$/.exec(line);
-  if (!hit || hit[1] !== r.hand) return null;
-  return { item: hit[1], target: hit[2], walked: r.line.slice(0, r.line.length - line.length).trim() };
+  return { name: turn.name, line, rest: rest.join("\n").trim(), hand: status[1] };
 }
 
 // A completed visit consists of an optional walk to a specific tile, then
@@ -52,13 +27,13 @@ function refusal(r: Receipt | null) {
 function visit(rows: (Receipt | null)[], i: number) {
   const step = rows[i];
   let walk = "";
-  if (step?.turn.name === "go") {
+  if (step?.name === "go") {
     if (step.hand !== "empty" || !/^You walked \d+ tiles? to \(-?\d+, -?\d+\)\.$/.test(step.line)) return null;
     walk = step.line;
     i++;
   }
   const a = rows[i], b = rows[i + 1];
-  if (!a || !b || a.turn.name !== "use" || b.turn.name !== "drop" || b.hand !== "empty") return null;
+  if (!a || !b || a.name !== "use" || b.name !== "drop" || b.hand !== "empty") return null;
   const lift = /^You picked up the (.+)\.$/.exec(a.line);
   const put = /^You put the (.+) down at (\(-?\d+, -?\d+\))\.$/.exec(b.line);
   if (!lift || !put || lift[1] !== put[1] || lift[1] !== a.hand) return null;
@@ -74,9 +49,8 @@ export function repeatedWorkView(t: TraceSaved, draft: string): Summary {
   const hidden = new Set<number>(), resultsOnly = new Set<number>(), recaps = new Map<number, string>();
   const summary = { hidden, resultsOnly, recaps };
   const turns = t.turns;
-  if (!t.opening || turns.length < 4) return summary;
+  if (!t.opening || turns.length < 6) return summary;
   const rows = turns.map((turn, i) => receipt(turn, turn.world ?? (i === turns.length - 1 ? draft : "")));
-  const misses = rows.map(refusal);
   const visits = rows.map((_, i) => visit(rows, i));
   function summarize(start: number, end: number, label: string) {
     const lines = [label];
@@ -86,7 +60,6 @@ export function repeatedWorkView(t: TraceSaved, draft: string): Summary {
     for (let k = start; k < end; k++) {
       hidden.add(k);
       const rest = rows[k]!.rest;
-      if (misses[k]?.walked) lines.push(misses[k]!.walked);
       const body = rest.split("\n");
       const tail = body.at(-1)!;
       const status = HAND.test(tail) ? tail.slice(tail.indexOf(". Food:")) : "";
@@ -98,19 +71,6 @@ export function repeatedWorkView(t: TraceSaved, draft: string): Summary {
     recaps.set(start, lines.join("\n"));
   }
   for (let i = 0; i < rows.length;) {
-    const miss = misses[i];
-    if (miss) {
-      let end = i + 1;
-      while (misses[end]?.item === miss.item) end++;
-      if (end - i >= 8) {
-        const names = misses.slice(i, end - 1).map(m => m!.target);
-        summarize(i, end - 1, "You tried " + miss.item + " " + names.length +
-          " times without affecting the targets (" + names.join(", ") + ").");
-        resultsOnly.add(end - 1);
-      }
-      i = end;
-      continue;
-    }
     // Look for the shortest repeated route of up to four pickup/drop pairs.
     // Keep the latest pass's results, including any matching unfinished pass.
     let done = false;
@@ -140,7 +100,7 @@ export function repeatedWorkView(t: TraceSaved, draft: string): Summary {
       let end = k;
       while (end < rows.length && end - k < j - i) {
         const row = rows[end], prior = rows[last + end - k]!;
-        if (!row || row.turn.name !== prior.turn.name || row.line !== prior.line || row.hand !== prior.hand) break;
+        if (!row || row.name !== prior.name || row.line !== prior.line || row.hand !== prior.hand) break;
         end++;
       }
       i = end === rows.length ? end : k;

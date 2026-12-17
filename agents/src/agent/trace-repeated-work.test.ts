@@ -79,37 +79,41 @@ test("a partial next trip keeps the entire current draft exactly once", () => {
   assert.equal((view.native(false)[1] as any).content, text);
 });
 
-test("overlapping refusals count once and preserve all follow-up lines in order", () => {
-  const miss = (target: string, i: number) => turn("use", { target },
-    `Nothing happened: a Leaf does nothing on a ${target}.\nUpdate ${i}.`, "Leaf");
-  const rows = [miss("Stone", 0), miss("Stone", 1), turn("look", {}, "You looked around.", "Leaf"),
-    ...Array.from({ length: 8 }, (_, i) => miss(i % 2 ? "Juniper Tree" : "Pine Tree", i + 2))];
-  const { t, draft } = history(rows, "Leaf");
-  assert.ok(hiddenFailedTurns(t, draft).size > 1);
-  const before = structuredClone(t);
-  const view = renderTrace("rules", t, draft, { toolResponse: true, repeatedWork: true, hideFailedRepeats: true });
-  assert.deepEqual(view.omitted, { hiddenFailedRepeats: 1, hiddenRepeatedWork: 8 });
-  assert.equal(view.messages.length, 6);
-  for (const body of [view.messages, view.native(false)]) {
-    const text = JSON.stringify(body);
-    assert.equal(text.match(/Repeated failed action omitted/g)?.length, 1);
-    assert.deepEqual(text.match(/Update \d+\./g), Array.from({ length: 10 }, (_, i) => `Update ${i}.`));
+test("trying a tool on different targets keeps every command, action note and receipt", () => {
+  const trials = Array.from({ length: 10 }, (_, i) => turn("use", { x: i, y: 1 },
+    `You walked 1 tile. Nothing happened: a Leaf does nothing on a Stone ${i}.\nUpdate ${i}.`, "Leaf"));
+  const { t, draft } = history(trials, "Leaf");
+  for (const hideFailedRepeats of [false, true]) {
+    const view = renderTrace("rules", t, draft, { toolResponse: true, repeatedWork: true, hideFailedRepeats });
+    assert.deepEqual(view.omitted, {});
+    assert.deepEqual(view.messages, traceMessages("rules", t, draft, { toolResponse: true }));
+    assert.deepEqual(view.native(true), traceNativeMessages("rules", t, draft, { cache: true }));
   }
-  assert.deepEqual(t, before);
 });
 
-test("a later identical refusal cannot erase the last result of the earlier work", () => {
-  const miss = (i: number) => turn("use", { target: "Stone" },
-    `Nothing happened: a Leaf does nothing on a Stone.\nUpdate ${i}.`, "Leaf");
-  const { t, draft } = history([
-    ...Array.from({ length: 8 }, (_, i) => miss(i)), turn("look", {}, "Another look.", "Leaf"), miss(8),
-  ], "Leaf");
-  assert.ok(hiddenFailedTurns(t, draft).has(7));
+test("the independent failed-action filter keeps the latest identical refusal in full", () => {
+  const misses = Array.from({ length: 9 }, (_, i) => turn("use", { target: "Stone" },
+    `Nothing happened: a Leaf does nothing on a Stone.\nUpdate ${i}.`, "Leaf"));
+  const { t, draft } = history(misses, "Leaf");
+  assert.equal(hiddenFailedTurns(t, draft).size, 8);
+  const baseline = renderTrace("rules", t, draft, { toolResponse: false, hideFailedRepeats: true });
   const view = renderTrace("rules", t, draft, { toolResponse: false, repeatedWork: true, hideFailedRepeats: true });
-  assert.deepEqual(view.omitted, { hiddenRepeatedWork: 8 });
-  assert.ok(view.messages[1].content.endsWith(t.turns[7].world!));
+  assert.deepEqual(view.omitted, { hiddenFailedRepeats: 8 });
+  assert.deepEqual(view.messages, baseline.messages);
+  assert.deepEqual(view.native(true), baseline.native(true));
+  assert.equal(view.messages.at(-2)!.content, callText(t.turns.at(-1)!));
   assert.equal(view.messages.at(-1)!.content, draft);
-  assert.doesNotMatch(JSON.stringify(view.native(false)), /Repeated failed action omitted/);
+  assert.deepEqual(JSON.stringify(view.messages).match(/Update \d+\./g), Array.from({ length: 9 }, (_, i) => `Update ${i}.`));
+});
+
+test("only repeated pickup pairs contribute to the work counter alongside exact failures", () => {
+  const miss = () => turn("use", { target: "Tree" }, "Nothing happened: a Leaf does nothing on a Tree.", "Leaf");
+  const { t, draft } = history([miss(), miss(), turn("drop", {}, "You put the Leaf down at (2, 2)."), ...lap(), ...lap()], "Leaf");
+  const view = renderTrace("rules", t, draft, { toolResponse: false, repeatedWork: true, hideFailedRepeats: true });
+  assert.deepEqual(view.omitted, { hiddenFailedRepeats: 1, hiddenRepeatedWork: 12 });
+  assert.equal(view.messages.length, 6);
+  assert.equal(view.messages[3].content, t.turns[1].world);
+  assert.ok(view.messages.at(-1)!.content.endsWith(draft));
 });
 
 function setup(decisions: Step[], o: { native?: boolean; age?: number; food?: number; baby?: boolean; enabled?: boolean } = {}) {
