@@ -466,7 +466,10 @@ const name60 = (v: unknown) => (typeof v === "string" ? cleanText(v, NAME_LIMIT)
 export function traceAction(call: TraceCall, tools: readonly string[]): { action: Action } | { error: string } {
   const a = call.args;
   const n = call.name.toLowerCase().replace(/[\s-]+/g, "_");
-  if (!tools.includes(n)) return { error: `there is no tool called "${cleanText(call.name, 40)}". Your tools: ${tools.join(", ")}` };
+  if (!tools.includes(n)) {
+    if (n === "wait") return { error: WAIT_NOTICE };
+    return { error: `there is no tool called "${cleanText(call.name, 40)}". Your tools: ${tools.join(", ")}` };
+  }
   // A shortened name can select a different tile, person or recipe. Speech can also write on a held item.
   // Check only fields this tool consumes. The game's separate age-based speech limit still runs as usual.
   const field = n === "say" ? "text" : n === "recall" ? "topic" :
@@ -566,8 +569,23 @@ export interface TraceRecipe {
   parent?: { title: string; steps: string[] };
 }
 
-/** What is saved with the life (resumestate.ts) so a restart continues the same conversation. */
+export const WAIT_NOTICE = "You have waited too much lately. Go do something productive.";
+const WAIT_WINDOW = 12;
+const WAIT_MAX = 5;
+
+/** Count the previous eleven accepted choices when deciding whether to offer a twelfth. */
+export function waitLimited(trace: TraceSaved | null): boolean {
+  return (trace?.recentWaits?.filter(Boolean).length ?? 0) >= WAIT_MAX;
+}
+
+export function trackChoice(trace: TraceSaved, wait: boolean): void {
+  trace.recentWaits = [...(trace.recentWaits ?? []), wait].slice(1 - WAIT_WINDOW);
+}
+
+/** Saved with the life so a restart continues the same conversation. */
 export interface TraceSaved {
+  /** One flag per recent accepted choice from age three onward. A multi-turn wait counts once. */
+  recentWaits?: boolean[];
   v: 1;
   opening: string | null;
   /** Her actively consulted recipe, and the one known at the start of this particular window. */
@@ -644,6 +662,8 @@ export function readTrace(v: unknown): TraceSaved | null {
         ...(Array.isArray(r.heardBy) ? { heardBy: r.heardBy.filter((id): id is string => typeof id === "string") } : {}) }
     : undefined;
   return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g,
+    ...(Array.isArray(v.recentWaits) && v.recentWaits.every((x) => typeof x === "boolean")
+      ? { recentWaits: v.recentWaits.slice(1 - WAIT_WINDOW) } : {}),
     ...(briefMemory ? { briefMemory } : {}),
     ...(repeatGuard ? { repeatGuard } : {}), ...(isTraceRecipe(v.recipe) ? { recipe: v.recipe } : {}), ...(isTraceRecipe(v.openingRecipe) ? { openingRecipe: v.openingRecipe } : {}) };
 }

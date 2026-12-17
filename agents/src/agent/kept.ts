@@ -97,6 +97,30 @@ export function nearDuplicate(a: string, b: string): number {
 }
 export type ForgetResult = { ok: true; text: string } | { ok: false; error: string };
 
+// These patterns apply to whole notes at age three. A mixed note is dropped
+// in full, so the game never rewrites the player's words.
+const INFANT_NOTE_PATTERNS = [
+  // Waiting, infancy and requests for care.
+  /\b(?:wait|await)(?:s|ed|ing)?\b/,
+  /\b(?:new\s?borns?|bab(?:y|ies|yhood)|infan(?:t|ts|cy)|toddlers?|born|birth)\b/,
+  /\b(?:breastf(?:ed|eeding)|nurs(?:e|ing|ed)|wean(?:ed|ing)?|suckl(?:e|ing)|cr(?:y|ied|ying) (?:f|for food))\b/,
+  /\b(?:hold|held|carry|carries|carried|carrying|feed|feeds|feeding|fed) me\b/,
+  /\b(?:being|am|was|i'm) (?:held|fed|carried)\b/,
+  /\bin (?:my )?[^.]{1,30} arms\b/,
+  // Age and temporary limitations. Leave map coordinates and distances intact.
+  /\b(?:my (?:age|birthday)|aged?\s*[:=]?\s*(?:\d|zero|one|two|three)|years? (?:of age|old)|months? old)\b/,
+  /\b(?:too (?:young|little|small)|still (?:a )?(?:child|kid))\b/,
+  new RegExp(
+    /\b(?:i(?:'m| am| was| turn(?:ed)?| will be)|you (?:are|were)|at age|until (?:i am|i'm|age)) /.source +
+    /(?:only |just |now |almost )?(?:[0-3](?:\.\d+)?|zero|one|two|three)\b(?! (?:tiles?|steps?)\b)/.source,
+  ),
+];
+
+export function keepChildhoodFact(text: string): boolean {
+  const normalized = text.normalize("NFKC").replace(/[’‘]/g, "'").replace(/[-‐–—_]/g, " ").toLowerCase();
+  return !INFANT_NOTE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 export class KeptMemory {
   /** the life (player id) these entries belong to */
   playerId: number | null = null;
@@ -117,6 +141,14 @@ export class KeptMemory {
     this.entries = this.entries.filter((e) => e.t > t);
     if (this.entries.length !== n) this.save();
     return n - this.entries.length;
+  }
+
+  /** Remove infant-only instructions and self-descriptions, preserving factual notes and their timestamps. */
+  leaveInfancy(): number {
+    const before = this.entries.length;
+    this.entries = this.entries.filter((e) => keepChildhoodFact(e.text));
+    if (before !== this.entries.length) this.save();
+    return before - this.entries.length;
   }
 
   /** a new life: nothing remembered */

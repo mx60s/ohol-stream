@@ -657,6 +657,7 @@ export const config = {
   traceLoopCompression: env.TRACE_LOOP_COMPRESSION === "1",
   /** Suppress older copies of matching failed actions in outgoing trace history only. */
   traceHideFailedRepeats: env.TRACE_HIDE_FAILED_REPEATS === "1",
+  /** Guard repeated unproductive actions and, from age three, allow up to five waits per twelve accepted choices. */
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",
   /** Include a current food suggestion at every critically hungry decision from age three. */
   autoForage: env.AUTO_FORAGE !== "0",
@@ -764,8 +765,8 @@ export const config = {
   /**
    * Loop-breaking switches (docs/loops-work-notes.md), each off by default (behaviour unchanged until measured):
    * LIFE_STAGES=1: a one-time line at each age where the game changes what a character can do (agent/lifestages.ts);
-   * at 3 the goal is cleared and earlier thoughts are no longer shown; LIFE_STAGES_CLEAR_NOTES=1 also clears the notes
-   * written before it (age 5 gets its line and clears nothing). WAIT_WAKE=urgent: a wait ends early only for urgent
+   * at 3 the goal and earlier thoughts are cleared. Trace mode also starts a fresh conversation and year record.
+   * Later birthdays only give their notices. WAIT_WAKE=urgent: a wait ends early only for urgent
    * events and speech addressed to the agent (its name, its mother, child or carrier); other events are shown when it ends (default all).
    * OBS_YOU_COULD=0: no YOU COULD section. OBS_TRIMS=1: concise pilot observations with nearest food sources and fewer repeated facts
    * (agent/observe.ts, agent/trims.ts). SUMMARY_AT_ACT=1: year lines start at the next act window instead of inside the decide phase.
@@ -789,7 +790,7 @@ export const config = {
   promptFacts: env.PROMPT_FACTS === "1",
   /** BABY_CRY_WHEN_NURSED=0: a baby's bare hunger cry is not uttered while a woman who can nurse it carries it (default 1: as before) */
   babyCryWhenNursed: env.BABY_CRY_WHEN_NURSED !== "0",
-  /** with LIFE_STAGES: a child's notes from before 3 are cleared with its goal at 3 (the owner's decision; LIFE_STAGES_CLEAR_NOTES=0 keeps them) */
+  /** With LIFE_STAGES, filter pre-three notes in trace mode or clear them in page mode. Set to 0 to keep all saved notes. */
   lifeStagesClearNotes: env.LIFE_STAGES_CLEAR_NOTES !== "0",
   waitWake: (env.WAIT_WAKE ?? "").trim() || "all",
   obsYouCould: env.OBS_YOU_COULD !== "0",

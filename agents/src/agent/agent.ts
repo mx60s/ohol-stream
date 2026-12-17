@@ -14,7 +14,7 @@ import { contextLengthError, describeLlmError, lifeCauseError, requestOnlyError,
 import { MATCHED_STUDENT_MODEL, isMatchedStudent, isMixedStudent, ThinkCooldown, thinkCooldownPath, readThinkingResult, requiresThinkingGoal, visibleGoalThinkFormat, thoughtExcerpt, THINK_PARTIAL_MIN_TOKENS, THINK_POINTER_CHARS, type ThinkGate, type ThinkOutcome } from "./thinkturn.ts";
 import { isLostModelError, type LifeRoute, type LifeRouteHandle } from "./router.ts";
 import { YearMemory, blocksShown, summaryMaxTokens, yearLinesPath, YEAR_LINE_REPLY_TOKENS, type YearLine } from "./memory.ts";
-import { KEPT_MAX, KeptMemory, keptMemoryPath } from "./kept.ts";
+import { KEPT_MAX, KeptMemory, keptMemoryPath, keepChildhoodFact } from "./kept.ts";
 import { compactContext, compactObservation } from "./compact.ts";
 import { buildObservation, direction, peopleShown, locationSpeaker, seenText, thingName, THOUGHTS_KEPT, THOUGHTS_SHOWN } from "./observe.ts";
 import { exileChanges, exileSnapshot, phraseKind, type PhraseKind, type PhraseRecord } from "./phrases.ts";
@@ -47,7 +47,14 @@ import { recentPlaces, withSightings } from "./recent-places.ts";
 import { traceCraftingPanel } from "./trace-crafting.ts";
 import { briefHistory, recordBriefMemory, sameWorkPeriod } from "./brief-memory.ts";
 import { traceStall } from "./trace-stall.ts";
-import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, finishTraceRecipe, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, singleRecipeView, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import {
+  GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, TRACE_NOT_NAMED, THINK_AFTER_THINK, WAIT_NOTICE,
+  traceCallKey, toolStage, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn,
+  cutWindow, emptyTrace, finishTraceRecipe, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe,
+  withoutEarlierRecipeSteps, singleRecipeView, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages,
+  traceNativeRequest, traceRequest, traceTools, traceSystem, trackChoice, waitLimited, yearsText,
+  type ToolDef, type TraceCall, type TraceSaved,
+} from "./trace.ts";
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, keepFarPlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type FarSight, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -2022,6 +2029,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     const results = look < 0 ? tr.results : tr.results.map((text, i) => i === look ? lookText(c, far) : text);
     // a line the harness keeps for her recall says so ("You will remember this.")
     L.push(...keptMarked(results, notices, mem.speech));
+    // Explain the temporary removal once, without adding a permanent learned fact or goal.
+    if (this.cfg.traceRepeatGuard && world.currentAge(me) >= BABY_AGE && waitLimited(tr) &&
+        last?.name.toLowerCase() === "wait" && !results.includes(WAIT_NOTICE)) L.push(WAIT_NOTICE);
     const letters = speechLetters(results);
     const nv = first || look >= 0 ? { text: null, kinds: kindsInView(c) } : newInView(c, mem.view, mem.kinds);
     if (nv.text) L.push(nv.text);
@@ -2089,7 +2099,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     const thoughtArg = this.cfg.traceThought === "arg";
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
     const age = world.currentAge(world.self!);
-    const tools = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
+    const offered = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
+    const tools = this.cfg.traceRepeatGuard && age >= BABY_AGE && waitLimited(this.trace)
+      ? offered.filter((tool) => tool.function.name !== "wait") : offered;
     return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase, this.cfg.traceTimedCrafts, this.cfg.traceRecipeOnly, this.cfg.traceCommunity), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression, hideFailedRepeats: this.cfg.traceHideFailedRepeats } };
   }
 
@@ -2331,6 +2343,10 @@ export class Agent implements TurnAgent<TurnPlan> {
       return { kind: "unparseable", reason: parsed.reason, cut: res.finishReason === "length" };
     }
     this.traceCommit(current, parsed.call);
+    // Count valid choices even if executing the action later changes nothing.
+    if (this.cfg.traceRepeatGuard && !child && acted && "action" in acted) {
+      trackChoice(tr, acted.action.type === "wait");
+    }
     if (this.cfg.traceBriefMemory) recordBriefMemory(tr, current.hungerCue, briefPeriod, !!brief);
     if (this.cfg.traceStrictReply) this.log.write('trace-decisions.jsonl', {t:Date.now(),agentId:this.id,playerId:world.selfId,...this.roundField()});
     const action = acted && "action" in acted ? acted.action : null;
@@ -2365,7 +2381,14 @@ export class Agent implements TurnAgent<TurnPlan> {
     const at = d.obsWorldT ?? this.world?.now() ?? Date.now();
     this.applyThought(cleanText(reply.thought, 400), at, true);
     if (reply.noteLimit) this.traceNotices.push({ key: "", text: `Your thought with the last action was shortened to fit the ${reply.noteLimit}-character limit.` });
-    // traceCommit kept the actual chosen call, before trace target resolution can modify the action's coordinates.
+    // A stale or unconstrained client may still send a tool that was withheld.
+    if (reply.invalid === WAIT_NOTICE) {
+      this.lastAction = "wait";
+      this.record("wait", WAIT_NOTICE, false, WAIT_NOTICE);
+      this.ev("system", WAIT_NOTICE, { waitSuppressed: true, ...this.roundField() });
+      return;
+    }
+    // traceCommit saved the original call before target resolution could change its coordinates.
     const tr = this.cfg.traceRepeatGuard ? this.trace : null;
     const call = tr?.turns.at(-1);
     let guard: TraceSaved["repeatGuard"];
@@ -3107,9 +3130,9 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /**
    * Steps of life passed since this life's last decision: one line each under JUST HAPPENED (a salient event, not urgent)
-   * and in the year-line transcript as a game notice. At the step out of babyhood (3) the goal is cleared and the
-   * thoughts from before stop being shown, and the notes from before are cleared (LIFE_STAGES_CLEAR_NOTES=0 keeps them);
-   * the other steps (5 included) clear nothing. The first decision of a life only notes the age: steps already passed are
+   * and in the year-line transcript as a game notice. At three, both formats clear the goal and earlier thoughts.
+   * The trace starts a fresh conversation. LIFE_STAGES_CLEAR_NOTES filters saved notes in trace mode and clears
+   * them in page mode. Other birthdays clear nothing. The first decision of a life records the age, so steps already passed are
    * not shown. A resumed life keeps the age of its last decision (across a reconnect, and after a restart from its saved
    * state), so a step passed meanwhile is shown and applied once at its next decision.
    */
@@ -3131,17 +3154,52 @@ export class Agent implements TurnAgent<TurnPlan> {
         cleared.thoughts = this.recentThoughts.length;
         this.recentThoughts = [];
         this.lastThought = null;
-        if (this.cfg.lifeStagesClearNotes !== false) cleared.notes = this.kept.clearBefore(world.now());
+        if (this.cfg.traceFormat) {
+          if (this.cfg.lifeStagesClearNotes !== false) cleared.notes = this.kept.leaveInfancy();
+          this.leaveInfancy(me.id);
+        } else if (this.cfg.lifeStagesClearNotes !== false) cleared.notes = this.kept.clearBefore(world.now());
       }
-      // TRACE_FORMAT: the birthday notices say it (traceview.ts NOTICE.birthday); the clearing at 3 is as before, and
-      // she is told of it (on the page the notes and the goal simply stop being shown)
-      if (this.cfg.traceFormat && (cleared.goal || cleared.notes)) this.traceNotices.push({ key: "", text: NOTICE.babyYearsFade });
       if (line && !this.cfg.traceFormat) {
         this.noteSalient({ reason: line, urgent: false, t: Date.now() });
         this.mem.notice(line);
       }
       this.ev("system", `${this.nameOf() ?? this.id} reached age ${step.age}${line ? `: ${line}` : ""}`, { lifeStage: { age: step.age, kind: step.kind, line, ...cleared } });
     }
+  }
+
+  /**
+   * Start with a fresh look at the same world. Account for the dropped turns so
+   * tool IDs and resume checks still match the complete life log.
+   */
+  private leaveInfancy(playerId: number) {
+    const old = this.trace;
+    const next = emptyTrace();
+    if (old) {
+      next.dropped = old.dropped + old.turns.length;
+      next.cuts = old.cuts + 1;
+      next.mem.places = old.mem.places;
+      next.mem.people = old.mem.people;
+      next.mem.held = old.mem.held;
+      next.mem.learned = old.mem.learned.filter(({ key, text }) =>
+        !/^(?:start|age|age:.*|speech|cap|numbers)$/.test(key) && keepChildhoodFact(text));
+      next.mem.told = old.mem.told.filter((key) => next.mem.learned.some((entry) => entry.key === key));
+    }
+    next.mem.age = BABY_AGE - 1; // deliver the age-three capabilities on the new opening
+    this.trace = next;
+    this.traceNew = false;
+    this.traceNotices = [];
+    this.traceStep = null;
+    this.traceBudgetCut = false;
+    this.craftingRecipe = null;
+    // Invalidate in-flight summaries and clear the year file a reconnect would load.
+    this.pendingTick = null;
+    this.mem.reset(this.yearsOn ? playerId : undefined);
+    this.history = [];
+    this.lastSearch = null;
+    this.lastAction = this.lastSaid = null;
+    this.repeatRun = this.repeatShown = null;
+    this.repeatNudgeAt = -Infinity;
+    this.cycleTrail = [];
   }
 
   // --- the repeat nudge (THINK_NUDGE_ON_REPEAT=N; off at 0)

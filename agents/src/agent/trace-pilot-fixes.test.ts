@@ -495,7 +495,7 @@ test("trace repeat guard suppresses the fourth and fifth look before dispatch an
   assert.equal(R.thinkCalls.length, 0);
 });
 
-test("trace repeat guard leaves waits alone, counts failed actions, and resets after real material or memory changes", async () => {
+test("trace repeat guard allows five waits, counts failed actions, and resets after real material or memory changes", async () => {
   const go = (i: number) => call("go", i % 2 ? { y: 0, x: 0 } : { x: 0, y: 0 });
   const note = call("remember", { text: "Meet at the Stone." });
   const R = lena([

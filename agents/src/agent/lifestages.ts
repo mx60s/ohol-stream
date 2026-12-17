@@ -1,8 +1,8 @@
-// Life stages (LIFE_STAGES=1; off by default). At each age where the game changes what a character can do, or what
-// others can do for it, the agent sees one line under JUST HAPPENED (also written to its year-line transcript as a game
-// notice). At 3, the step out of babyhood, its goal is cleared and the thoughts it had before are no longer shown, and
-// its notes from before the step are cleared too (LIFE_STAGES_CLEAR_NOTES=0 keeps them). Every other step (5 included)
-// shows its line and clears nothing.
+// LIFE_STAGES is off by default. Page mode shows each milestone under JUST HAPPENED.
+// Trace mode uses birthday notices. At three both formats clear the player's goal
+// and earlier thoughts. Trace mode also starts a new conversation and year record.
+// LIFE_STAGES_CLEAR_NOTES filters infant notes in trace mode and clears all previous
+// notes in page mode. No later milestone clears memory.
 //
 // The facts, from the server source (docs/loops-work-notes.md has the line numbers):
 // - a player aged 10 or more can pick up and carry a player younger than 5 (minPickupBabyAge 10, babyAge 5);
@@ -14,7 +14,7 @@
 
 export interface StageStep {
   age: number;
-  /** "child": the step out of babyhood at 3 (goal cleared, earlier thoughts hidden, notes optionally cleared) */
+  /** "child" marks the one transition that affects memory, at age three. */
   kind: "child" | "other";
   /** the line for a woman / a man; null = no line for that sex */
   female: string | null;

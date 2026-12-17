@@ -1163,7 +1163,7 @@ test("the goal is in every opening message: after a cut she still reads it, with
   assert.doesNotMatch(R.calls[0].messages[1].content, /Your goal/, "no goal yet: no line");
 });
 
-test("review wordings: who was picked up, kinds of thing, names ending in a bracket, long hints, notes fading at 3, baskets, the weapon notice", async () => {
+test("review wordings: who was picked up, kinds of thing, names ending in a bracket, long hints, baskets, the weapon notice", async () => {
   const { seenClause, noticesDue, emptyMemory, thingsText } = await import("./traceview.ts");
   // a change whose new name ends in a bracket is still read as a change (no raw arrows)
   assert.equal(resultText("use", "use: tile (3,4) Sapling -> Maple Tree (with branch)", { action: { type: "use" }, heldBefore: "Bowl of Water" }), "You used the Bowl of Water on the Sapling. It became a Maple Tree (with branch).");
@@ -1179,7 +1179,6 @@ test("review wordings: who was picked up, kinds of thing, names ending in a brac
   assert.deepEqual(chooseThing("Basket", [thing("Basket of Soil", 1, 0), thing("Basket", 3, 0)]), { kind: "one", thing: thing("Basket", 3, 0) });
   assert.equal(nameMatch("Basket", "Basket of Soil"), 1);
   assert.equal(nameMatch("Fresh Grave", "Fresh Grave of LENA STONE - your mother"), 2);
-  assert.equal(NOTICE.babyYearsFade, "What you saved and the goal you set in your baby years have faded.");
   // in play: a mother picks her up (told as "picked you up"); a Snowball is no weapon, a Knife is
   const R = traceRig({ gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }, { id: 2, x: 1, y: 0, age: 30, held: 0, female: true }], tiles: [[0, 1, "Snowball"], [1, 1, "Knife"]], decisions: [] });
   const c = R.A.viewCtx(R.game.world);

@@ -1,10 +1,9 @@
 # The trace format
 
-`TRACE_FORMAT=1` turns an agent's life into one running conversation. Today each turn the agent gets a freshly built
-page of about 4,500 tokens and replies with one JSON action. In the trace format it gets a short system prompt and a
-tool list once, and then alternating messages: its own tool call, then a message from the world saying what the call
-did and what else happened. The switch is off by default (`shared.env`) and on in the pilot (`pilot.env`). With it off
-the page format is unchanged, byte for byte.
+With `TRACE_FORMAT=1`, each agent sees a running conversation. The harness supplies a short system prompt and
+the tools available on that turn. Each tool call is followed by a world message describing the result and nearby
+events. With `LIFE_STAGES=1`, turning three starts a fresh conversation in the same life. Both settings are off
+by default (`shared.env`) and on in the pilot (`pilot.env`). `TRACE_FORMAT=0` continues to use the page format.
 
 Why: replaying 457 recorded turns showed that plain Qwen3-32B drops with empty hands and repeats itself far less when
 its recent history arrives as real conversation turns instead of a summary on a page (empty-handed drops 11% to 3-4%,
@@ -41,7 +40,7 @@ Over many years, you'll begin to forget things. If something can be useful for y
 ## 2. Tool list
 
 Qwen's own chat template adds the tool block to the end of the system prompt. The framing sentences belong to the
-template; the tool names and descriptions are ours. An adult woman sees 14 tools. Things are named, so most calls need
+template; the tool names and descriptions are ours. An adult can see up to 14 tools. Things are named, so most calls need
 no coordinates.
 
 | tool | arguments | description |
@@ -61,11 +60,20 @@ no coordinates.
 | `emote` | `name` | Show a face or gesture to people near you: happy, mad, angry, sad, devious, joy, blush, hubba, ill, yoohoo, hmph, love, oreally, shock, point, wait, wave, here, upyours. |
 | `wait` | `turns` | Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer. |
 
-Two tools appear and disappear with age: `jump` ("Wriggle out of the arms of the person carrying you.") is listed
-for babies under 3 and for anyone still being carried. The harness offers `pick_up_baby` only from age 10. `think` is listed from age 3, because a younger child's
-think is always refused (as on the page, where a child under 3 is not offered it), and only when thinking turns are
-on. The number of turns in the `think` description is `THINK_TURNS`, and the distance in `say` the server's speech
-radius.
+A baby under three and anyone still being carried can use `jump` ("Wriggle out of the arms of the person carrying you.").
+The game offers `pick_up_baby` from age 10 and `think` from age three when thinking turns are enabled.
+The number of turns in the `think` description is `THINK_TURNS`. The distance in `say` is the server's speech radius.
+
+**Waiting.** With `TRACE_REPEAT_GUARD=1`, players aged three or older may choose `wait` up to five times in any
+12 accepted choices. The harness checks the previous 11 choices before offering the next one. A four-turn wait counts
+once, even if interrupted. A valid choice counts even when it changes nothing. A malformed or unavailable call
+leaves the count unchanged. Babies may wait freely, and those waits never count against the child.
+
+When the limit takes effect, the next world message says “You have waited too much lately. Go do something productive.”
+The tool list omits `wait` until the oldest counted wait leaves the window. For example, five consecutive waits
+leave seven choices without `wait`. It returns on choice 13. The game keeps this count across history cuts and
+restarts. The harness leaves the warning out of recall. A request for a withheld wait receives the same
+warning and spends no time waiting.
 
 ## 3. The conversation
 
@@ -394,7 +402,7 @@ the closing line.
   sentence. A walk comes first: "You walked 7 tiles to (-297, 441) and ...". A result that did nothing begins
   "Nothing happened:" and gives the reason. A result this layer has no wording for is passed on as a sentence.
 - **The notices due** follow, one line each. A notice that is kept for her recall (every line of section 4 except the
-  hunger lines, a later birth, a baby that died at once, "You are no longer cold." and the fading of the baby years)
+  hunger lines, a later birth, a baby that died at once and "You are no longer cold.")
   ends with one more sentence, so she knows it was saved for her: "You are now 7. You will remember this." If several
   kept lines come in one message the sentence is said once, after the last of them, as "You will remember these.":
   "You are now 14, and can give birth to children." then "You can now hold 20 food, up from 19. You will remember
@@ -640,13 +648,26 @@ the result of the think call reads "You thought for 6 turns. (her thought) Your 
 
 ## The window
 
-The conversation is append-only, so the model server's prefix cache is reused from turn to turn. When it holds more
+**Turning three.** With `LIFE_STAGES=1`, the first decision after the third birthday opens with the player's
+current identity, surroundings, food and the age-three notice. Earlier turns and action results stay in the game
+logs. They leave the model's context, along with the old goal, open recipe, lookup history, earlier thoughts and
+year summaries. The game cancels pending summary work and clears the saved year file, so recall, thinking and a
+restart all use the same fresh history. The cut counts the removed choices in `trace.dropped` and preserves the
+player's identity, location, family, known people and places, and knowledge of items previously held.
+
+With `LIFE_STAGES_CLEAR_NOTES=1` (the default), the game filters whole saved notes using English patterns
+for waiting, infancy, requests for care and age. It drops the entire note “I am two years old. The spring is east.”
+and keeps “The spring is two tiles east.” in the player's own words. Set `LIFE_STAGES_CLEAR_NOTES=0` to keep all
+player-written notes across the birthday. In either case the game retires obsolete notices such as the newborn
+instructions, while keeping neutral facts such as how cold affects hunger. No later birthday resets the trace.
+
+**Normal history cuts.** Between cuts, the conversation grows by appending turns. When it holds more
 than `TRACE_TURNS_MAX` turns (75), the oldest are dropped in one step so that `TRACE_TURNS_KEEP` (50) remain, and the opening
 message is rebuilt: her earlier years (the year blocks, the last `MEMORY_YEAR_LINES` of them), who she is, and one
 look. The look and the closing line in the rebuilt opening are those of the moment the window now begins at (each
 world message is saved with a snapshot for this), not of the present, so the first kept turn follows from it. The
-cache is lost once per cut, at most every 25 turns (one game year) with the pilot's values, and when the tool list
-changes, including when a child who can feed herself is picked up or set down.
+prefix cache can change on a cut or when the set of tools changes, including when the wait limit takes effect
+or expires.
 
 **Ordinary turns.** The turn caps are upper bounds. A running estimate based on prompt characters and
 reported input tokens reserves 400 tokens for the answer. When the estimate exceeds the 16,384-token
@@ -844,8 +865,8 @@ launch's mode probe does not cover this route.
 - Things are shown under the names the game data gives. A few differ from the mock-up: the plant is "Wild Onion
   (plant)" where a food of the same name exists.
 - A birthday is told each year, and kept for recall as one line that the next birthday replaces. The lines for 1, 3,
-  10, 14, 40 and 55 are kept. A living player already aged 55–59 when the old-age notice is introduced receives it
-  once with their current age. It remains in recall after later birthdays and restarts.
+  10, 14, 40, 55 and 59 are kept until a memory reset. A living player already aged 55–59 when the old-age notice
+  is introduced receives it once with their current age. It remains in recall after later birthdays and restarts.
 - "You are cold" and "You are no longer cold" are each told once in a life; after that the closing line's heat word
   carries it.
 - The page's lines at ages 5 and 45 (nobody can carry you; the stomach shrinks) are not told, because section 4 has no
@@ -859,8 +880,6 @@ launch's mode probe does not cover this route.
   harness knows it (after her own pick-up).
 - Every opening message has her goal as one line ("Your goal, set at 22: ...") when she has one, so it is seen once
   per window. It is still not shown each turn.
-- At 3 the notes and the goal of the baby years are cleared, as on the page (`LIFE_STAGES_CLEAR_NOTES`), and she is
-  told: "What you saved and the goal you set in your baby years have faded."
 - A go by name says what it reached ("You walked 12 tiles to the Milkweed at (-300, 447).").
 - Someone carried reads "LENA carried you 6 tiles to (...)", never "You walked".
 - Results the body words for the page are reworded here, not rewritten at the source. The common ones have their own

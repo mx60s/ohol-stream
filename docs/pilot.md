@@ -36,7 +36,7 @@ pilot overlay test in `agents/src/tools/study-config.test.ts` checks every one):
 | `THINK_COOLDOWN_TURNS` | 0 | 25 | no wait between thinking turns: `think` right after a `think` runs |
 | `MEMORY_YEAR_BLOCKS`, `MEMORY_BLOCK_YEARS` | 1, 5 | 0, 5 | YOUR PAST YEARS shows blocks of 5 years (2 to 10), the last `MEMORY_YEAR_LINES` (2) of them, instead of single years |
 | `THINK_NUDGE_ON_REPEAT` | 5 (wording b) | 0 | after five repeats without progress, or six decisions going round a cycle of 2 or 3 different steps that ends where it began (pick up, drop, pick up, ...), offer `think` as one possible choice |
-| `LIFE_STAGES` | 1, notes cleared | 0 | a line at each life stage; at 3 the goal, earlier thoughts and notes are cleared |
+| `LIFE_STAGES` | 1 | 0 | At three, clear the goal and earlier thoughts. Trace mode starts a new conversation and year record, retaining factual notes under the [age-three rules](trace-format.md#the-window). |
 | `REMEMBER_DEDUP` | 1 | 0 | a note too close to a kept one replaces it in place (same number, new text and time; "you already had a note like this; it was updated"); an exact duplicate changes nothing ("already remembered") |
 | `GOAL_WORDING`, `REMEMBER_WORDING` | owner, examples | today | wording for the goal and memory choices |
 | `OBS_TRIMS` | 1 | 0 | shorter observations, up to three nearest food sources, no stock totals or routine time-to-empty estimate |
@@ -72,9 +72,9 @@ The pilot report also measures the length of goal proposals on ordinary and thin
 There is no separate character limit on the active goal. A saved memory is still limited to 200 characters.
 The agent can keep 25, and it sees the last two blocks of its past years separately, each up to 400 characters.
 
-**Past years in blocks.** The year lines are written as before, one per game year, and kept with the life. The page
-shows blocks instead: the first runs from birth to age 8 (3 + 5; nothing is shown before 3, and the baby years are
-folded into it), then 8 to 13, 13 to 18 and so on; an Eve's start at the age she starts at. Each time a year line
+**Past years in blocks.** The game summarizes each year and groups those summaries into blocks. In trace mode
+with `LIFE_STAGES=1`, the first retained block covers ages 3 to 8, then 8 to 13, 13 to 18 and so on. Page mode
+includes the infant years in the first block. A founder's blocks start at her age on arrival. Each time a year line
 lands, its block is written again from that block's year lines alone by one more background call (a block of one year
 is that year's line, with no call), so the open block grows a year at a time and a closed one never changes. Only the
 last two blocks are shown, so the section stops growing. Block calls are `kind: "yearblock"` in `llm.jsonl`; the blocks

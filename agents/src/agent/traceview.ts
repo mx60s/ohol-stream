@@ -1305,8 +1305,6 @@ export const NOTICE = {
   starving: (food: number, cap: number, baby: boolean) => `You are starving: ${food} of ${cap}. ${baby ? "Use say with \"F\" so someone feeds you." : "Eat now."}`,
   /** speech is cut to a length that grows with age (the game's limit). The result of a cut line says it each time; this is the line kept for recall */
   speech: (age: number, letters: number) => `${age < 1 ? "As a newborn" : `At ${Math.floor(age)}`} you can say about ${letters} letters at a time. The length grows as you grow up.`,
-  /** at 3 the notes and the goal of the baby years are cleared (LIFE_STAGES_CLEAR_NOTES, as on the page): said when it happens */
-  babyYearsFade: "What you saved and the goal you set in your baby years have faded.",
   numbers: (said: string) => `Numbers cannot be spoken. Your words came out as "${said}". Use landmarks.`,
   foreign: (female: boolean | null) => `You could not understand ${female === false ? "his" : female ? "her" : "their"} words. Spending time near ${female === false ? "him" : female ? "her" : "them"} will teach you both.`,
   /**

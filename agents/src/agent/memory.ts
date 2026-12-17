@@ -26,7 +26,8 @@
 // year is that year's line). Blocks start when the person becomes a child: the
 // first runs from birth to age 3 + MEMORY_BLOCK_YEARS (the baby years are folded
 // into it and never shown on their own), an Eve's from the age she starts at.
-// Saved with the year lines.
+// In trace mode with LIFE_STAGES, the agent resets this record at age three.
+// Its first retained block then starts at three. Blocks are saved with year lines.
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
