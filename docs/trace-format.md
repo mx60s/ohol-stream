@@ -272,17 +272,26 @@ true once only. The notice:
 
 > This can be written on. The next thing you say while holding it is written on it, once. Whoever picks it up later reads it aloud.
 
-**Weapons.** Draft: "You hold a weapon. Saying "YOU'RE DEAD" attacks the nearest person." What the server does
-(`settings/youKillPhrases.ini`, `tryToStartKill`, `addKillState`): the weapons a person can hold are the Knife, the Bow
-and Arrow and the War Sword (objects with `deadlyDistance` above 0). Said while holding one, "YOU'RE DEAD" picks the
-nearest other person within 20 tiles and starts an attack on them. It is not a blow. The blow lands only after 12
-game seconds (5 turns), and only if the attacker is then within the weapon's reach with a clear line, and enough
-people have joined: two thirds of the people aged 9 or more within 30 tiles of the target, or one if the target has
-more enemies than allies or killed someone in the last minute. The target is warned and can walk away; the attack
-ends if the attacker stops holding the weapon. Joining an attack is one of the things left out (below), so the notice
-says what decides it without teaching the phrase:
+**Weapons.** A trace player gets a notice once per held weapon type. The ordinary
+loaded bow and the knife name animal targets verified against the use table. A loaded
+bow has a five-tile use radius and a three-tile reach against people. A bow carrying
+a note has no matching animal use. A War Sword is for members of another family
+at war. Picking up the same type again does not repeat the lesson. The saved
+notice is available through recall.
 
-> You hold a weapon. Saying "YOU'RE DEAD" starts an attack on the nearest person. The blow lands after about 5 turns, if you are still within reach of them and most of the people near them are on your side. They can run, and the attack ends if you put the weapon down.
+The first weapon also introduces the shared speech rule. The literal phrase
+"YOU WILL DIE" in the server's `youKillPhrases.ini` avoids the naming prefix
+in the also-valid "YOU'RE DEAD". When armed, a player sees that they tried
+an attack. If a naming event was confirmed, that is still shown. The game
+records the actual action, including the original naming response. The speech
+rule and naming checks are separate and the client does not alter the words.
+
+A valid threat targets the nearest other person less than 20 tiles away. Only
+the target gets direct confirmation. A strike needs line of sight, reach,
+the weapon still equipped, elapsed time and enough support. The base delay
+is 12 game seconds, about five turns. The ordinary support rule requires
+two thirds of nearby players aged at least nine within 30 tiles, with exceptions
+for a target with more enemies than allies or a recent kill.
 
 ## Left out for now
 
@@ -668,6 +677,12 @@ four craftable part names from the catalog. For example, `how to build a shelter
 “Shelter parts: Pine Door, Pine Floor, Pine Wall, Adobe Wall.” The book stays on its current
 page. Asking for `Pine Wall` opens that specific recipe. An exact title such as `Wick Housing`
 still opens its own page.
+
+Animal processing terms are indexed by species. For example, `wolf hide` offers
+Wolf Skin and `remove arrow from wolf` offers Dead Wolf, the page that contains
+the recovery step. A query alone does not attempt those actions. The book can
+lack a complete chain for a chance outcome. In recipe-only mode it reports
+that limitation without asserting the item is impossible to obtain.
 
 With `TRACE_DECAY_INFO=1`, a specific recipe lookup includes one line of approximate lifetimes
 from creation. The page lists dependencies. Printed order does not account for decay, travel

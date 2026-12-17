@@ -2997,6 +2997,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       const before = this.actionContext();
       const guard = this.cfg.traceRepeatGuard && this.trace?.repeatGuard;
       const nameBefore = guard && action.type === "say" ? this.world?.self?.name ?? null : null;
+      const heldForSpeech = this.trace && action.type === "say" ? this.world?.self?.held.id ?? 0 : 0;
+      const speechItem = heldForSpeech > 0 ? this.gd.get(heldForSpeech) : null;
       const babyBefore = this.heldBaby();
       const startedAt = this.startAction();
       this.stepNow = action.type;
@@ -3086,6 +3088,7 @@ export class Agent implements TurnAgent<TurnPlan> {
           carriedBy: carrier ? shortRef(vc, carrier.id) : null, reached, reachedNow,
           goal: action.type === "go" && Number.isFinite(action.x) && Number.isFinite(action.y) ? [Math.round(action.x!), Math.round(action.y!)] : null,
           named: this.traceNamed ? namedText(vc, this.traceNamed) : null,
+          armed: !!speechItem && speechItem.deadlyDistance > 0 && !/\+noWait/i.test(speechItem.name),
           saidAgain: !!sameSay?.again,
           alert: (reason: string) => alertText(vc, reason),
         };

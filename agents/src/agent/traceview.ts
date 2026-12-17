@@ -977,6 +977,8 @@ export interface ResultCtx {
   goal?: Pos | null;
   /** what a naming phrase did and where the child is (namedText) */
   named?: string | null;
+  /** A weapon held when the line was spoken. The server tells only the target about a started attack. */
+  armed?: boolean;
   /** an alert that stopped a walk, worded from where she stands now (alertText) */
   alert?: ((reason: string) => string) | null;
   /** false: the notice about numbers in speech goes out with this message, so the result does not repeat it */
@@ -1163,9 +1165,13 @@ function deed(raw: string, c: ResultCtx): string | null {
     if ((r = /cut off: at your age you can only say (\d+) letters/.exec(rest))) out = `said: "${m[1]}"${again}. You can say about ${r[1]} letters at a time at your age`;
     if (/numbers can't be spoken/.test(rest) && c.numbersTold !== false) out += ". The numbers were left out";
     if ((r = /; it was written on the ([^;(]*?)( with this spot \(([^)]*)\) marked)?(?: \(only "([^"]*)" fit\))?(?=;|:|$)/.exec(rest))) out += `. The words were written on the ${r[1].trim()}${r[2] ? `, and this spot (${r[3]}) is marked on it` : ""}${r[4] ? `. Only "${r[4]}" fit` : ""}`;
+    // Several native attack phrases also begin with naming prefixes. Preserve a real naming mark,
+    // but omit the inferred naming miss. A request alone does not prove the attack started.
+    const attack = c.armed && /^(?:YOU WILL DIE|(?:YOU'RE|YOU ARE) (?:DEAD|GONNA DIE))$/.test(m[1]) && !rest.includes('"');
+    if (attack) out += ". You tried to start an attack on the nearest person";
     if ((r = /; this (named|exiled|redeemed) ([^;]*)/.exec(rest))) out += r[1] === "named" && c.named ? `. ${c.named.replace(/\.$/, "")}` : `. This ${r[1]} ${r[2]}`;
     if ((r = /; you now follow ([^;]*)/.exec(rest))) out += `. You now follow ${r[1]}`;
-    if ((r = /: ((?:nobody was named|not named|the name)[\s\S]*)$/.exec(rest))) out += `. ${cap(fixCoords(r[1]))}`;
+    if (!attack && (r = /: ((?:nobody was named|not named|the name)[\s\S]*)$/.exec(rest))) out += `. ${cap(fixCoords(r[1]))}`;
     return out;
   }
   if ((m = /^waited (\d+) turns?$/.exec(raw))) return `waited ${turnsN(Number(m[1]))}`;
@@ -1331,7 +1337,8 @@ export const NOTICE = {
    * while the attacker is within the weapon's reach and enough of the people near the target have joined; it ends when
    * the attacker stops holding the weapon. Joining is not told (docs/trace-format.md "Left out").
    */
-  weapon: `You hold a weapon. Saying "YOU'RE DEAD" starts an attack on the nearest person. The blow lands after about 5 turns, if you are still within reach of them and most of the people near them are on your side. They can run, and the attack ends if you put the weapon down.`,
+  // YOU WILL DIE is a native attack phrase that cannot also name an unnamed child.
+  weapon: `For people, saying exactly "YOU WILL DIE" attempts an attack on the nearest person. The blow can land after about 5 turns if they are still within reach, the way is clear and enough people nearby are on your side. They can run. Putting the weapon down ends the attack.`,
   /**
    * True of this server (server.cpp SAY with a held &writable object; forcePlayerToRead): the words said while holding
    * it are stored on it once (it becomes a written thing and takes no more writing); whoever picks it up later, other
@@ -1593,7 +1600,7 @@ indexTopic("bait|animal bait", "Flat Rock with Rabbit Bait", "Worm");
 indexTopic("rabbit bait|bunny bait|snare bait|bait for rabbit trap|trap bait|mashed burdock", "Flat Rock with Rabbit Bait", "Rabbit Bait Bag");
 indexTopic("baited trap|baited rabbit trap|baited snare|baited rabbit hole|bait snare", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole");
 indexTopic("rabbit|bunny|bunnies|catch rabbit|trap rabbit|trapped rabbit|hunt rabbit", "Snared Rabbit", "Dead Rabbit");
-indexTopic("skin rabbit|butcher rabbit|skinning|rabbit meat|raw rabbit", "Skinned Rabbit", "Rabbit Fur");
+indexTopic("skin rabbit|butcher rabbit|rabbit meat|raw rabbit", "Skinned Rabbit", "Rabbit Fur");
 indexTopic("fish|fishing|catch fish|go fishing|fishing gear|fishing tool|fish catching", "Fishing Pole", "Baited Fishing Pole", "Cast Fishing Pole");
 indexTopic("fishing rod|fish pole|fish rod|fishpole|rod for fishing|hooked fishing pole|fishing pole with hook|fishing line with hook|hook|fishhook|fishing hook|fish hook|hook for fishing pole|bone hook", "Fishing Pole");
 indexTopic("unhooked fishing pole|hookless fishing pole|fishing rod without hook|pole without hook|unbaited hookless rod", "Fishing Pole without Hook");
@@ -1660,7 +1667,55 @@ indexTopic("hunt goose|shoot goose|kill goose|goose hunting", "Pond with Dead Go
 indexTopic("hunt bison|shoot bison|buffalo hunting|hunt buffalo|dead buffalo", "Shot Bison", "Dead Bison");
 indexTopic("roast rabbit|roasted rabbit|grilled rabbit|cooked rabbit meat", "Cooked Rabbit");
 indexTopic("roast goose|roasted goose|grilled goose", "Cooked Goose");
-indexTopic("roast turkey|roasted turkey|grilled turkey|turkey dinner", "Cooked Turkey", "Carved Turkey on Plate");
+indexTopic("roast turkey|roasted turkey|grilled turkey|turkey dinner", "Cooked Turkey", "Carved Turkey on Plate", "Turkey Slice on Plate");
+
+// Searches about an animal after a hunt should stay with that animal. A typo match
+// used to send "skin boar" to Bear Skin. The pages below name real catalog outputs.
+// No target list or next step is added to a sighting, shot, or exact title.
+const gameProducts = new Map<string, { products: string[]; removal?: string }>([
+  ["wolf", { products: ["Wolf Skin", "Skinned Wolf", "Wolf Hat"], removal: "Dead Wolf" }],
+  ["bear", { products: ["Bear Skin", "Skinned Bear", "Bear Skin Rug"], removal: "Dead Grizzly Bear (#0)" }],
+  ["seal", { products: ["Seal Skin", "Skinned Seal", "Sealskin Coat"] }],
+  ["rabbit", { products: ["Rabbit Fur", "Skinned Rabbit", "Cooked Rabbit"] }],
+  ["boar", { products: ["Butchered Pig", "Raw Pork", "Bowl of Carnitas"], removal: "Dead Boar" }],
+  ["mouflon", { products: ["Mouflon Hide", "Butchered Mouflon", "Cooked Mutton"], removal: "Dead Mouflon" }],
+  ["snake", { products: ["Snake Skin", "Snake Skin Boot"] }],
+  ["goose", { products: ["Plucked Goose", "Cooked Goose"], removal: "Dead Canada Goose" }],
+  ["turkey", { products: ["Plucked Turkey", "Cooked Turkey", "Turkey Slice on Plate"], removal: "Plucked Turkey" }],
+]);
+function animalTitles(key: string, words: string): string[] | undefined {
+  const q = key.replace(/^what can i do /, "process ").replace(/\b(?:dead|shot|wild|grizzly|canada) /g, "")
+    .replace(/\b(?:rattlesnake|rattle snake)\b/, "snake").replace(/\bwolve\b/, "wolf");
+  const arrows = /^(?:remove|pull|extract|recover|retrieve|get|take) (?:out )?arrow(?: back)?(?:(?: out)?(?: from)? (\w+))?$/.exec(q);
+  if (q === "arrow recovery" || (arrows && !arrows[1])) {
+    // Show a sample of full titles with retrieval steps, not the page for making an Arrow.
+    return ["Dead Wolf", "Dead Boar", "Dead Mouflon", "Dead Canada Goose"];
+  }
+  const recovery = arrows?.[1] ?? /^(\w+) arrow$/.exec(q)?.[1];
+  if (recovery) {
+    const title = gameProducts.get(recovery)?.removal;
+    return title ? [title] : undefined;
+  }
+  const processing = /^(?:skin|skinning|butcher|butchering|gut|dress|field dress|process|processing|harvest|pluck|plucking) (\w+)$/.exec(q);
+  const product = /^(\w+) (?:hide|fur|pelt|skin|coat|carcass|clothing|processing|skinning|butchering)$/.exec(q);
+  const animal = processing?.[1] ?? product?.[1];
+  if (!animal) return;
+  const group = gameProducts.get(animal);
+  if (!group) return;
+  if (/^skin (?:a )?(?:wolf|bear|seal|snake)$/.test(words)) return; // Keep direct lookups that already open the right page.
+  return group.products;
+}
+indexTopic("wolfskin", "Wolf Skin", "Wolf Hat");
+indexTopic("mouflon meat|wild sheep meat|cook mouflon|cook mutton", "Raw Mutton", "Cooked Mutton");
+indexTopic("boar meat|wild boar meat|pork|cook pork|cook boar|roast boar", "Raw Pork", "Bowl of Carnitas");
+indexTopic("goose meat|cook goose", "Plucked Goose", "Cooked Goose");
+indexTopic("shot goose|dead wild goose", "Pond with Dead Goose", "Dead Canada Goose");
+indexTopic("serve turkey|turkey meat|cook turkey|eat turkey", "Plucked Turkey", "Cooked Turkey", "Turkey Slice on Plate");
+indexTopic("club seal|hunt seal|dead seal", "Clubbed Seal", "Seal Skin");
+indexTopic("hunt bear|shoot bear|hunt grizzly bear", "Shot Grizzly Bear (#1)", "Bear Skin");
+indexTopic("hunt mouflon|shoot mouflon", "Shot Mouflon", "Dead Mouflon");
+indexTopic("skinning", "Skinned Rabbit", "Wolf Skin", "Mouflon Hide", "Bear Skin");
+indexTopic("butchering|butcher", "Butchered Pig", "Butchered Mouflon", "Plucked Turkey", "Skinned Rabbit");
 
 // "Water wheat" and "watered carrots" are searches for wet planted titles.
 // Require a complete match on the crop, so "water bottle" never gets a farm page.
@@ -1677,7 +1732,8 @@ function subjectTitles(gd: GameData, topic: string, words: string): string[] {
   if (words === "bows") return verifiedTitles(gd, ["Bow Drill Bow", "Yew Bow", "Bow and Arrow"], 3);
   const lit = /^(?:how (?:can i |do i |to ))?light(?:ing)? (?:an? |the )?(?:adobe )?(kiln|oven)$/.exec(normFull(topic));
   if (lit) return verifiedTitles(gd, lit[1] === "kiln" ? ["Firing Adobe Kiln"] : ["Burning Adobe Oven", "Hot Adobe Oven"], 2);
-  const names = subjectIndex.get(key) ?? subjectIndex.get(key.replace(/^(?:basic|simple|small|primitive|early) /, ""));
+  const names = subjectIndex.get(key) ?? animalTitles(key, words)
+    ?? subjectIndex.get(key.replace(/^(?:basic|simple|small|primitive|early) /, ""));
   if (!names) {
     const singular = single(words);
     const item = singular !== words ? gd.idByName(singular) : null;
@@ -2043,7 +2099,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const first = c.lookups[normFull(r.query)] ??= Math.floor(age);
   const selected = r.kind === "steps" && keepRecipe && r.steps.length > 0 && names.length === 1 && !garments.length;
   if (held || !(c.traceRecipeOnly && selected)) L.push(held ? `${title}. You have held one.` : `${title}.`);
-  if (r.kind === "unmakeable") L.push("It cannot be made from things found in the wild.");
+  if (r.kind === "unmakeable") L.push(c.traceRecipeOnly ? "The book has no complete recipe for this." : "It cannot be made from things found in the wild.");
   else {
     // Only looking up a specific, craftable thing changes the recipe she keeps open.
     let steps = r.steps;
@@ -2155,6 +2211,35 @@ export interface Notice {
   text: string;
   /** kept for recall under this key (a later notice with the same key replaces it); absent = not kept */
   learn?: string;
+}
+
+/** Describe portable weapons once per type, never based on nearby people or animals.
+ * Keep the shared speech rule separate so switching tools doesn't repeat it. */
+function weaponNotice(gd: GameData, held: number): Notice | null {
+  const id = gd.base(held), item = gd.get(id);
+  if (!item || item.deadlyDistance <= 0 || /\+noWait/i.test(item.name)) return null;
+  const name = gd.name(id);
+  const targets = (names: string[]) => new Intl.ListFormat("en", { type: "disjunction" }).format(
+    names.filter(title => {
+      const other = gd.idByName(title);
+      return other != null && gd.transition(id, other) != null;
+    }));
+  const parts = [`You hold a weapon (${name}).`];
+  if (name === "Bow and Arrow") {
+    const animals = targets(["Wolf", "Wild Boar", "Grizzly Bear", "Bison", "Mouflon", "Turkey", "Canada Goose Pond", "Pit Bull"]);
+    if (animals) parts.push(`For hunting, the use action works on ${animals} from up to ${item.useDistance} tiles away with a clear shot. Some animals survive a hit.`);
+  } else if (name === "Knife") {
+    const animals = targets(["Rattle Snake", "Domestic Sheep", "Domestic Pig", "Domestic Mouflon"]);
+    if (animals) parts.push(`At close range, the use action works on ${animals}. A knife also works on some carcasses.`);
+  } else if (name === "War Sword") {
+    parts.push("This sword only works against people from a family at war with yours.");
+  } else if (name === "Bow and Arrow with Note") {
+    parts.push("With the note attached, this bow cannot hunt animals.");
+  }
+  const reach = item.deadlyDistance;
+  parts.push(`Reach against a person: ${reach} tile${reach === 1 ? "" : "s"}.`);
+  const key = `weapon:${id}`;
+  return { key, learn: key, text: parts.join(" ") };
 }
 
 export interface NoticeInput {
@@ -2284,8 +2369,12 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
   if (care.text) out.push({ key: "", text: care.text });
   if (me.held.id > 0) {
     const o = c.gd.get(me.held.id);
-    // a real weapon: deadly, and not a thing that only stings at once (a Snowball is "+noWait")
-    if (o && o.deadlyDistance > 0 && !/\+noWait/i.test(o.name) && !told("weapon")) out.push({ key: "weapon", text: NOTICE.weapon, learn: "weapon" });
+    const itemKey = "weapon:" + c.gd.base(me.held.id);
+    const weapon = !told(itemKey) && weaponNotice(c.gd, me.held.id);
+    if (weapon) {
+      out.push(weapon);
+      if (!told("weapon")) out.push({ key: "weapon", text: NOTICE.weapon, learn: "weapon" });
+    }
     if (o?.writable && !told("writable")) out.push({ key: "writable", text: NOTICE.writable, learn: "writable" });
   }
   if (!told("foreign")) {
