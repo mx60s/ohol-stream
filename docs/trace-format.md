@@ -590,6 +590,30 @@ the game log. `trace.hiddenFailedRepeats` counts omitted pairs in an ordinary re
 A successful use or a different outcome for that command breaks the match. This setting
 does not suppress choices or replace the repeat guard. Leave `TRACE_LOOP_COMPRESSION` off.
 
+**Repeated work.** In a fresh trace game, `TRACE_REPEATED_WORK=1` summarizes two
+specific patterns in ordinary action requests. This experiment defaults to off. It works
+with the native wire, including `TRACE_HIDE_FAILED_REPEATS=1`. Leave
+`TRACE_LOOP_COMPRESSION` off.
+
+* After at least eight consecutive failed uses of one held item, a summary lists the earlier
+  targets. Walking, incidental notices and the latest result stay visible. A changed item,
+  a successful use or an unrelated action breaks this pattern.
+* An identical route with two to four pickups followed by drops must occur twice. A
+  single pickup and drop must repeat three times. The detector compares item names,
+  walks and actual drop locations. It keeps every result from the latest complete pass
+  and any unfinished repetition at the end of the window. If a later result diverges,
+  the commands from that unfinished trip reappear, including any delivery.
+
+For each matching sequence the renderer leaves out the player's commands and action
+notes. It appends the recap and recent results to the previous visible result or the
+opening. Surviving native calls retain their IDs. All original turns remain in the save.
+
+The filter skips urgent requests, young babies, care and thinking turns. It leaves the
+action menu, saved goals, reader events and underlying history unchanged.
+`trace.hiddenRepeatedWork` counts the action pairs summarized on that request.
+An omitted pair contributes to only one counter. When a window shrinks the game
+recomputes the summary from the surviving turns.
+
 **A single open recipe.** For a fresh trace game, set `TRACE_CRAFTING_HELP=1` and
 `TRACE_RECIPE_ONLY=1`. The latter defaults to 0 for historical profiles. This mode takes
 precedence over `TRACE_MENU_ON_LOOK` and cannot be combined with `TRACE_BOOK_POSITION=1`.

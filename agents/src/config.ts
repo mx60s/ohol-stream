@@ -657,6 +657,8 @@ export const config = {
   traceLoopCompression: env.TRACE_LOOP_COMPRESSION === "1",
   /** Suppress older copies of matching failed actions in outgoing trace history only. */
   traceHideFailedRepeats: env.TRACE_HIDE_FAILED_REPEATS === "1",
+  /** Recap repeated pickup routes and unsuccessful tool use in calm ordinary requests only. */
+  traceRepeatedWork: env.TRACE_REPEATED_WORK === "1",
   /** Guard repeated unproductive actions and, from age three, allow up to five waits per twelve accepted choices. */
   traceRepeatGuard: env.TRACE_REPEAT_GUARD === "1",
   /** Include a current food suggestion at every critically hungry decision from age three. */
@@ -939,6 +941,9 @@ export type Config = typeof config;
   if (env.TRACE_HIDE_FAILED_REPEATS !== undefined && !["0", "1"].includes(env.TRACE_HIDE_FAILED_REPEATS)) problems.push("TRACE_HIDE_FAILED_REPEATS must be 0 or 1");
   if (config.traceHideFailedRepeats && (!config.traceFormat || config.traceLoopCompression))
     problems.push("TRACE_HIDE_FAILED_REPEATS=1 requires TRACE_FORMAT=1 without TRACE_LOOP_COMPRESSION");
+  if (env.TRACE_REPEATED_WORK !== undefined && !["0", "1"].includes(env.TRACE_REPEATED_WORK)) problems.push("TRACE_REPEATED_WORK must be 0 or 1");
+  if (config.traceRepeatedWork && (!config.traceFormat || config.traceLoopCompression))
+    problems.push("TRACE_REPEATED_WORK=1 requires TRACE_FORMAT=1 without TRACE_LOOP_COMPRESSION");
   if (env.TRACE_REPEAT_GUARD && !["0", "1"].includes(env.TRACE_REPEAT_GUARD)) problems.push("TRACE_REPEAT_GUARD must be 0 or 1");
   if (config.traceRepeatGuard && !config.traceFormat) problems.push("TRACE_REPEAT_GUARD=1 requires TRACE_FORMAT=1");
   if (env.AUTO_FORAGE !== undefined && !["0", "1"].includes(env.AUTO_FORAGE)) problems.push("AUTO_FORAGE must be 0 or 1");
