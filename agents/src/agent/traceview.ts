@@ -88,6 +88,7 @@ export interface ViewCtx {
   resultHints?: boolean;
   traceWorkingMemory?: boolean;
   traceDecayInfo?: boolean;
+  traceRecipeOnly?: boolean;
   /**
    * the food of another character whose mind runs in this same process, as its own client was told it (null: not one
    * of ours, or not known). Used only to say that a baby is hungry: the game shows nobody another's food.
@@ -1538,11 +1539,11 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const recipe = r.kind === "steps" ? walkBack(c.gd, r.goals, "agent") : [];
   const held = names.some(n => c.held.includes(n));
   const first = c.lookups[normFull(r.query)] ??= Math.floor(age);
-  L.push(held ? `${title}. You have held one.` : `${title}.`);
+  const selected = r.kind === "steps" && keepRecipe && r.steps.length > 0 && names.length === 1 && !garments.length;
+  if (held || !(c.traceRecipeOnly && selected)) L.push(held ? `${title}. You have held one.` : `${title}.`);
   if (r.kind === "unmakeable") L.push("It cannot be made from things found in the wild.");
   else {
     // Only looking up a specific, craftable thing changes the recipe she keeps open.
-    const selected = keepRecipe && r.steps.length > 0 && names.length === 1 && !garments.length;
     let steps = r.steps;
     if (selected && repeatsIngredient(c.gd, recipe))
       steps = ["- Each step is shown once. You may need to repeat steps to replace used-up parts.", ...steps];
@@ -1550,7 +1551,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     const alreadyKept = selected && keepRecipe(title, steps);
     if (!selected && steps.length > RECALL_STEPS + 2)
       steps = [`- First, ${steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...steps.slice(-RECALL_STEPS)];
-    if (alreadyKept) L.push(`You are keeping the ${title} recipe open.\n${steps.join("\n")}`);
+    if (selected && c.traceRecipeOnly) L.push(`Your open recipe: ${title}.\n${steps.join("\n")}`);
+    else if (alreadyKept) L.push(`You are keeping the ${title} recipe open.\n${steps.join("\n")}`);
     else if (steps.length) {
       L.push(`How it is made${first < Math.floor(age) ? ` (you looked this up at ${first})` : ""}:\n${steps.map((l) => (l.startsWith("-") ? l : `- ${l}`)).join("\n")}`);
       if (selected) L.push('You will keep this recipe open. Look up another recipe to switch, or recall "clear recipe" to close it.');

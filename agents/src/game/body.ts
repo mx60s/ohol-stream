@@ -622,12 +622,13 @@ export class Body {
       const replaced = now !== cell && (now?.since !== cell?.since || (now?.prev !== undefined && now.prev !== target));
       if (now?.obj.id !== target || replaced || me?.held.id !== held) return out + this.tileNow(x, y, true);
       const failure = `${withArticle(this.gd.name(held).replace(/ \(\d+\/\d+ left\)$/, ""))} does nothing on ${withArticle(this.gd.name(target))}`;
+      if (this.traceRecipeOnly) return `${out} (${failure})`;
       const reverse = this.resultHints && this.reverseUseHint(held, target, this.world.currentAge(me));
       if (reverse) return `${out} (${failure}. ${reverse})`;
       return `${out} (${failure}${this.worksOn(target, held)})`;
     }
     if (/nothing happened$/.test(out) && held === 0 && o && o.permanent && !(o.numSlots > 0) && !this.gd.transition(0, target))
-      return `${out} (bare hands do nothing on ${withArticle(this.gd.name(target))}; it's fixed in place and can't be carried${this.worksOn(target, 0)})`;
+      return `${out} (bare hands do nothing on ${withArticle(this.gd.name(target))}; it's fixed in place and can't be carried${this.traceRecipeOnly ? "" : this.worksOn(target, 0)})`;
     return /nothing happened$/.test(out) ? out + this.tileNow(x, y, r.cellChanged) : out;
   }
 
@@ -1150,6 +1151,8 @@ export class Body {
    * player would see or know, no strategy.
    */
   resultHints = false;
+  /** Leave crafting suggestions to explicit recipe lookups. Other result hints still apply. */
+  traceRecipeOnly = false;
   /** ms of the World.now clock per turn (the agent sets it): for "about N turns" in RESULT_HINTS results; 0 = not known */
   turnMs = 0;
 

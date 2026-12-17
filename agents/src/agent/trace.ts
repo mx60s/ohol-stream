@@ -11,6 +11,10 @@ import { SPEECH_RADIUS_TILES } from "./prompt.ts";
 import type { ChatMessage, LlmResult } from "./llm.ts";
 import { emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
 
+const LOOKUP = "To look up a recipe, call recall with the name of what you want to make as the topic.";
+const RECIPE_BOOK = `Recipe book
+Call recall with an item's name as the topic to open its recipe. The page stays in view for reference until you open another recipe or close the book. To close it, call recall with {"topic":"clear recipe"}. Your saved memories are separate.`;
+
 /** The whole system prompt (docs/trace-format.md section 1). Sent unchanged every turn. */
 export const TRACE_SYSTEM = `You are a person in a world. Everyone else is an independent mind like you. How you spend your life is up to you.
 
@@ -20,7 +24,7 @@ Each turn you take one action by calling one tool. You may write one short thoug
 
 Call look to see everything around you again. look and recall each take your turn.
 
-Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. To look up a recipe, call recall with the name of what you want to make as the topic. With no topic, recall brings back your memories.`;
+Over many years, you'll begin to forget things. If something can be useful for years to come, save it with remember. ${LOOKUP} With no topic, recall brings back your memories.`;
 
 /** TRACE_THOUGHT=arg: the system prompt's sentence about the thought, when the thought is an argument of every tool */
 export const TRACE_SYSTEM_THOUGHT_ARG = TRACE_SYSTEM.replace("You may write one short thought before the call.", 'You may give one short thought in the call\'s "thought".');
@@ -36,9 +40,10 @@ const TIMED_CRAFTS = "Some crafts have steps that must be done quickly once you 
 const HOME_BASE = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share, and move on if food runs short.";
 
 /** Decisions and thinking share the same system prompt throughout a life. */
-export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false): string {
+export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false, recipeOnly = false): string {
   const system = thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
-  return [system, prepareSupplies && PREPARE_SUPPLIES, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
+  const intro = recipeOnly ? system.replace(LOOKUP + " ", "") + "\n\n" + RECIPE_BOOK : system;
+  return [intro, prepareSupplies && PREPARE_SUPPLIES, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
 }
 
 export interface ToolDef {
@@ -868,6 +873,24 @@ export class TokenGauge {
 
 function openRecipeText(recipe: TraceRecipe): string {
   return parentText(recipe) + `Your open recipe: ${recipe.title}.\n${recipe.steps.join("\n")}\n\n`;
+}
+
+/** Show just the last deliberately opened page. Only remove a generated block
+ * with a matching recall record. Keep original logs, notes, dialogue, the rest of
+ * each result and the historical boundary used for the next cut unchanged. */
+export function singleRecipeView(t: TraceSaved): TraceSaved {
+  let last = t.turns.length - 1;
+  while (last >= 0 && t.turns[last].recipe === undefined) last--;
+  if (last < 0) return t;
+  const opening = t.opening && t.openingRecipe
+    ? t.opening.replace(openRecipeText(t.openingRecipe), "") : t.opening;
+  const turns = t.turns.map((turn, i) => {
+    if (i >= last || turn.name !== "recall" || !turn.recipe || !turn.world) return turn;
+    const page = openRecipeText(turn.recipe).trimEnd();
+    const world = turn.world.replace(page, `You looked up the ${turn.recipe.title} recipe.`);
+    return world === turn.world ? turn : { ...turn, world };
+  });
+  return { ...t, opening, turns };
 }
 
 /** Only while fitting a request with the complete recipe in its latest result.

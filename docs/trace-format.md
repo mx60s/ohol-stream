@@ -544,6 +544,27 @@ whose next named stage falls within 300 game seconds. The open recipe's material
 shortest time first. A timer gives an upper bound for an item first seen
 in that state and an approximate countdown for a witnessed change. Both count game turns.
 
+**A single open recipe.** For a fresh trace game, set `TRACE_CRAFTING_HELP=1` and
+`TRACE_RECIPE_ONLY=1`. The latter defaults to 0 for historical profiles. This mode takes
+precedence over `TRACE_MENU_ON_LOOK` and cannot be combined with `TRACE_BOOK_POSITION=1`.
+The player sees the following section in the system prompt.
+
+> Recipe book
+>
+> Call recall with an item's name as the topic to open its recipe. The page stays in view for reference until you open another recipe or close the book. To close it, call recall with {"topic":"clear recipe"}. Your saved memories are separate.
+
+The current recipe appears once in the conversation. A new specific recipe replaces it, even
+when the new item is a component of the previous one. Closing or switching removes the old page
+from the next request, including opening snapshots after a cut. The stored conversation and
+ordinary sightings stay intact. Category searches such as clothing still return examples as
+part of the requested answer. They leave the open page alone.
+
+The game shows visible changes and timers without selecting combinations, ranking timers
+by recipe, or volunteering the locations of recipe parts after the lookup. Looking around and
+reflecting omit the combination menu too. Failed uses report what happened without suggesting
+other ingredients, reversing the pair or reminding the player to look up a recipe. Other
+players’ actions, the player’s own notes and food and care notifications remain available.
+
 For recall the harness keeps, per life, the places of things she has seen (up to 6 per name, dropped when she sees
 the tile again without the thing) and where she last saw each person. They are saved with the conversation.
 

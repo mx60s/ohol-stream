@@ -182,6 +182,39 @@ test("a click that does nothing names what works on the clicked thing, as the cl
   assert.equal(await body.use(-1, 0), "use at (-1,0): nothing happened (bare hands do nothing on a Big Hard Rock; it's fixed in place and can't be carried; what works on it: a Stone (you get Sharp Stone); a Shovel (not found in the wild: it is made; you get Shovel (4/5 left), it becomes Dug Big Rock))");
 });
 
+test("recipe-only mode keeps failed-use facts but omits alternatives for held items and bare hands", async () => {
+  const g = setup(gd.idByName("Leaf")!, [9, 9]);
+  g.setTile(1, 0, gd.idByName("Burning Tinder")!);
+  g.setTile(-1, 0, gd.idByName("Big Hard Rock")!);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  assert.equal(body.traceRecipeOnly, false);
+  body.traceRecipeOnly = true;
+  for (const hints of [false, true]) {
+    body.resultHints = hints;
+    assert.equal(await body.use(1, 0), "use at (1,0): nothing happened (a Leaf does nothing on a Burning Tinder)");
+    assert.equal(body.lastNoop?.target, gd.idByName("Burning Tinder"));
+  }
+  await body.drop(0, -1);
+  assert.equal(await body.use(-1, 0), "use at (-1,0): nothing happened (bare hands do nothing on a Big Hard Rock; it's fixed in place and can't be carried)");
+  assert.match(await body.takeOut(0, -1), /to pick it up, "use" it with empty hands/);
+});
+
+test("recipe-only mode suppresses reverse instructions and preserves a real craft", async () => {
+  const g = setup(gd.idByName("Small Curved Shaft")!, [9, 9]);
+  g.setTile(1, 0, gd.idByName("Rope")!);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  body.resultHints = true;
+  assert.match(await body.use(1, 0), /Hold the Rope and use it on the Small Curved Shaft/);
+  body.traceRecipeOnly = true;
+  assert.equal(await body.use(1, 0), "use at (1,0): nothing happened (a Small Curved Shaft does nothing on a Rope)");
+  await body.drop(0, 1);
+  await body.use(1, 0);
+  assert.match(await body.use(0, 1), /tile \(0,1\) Small Curved Shaft -> Bow Drill Bow/);
+  assert.equal(g.world.objAt(0, 1).id, gd.idByName("Bow Drill Bow"));
+});
+
 test("what works on it: another of the same kind says 'another'", async () => {
   const id = (n: string) => gd.idByName(n)!;
   const g = setup(id("Stone"), [9, 9]);

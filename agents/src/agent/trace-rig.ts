@@ -143,6 +143,7 @@ export function traceRig(o: RigOptions): TraceRig {
   A.conn = { closed: false, close() {} };
   A.body = new Body(g.conn, g.world, gd, coord.link());
   A.body.resultHints = true;
+  A.body.traceRecipeOnly = !!cfg.traceRecipeOnly;
   A.body.turnMs = 2400;
   A.body.who = (id: number, fallback?: string) => shortRef(A.viewCtx(g.world), id, fallback ?? "someone");
   A.status = "alive";

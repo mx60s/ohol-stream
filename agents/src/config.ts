@@ -663,6 +663,8 @@ export const config = {
   traceDecayInfo: env.TRACE_DECAY_INFO === "1",
   /** A personally chosen recipe survives history cuts; show usable nearby ingredients and short-lived objects. */
   traceCraftingHelp: env.TRACE_CRAFTING_HELP === "1",
+  /** A single player-selected recipe page, with no automatic suggestions for combinations. */
+  traceRecipeOnly: env.TRACE_RECIPE_ONLY === "1",
   /** Full nearby menu on explicit looks. Otherwise retain only direct uses already in the chosen book. */
   traceMenuOnLook: env.TRACE_MENU_ON_LOOK === "1",
   /** Include one general sentence about preparing for timed tasks in the trace system prompt. */
@@ -944,6 +946,9 @@ export type Config = typeof config;
   if (config.traceHomeBase && !config.traceFormat) problems.push("TRACE_HOME_BASE=1 requires TRACE_FORMAT=1");
   if (config.traceTimedCrafts && !config.traceFormat) problems.push("TRACE_TIMED_CRAFTS=1 requires TRACE_FORMAT=1");
   if (config.traceTimedCrafts && config.tracePrepareSupplies) problems.push("Choose only one timing paragraph");
+  if (env.TRACE_RECIPE_ONLY !== undefined && !["0", "1"].includes(env.TRACE_RECIPE_ONLY)) problems.push("TRACE_RECIPE_ONLY must be 0 or 1");
+  if (config.traceRecipeOnly && (!config.traceFormat || !config.traceCraftingHelp)) problems.push("TRACE_RECIPE_ONLY=1 requires TRACE_FORMAT=1 and TRACE_CRAFTING_HELP=1");
+  if (config.traceRecipeOnly && config.traceBookPosition) problems.push("TRACE_RECIPE_ONLY=1 is incompatible with TRACE_BOOK_POSITION=1");
   if (env.TRACE_MENU_ON_LOOK !== undefined && !["0", "1"].includes(env.TRACE_MENU_ON_LOOK)) problems.push("TRACE_MENU_ON_LOOK must be 0 or 1");
   if (config.traceMenuOnLook && (!config.traceFormat || !config.traceCraftingHelp)) problems.push("TRACE_MENU_ON_LOOK=1 requires TRACE_FORMAT=1 and TRACE_CRAFTING_HELP=1");
   if (config.traceWorkingMemory && !config.traceFormat) problems.push("TRACE_WORKING_MEMORY=1 requires TRACE_FORMAT=1");

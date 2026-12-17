@@ -45,7 +45,7 @@ import { besideObservation, rememberLookup } from "./recipe-memory.ts";
 import { recentPlaces, withSightings } from "./recent-places.ts";
 import { traceCraftingPanel } from "./trace-crafting.ts";
 import { traceStall } from "./trace-stall.ts";
-import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
+import { GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, traceCallKey, toolStage, TRACE_NOT_NAMED, THINK_AFTER_THINK, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn, cutWindow, emptyTrace, parseStrictTraceReply, parseTraceReply, readTrace, releaseSupersededRecipe, withoutEarlierRecipeSteps, singleRecipeView, selectTraceRecipe, traceAction, traceMessages, traceNativeMessages, traceNativeRequest, traceRequest, traceTools, traceSystem, yearsText, type ToolDef, type TraceCall, type TraceSaved } from "./trace.ts";
 import { alertText, babyHungry, babyLines, isFoodCry, compass, compassDestination, kinTarget, childRef, namedText, kindsInView, shortRef, chooseThing, identityText, lookText, meanwhileText, nameMatch, namesCuedFood, nearbyNames, newInView, NOTICE, notePlaces, keepFarPlaces, noticesDue, keptMarked, speechLetters, placeWhere, recallAll, recallTopic, refusal, rememberedPlace, resultText, snapText, statusLine, tellNotices, thingsAround, thingWhere, viewKeys, type FarSight, type Notice, type RecallCtx, type ResultCtx, type ViewCtx } from "./traceview.ts";
 import { speechLooksScrambled } from "./observe.ts";
 import { blocksShown as yearBlocksShown } from "./memory.ts";
@@ -472,7 +472,7 @@ export function traceCallOptions(cfg: Partial<Pick<Config, "llmReplyMaxTokens" |
  * `sample`, the latest real conversation in its canonical text, or a small one; sent as the agents send theirs, on
  * either wire; valid = one call to a tool of the trace format with arguments that fit.
  */
-export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence" | "tracePrepareSupplies" | "traceHomeBase" | "traceTimedCrafts" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
+export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" | "llmReasoningStyle" | "traceToolChoice" | "traceThought" | "traceStrictReply" | "traceSingleSentence" | "tracePrepareSupplies" | "traceHomeBase" | "traceTimedCrafts" | "traceRecipeOnly" | "traceWire" | "thinkTurn" | "thinkTurns" | "turnClock">>, sample?: ChatMessage[] | null): { messages: ChatMessage[]; opts: ChatOptions; valid: (r: LlmResult) => boolean } {
   const think = cfg.thinkTurn && cfg.turnClock ? cfg.thinkTurns ?? 6 : null;
   // A saved text sample does not carry its decision age. A strict probe uses the known adult fixture
   // with exactly that age's tools and speech capacity. Other profiles keep their existing sample-backed probe.
@@ -480,7 +480,7 @@ export function traceProbeRequest(cfg: Partial<Pick<Config, "llmReplyMaxTokens" 
   const adult = traceTools({ age, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" });
   const tools = cfg.traceStrictReply ? adult : [...adult, ...traceTools({ age: 1, thinkTurns: think, thoughtArg: cfg.traceThought === "arg" }).filter((t) => !adult.some((a) => a.function.name === t.function.name))];
   // Only reuse a sample from the same prompt condition.
-  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase, cfg.traceTimedCrafts);
+  const system = traceSystem(cfg.traceThought, cfg.tracePrepareSupplies, cfg.traceHomeBase, cfg.traceTimedCrafts, cfg.traceRecipeOnly);
   const messages: ChatMessage[] = !cfg.traceStrictReply && sample?.[0]?.content === system ? sample : [
     { role: "system", content: system },
     { role: "user", content: "You are a woman, 20.\nYou are at (0, 0) on grassland.\nPeople: nobody in view.\nClose by: Wild Gooseberry Bush 2 north.\nWater: none in view.\n\nHands: empty. Food: 6 of 20. Heat: comfortable." },
@@ -1138,6 +1138,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.conn = conn;
     this.body = new Body(conn, world, gd, this.hooks.turns);
     this.body.resultHints = !!this.cfg.resultHints;
+    this.body.traceRecipeOnly = !!this.cfg.traceRecipeOnly;
     this.body.turnMs = this.clock.cycleMs;
     this.body.interrupt = () => this.urgentSinceActionStart();
     // results name people (and graves) as this character knows them
@@ -1929,7 +1930,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** the character's world as the trace layer's view functions take it */
   private viewCtx(world: World): ViewCtx {
-    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, gameS: this.gameTimeNow(), flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf, traceWorkingMemory: !!this.cfg.traceWorkingMemory, traceDecayInfo: !!this.cfg.traceDecayInfo };
+    return { w: world, gd: this.gd, pv: this.people(world)!, clock: this.clock, gameS: this.gameTimeNow(), flowerOf: this.hooks.flowerOf, thinking: this.hooks.thinkingNow, resultHints: !!this.cfg.resultHints, foodOf: this.hooks.foodOf, traceWorkingMemory: !!this.cfg.traceWorkingMemory, traceDecayInfo: !!this.cfg.traceDecayInfo, traceRecipeOnly: !!this.cfg.traceRecipeOnly };
   }
 
   /** "Your earlier years:" for the opening (the blocks the page would show) or for recall (all of them) */
@@ -2037,6 +2038,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   private craftingScene(c: ViewCtx, looked = false) {
     if (!this.cfg.traceCraftingHelp) return { text: "", timers: "" };
+    if (this.cfg.traceRecipeOnly) return traceCraftingPanel(c, null, []);
     const recipe = this.trace?.recipe;
     if (!recipe) this.craftingRecipe = null;
     else if (this.craftingRecipe?.query !== recipe.title) this.craftingRecipe = search(this.gd, recipe.title);
@@ -2086,7 +2088,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const t = this.thinkOn ? thinkPromptOptions(this.cfg) : null;
     const age = world.currentAge(world.self!);
     const tools = traceTools({ age, carried: !!world.carrierOf(world.self!), thinkTurns: t ? t.turns : null, thoughtArg });
-    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase, this.cfg.traceTimedCrafts), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
+    return { age, tools, system: traceSystem(this.cfg.traceThought, this.cfg.tracePrepareSupplies, this.cfg.traceHomeBase, this.cfg.traceTimedCrafts, this.cfg.traceRecipeOnly), wire: { toolResponse: this.cfg.traceToolResponse !== false, thoughtArg, loopCompression: this.cfg.traceLoopCompression } };
   }
 
   private traceContractHeld(): boolean {
@@ -2145,7 +2147,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       return baby?.ancestors[0] === me.id && world.currentAge(baby) < BABY_AGE;
     });
     const calm = memory && !ownCry && !this.traceHungerAdvice(world);
-    const places = calm
+    const places = calm && !this.cfg.traceRecipeOnly
       ? recentPlaces(this.viewCtx(world), tr.mem, tr.recipe) : "";
     const draft = places ? { ...current, text: withSightings(current.text, places) } : current;
     const obsBuiltAt = Date.now();
@@ -2162,8 +2164,8 @@ export class Agent implements TurnAgent<TurnPlan> {
     // Preserve the cached prefix whenever it fits. On overflow, try omitting
     // duplicate recipe rows on this request alone before cutting whole turns.
     let omitRows = false;
-    const beforeCut = () => !omitRows && (omitRows = withoutEarlierRecipeSteps(tr, draft.text) !== tr);
-    const view = () => omitRows ? withoutEarlierRecipeSteps(tr, draft.text) : tr;
+    const beforeCut = () => !this.cfg.traceRecipeOnly && !omitRows && (omitRows = withoutEarlierRecipeSteps(tr, draft.text) !== tr);
+    const view = () => this.cfg.traceRecipeOnly ? singleRecipeView(tr) : omitRows ? withoutEarlierRecipeSteps(tr, draft.text) : tr;
     const withWire = (): ChatOptions => (native ? { ...base, wire: traceNativeMessages(system, view(), draft.text, { cache }) } : base);
     // the token budget: the window is cut ahead of time whenever this request plus its reply would not fit the model's
     // context (LLM_MAX_MODEL_LEN), so the server never has to refuse it or cut the reply short
@@ -2575,7 +2577,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         notePlaces(c, tr.mem.places, tr.mem.people);
         const rc = this.recallCtx(c);
         const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[]) =>
-          selectTraceRecipe(tr, this.cfg.traceWorkingMemory ? rememberLookup(this.gd, tr.recipe, { title, steps }) : { title, steps }) : undefined;
+          selectTraceRecipe(tr, this.cfg.traceWorkingMemory && !this.cfg.traceRecipeOnly ? rememberLookup(this.gd, tr.recipe, { title, steps }) : { title, steps }) : undefined;
         let text: string;
         if (keep && a.what?.trim().toLowerCase() === "clear recipe") {
           text = tr.recipe ? `You closed the ${tr.recipe.title} recipe.` : "You have no recipe open.";
@@ -3022,7 +3024,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         if (this.cfg.traceFormat && this.trace && action.type === "say") this.trace.results.push(TRACE_NOT_NAMED);
       }
       // TRACE_FORMAT: a use that does nothing on its target: where to look up what does, at most once every 5 rounds
-      if (this.cfg.traceFormat && this.trace && action.type === "use" && /\bdo(es)? nothing on /.test(result) && (this.recallPointerRound == null || this.round() - this.recallPointerRound >= RECALL_POINTER_EVERY)) {
+      if (this.cfg.traceFormat && !this.cfg.traceRecipeOnly && this.trace && action.type === "use" && /\bdo(es)? nothing on /.test(result) && (this.recallPointerRound == null || this.round() - this.recallPointerRound >= RECALL_POINTER_EVERY)) {
         this.recallPointerRound = this.round();
         this.trace.results.push("For a recipe, use recall with the name of what you want to make as the topic.");
       }
@@ -3338,22 +3340,23 @@ export class Agent implements TurnAgent<TurnPlan> {
       const c = this.viewCtx(w);
       const { tools, system, wire } = this.traceSetup(w);
       const scene = this.craftingScene(c).text;
-      const positions = this.cfg.traceWorkingMemory && !this.traceHungerAdvice(w) ? recentPlaces(c, this.trace.mem, this.trace.recipe, true) : "";
+      const positions = this.cfg.traceWorkingMemory && !this.traceHungerAdvice(w) ? recentPlaces(c, this.trace.mem, this.cfg.traceRecipeOnly ? undefined : this.trace.recipe, true) : "";
       const craft = [scene, positions].filter(Boolean).join("\n");
       observation = `You are thinking. Your body stands still.\n\n${recallAll(this.recallCtx(c))}\n\n${lookText(c, far)}\n\n${craft ? craft + "\n\n" : ""}${statusLine(c)}\n\n${repeatLine}${thinkSuffix(t)}`;
       // the token budget: a thinking turn needs room for its whole thought and answer
       // fitWindow and cutWindow splice turns and rewrite the opening. Reserve space for reasoning
       // on a private window so even a failed request cannot evict ordinary history or its recipe.
       const tr = { ...this.trace, turns: this.trace.turns.slice() };
+      const view = () => this.cfg.traceRecipeOnly ? singleRecipeView(tr) : tr;
       const limit = this.cfg.thinkMaxModelLen || this.cfg.llmMaxModelLen || 0;
       // The matched server has extra space for recall. A character estimate must never
       // discard a useful fact before the tokenizer has seen the full conversation.
       const fullFirst = isMatchedStudent(this.cfg);
       const budget = thinkRequestOptions(this.cfg).maxTokens!;
-      const trimmedTurns = fullFirst ? 0 : fitWindow(tr, { limit, budget, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, tr, observation, wire), tools)) });
+      const trimmedTurns = fullFirst ? 0 : fitWindow(tr, { limit, budget, years: this.traceYears(), estimate: () => this.traceGauge.estimate(requestChars(traceMessages(system, view(), observation, wire), tools)) });
       const window: NonNullable<ThinkJob["thinkWindow"]> = { limit, trimmedTurns, retried: false };
       thinkWindow = window;
-      messages = traceMessages(system, tr, observation, wire);
+      messages = traceMessages(system, view(), observation, wire);
       // One context-only retry within the same deadline. Remove complete pairs, never
       // the pending call or its recall. Rebuild the opening at the historical boundary.
       const years = this.traceYears();
@@ -3368,7 +3371,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         let keep = fullFirst ? done - 1 : Math.floor(done / 2);
         do {
           window.trimmedTurns += cutWindow(tr, { max: keep, keep, years });
-          retry = traceMessages(system, tr, observation, wire);
+          retry = traceMessages(system, view(), observation, wire);
         } while (fullFirst && keep-- > 0 && requestChars(retry, tools) * ratio + budget + 64 > capacity);
         window.retried = true;
         return retry;
