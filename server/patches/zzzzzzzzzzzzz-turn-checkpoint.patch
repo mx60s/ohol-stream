@@ -1,0 +1,258 @@
+diff --git a/server/map.h b/server/map.h
+--- a/server/map.h
++++ b/server/map.h
+@@ -35,6 +35,9 @@
+ 
+ // returns true on success
+ char initMap();
++
++// The turn-clock checkpoint barrier has flushed stdio. Check sticky errors.
++char mtsMapCheckpointOK();
+ 
+ 
+ void freeMap( char inSkipCleanup = false );
+diff --git a/server/map.cpp b/server/map.cpp
+--- a/server/map.cpp
++++ b/server/map.cpp
+@@ -397,6 +397,27 @@
+ 
+ static DB statueTimeDB;
+ static char statueTimeDBOpen = false;
++
++
++// LINEARDB3 can also have encountered an error before fflush(NULL), e.g.
++// when a write filled a buffer. Never advertise such a map for rollback.
++char mtsMapCheckpointOK() {
++    const char allOpen = dbOpen && timeDBOpen && biomeDBOpen &&
++        floorDBOpen && floorTimeDBOpen && lookTimeDBOpen && graveDBOpen &&
++        eveDBOpen && metaDBOpen && statueDBOpen && statueTimeDBOpen;
++    if( ! allOpen ) {
++        return false;
++        }
++    DB *files[] = { &db, &timeDB, &biomeDB, &floorDB, &floorTimeDB,
++                    &lookTimeDB, &graveDB, &eveDB, &metaDB, &statueDB,
++                    &statueTimeDB };
++    for( unsigned i=0; i<sizeof files / sizeof files[0]; i++ ) {
++        if( files[i]->file == NULL || ferror( files[i]->file ) ) {
++            return false;
++            }
++        }
++    return true;
++    }
+ 
+ 
+ 
+diff --git a/server/mtsPlayerSaves.h b/server/mtsPlayerSaves.h
+--- a/server/mtsPlayerSaves.h
++++ b/server/mtsPlayerSaves.h
+@@ -169,6 +169,34 @@
+ // saves that failed since the server started (zz-save-failures.patch: the
+ // turn clock reports the count in mtsClockNow.txt once it is above 0)
+ static int mtsSaveFailures = 0;
++
++// MTS rollback is disabled unless explicitly requested at startup.
++// A marker covers one completed turn and one successful player save only.
++// Invalidate it before touching that save, including periodic rewrites
++// while paused. Never carry a marker across a clock advance or restart.
++static char mtsRollback = false;
++static const char *mtsCheckpointName = "mtsCheckpointReady.txt";
++static char mtsCheckpointVisible = false;
++static char mtsCheckpointPending = false;
++static double mtsCheckpointGame = -1;
++static double mtsCheckpointBirthGame = -1;
++static int mtsCheckpointBirthNext = -1;
++static int mtsCheckpointNext = -1, mtsCheckpointCount = -1;
++
++
++static char mtsClearCheckpoint() {
++    mtsCheckpointPending = false;
++    if( unlink( mtsCheckpointName ) != 0 && errno != ENOENT ) {
++        AppLog::errorF( "MTS rollback: cannot invalidate %s (%s)",
++                        mtsCheckpointName, strerror( errno ) );
++        mtsSaveFailures++;
++        return false;
++        }
++    mtsCheckpointVisible = false;
++    return true;
++    }
++
++
+ static double mtsLastSaveRealTime = 0;
+ static double mtsMaxWait = 900;
+ static double mtsRestoreRealTime = 0;
+@@ -414,6 +442,9 @@
+     if( ! mtsSavesEnabled ) {
+         return;
+         }
++    if( mtsRollback && ! mtsClearCheckpoint() ) {
++        return;
++        }
+     mtsLastSaveRealTime = mtsRealNow();
+ 
+     const char *tmpName = MTS_SAVE_FILE ".tmp";
+@@ -447,7 +478,10 @@
+ 
+     char ok = ( fflush( f ) == 0 );
+     if( ok ) {
+-        fsync( fileno( f ) );
++        int saved = fsync( fileno( f ) );
++        if( mtsRollback && ( saved != 0 || ferror( f ) ) ) {
++            ok = false;
++            }
+         }
+     if( fclose( f ) != 0 ) {
+         ok = false;
+@@ -457,6 +491,14 @@
+                         MTS_SAVE_FILE, strerror( errno ) );
+         mtsSaveFailures++;
+         return;
++        }
++
++    if( mtsRollback && MTSGameTime::paused() &&
++        mtsCheckpointGame == Time::getCurrentTime() &&
++        ( strcmp( inWhy, "round" ) == 0 || strcmp( inWhy, "periodic" ) == 0 ) ) {
++        mtsCheckpointNext = nextID;
++        mtsCheckpointCount = count;
++        mtsCheckpointPending = true;
+         }
+ 
+     if( strcmp( inWhy, "periodic" ) != 0 && strcmp( inWhy, "round" ) != 0 ) {
+diff --git a/server/server.cpp b/server/server.cpp
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -21328,6 +21328,54 @@
+ // once with the failed player saves in mtsClockNow.txt.
+ static int mtsBirthReadyFailures = 0;
+ 
++// MTS rollback barrier. The client must also verify a matching pause,
++// matching birth and player headers and identical marker before/after copy.
++// This drains server buffers for an external reader. The copy itself owns
++// durability. No periodic save or late admission can reuse an old marker.
++static void mtsPublishCheckpoint() {
++    if( mtsSaveFailures || mtsBirthReadyFailures ||
++        ! MTSGameTime::paused() ) {
++        if( mtsCheckpointVisible || mtsCheckpointPending ) {
++            mtsClearCheckpoint();
++            }
++        return;
++        }
++    if( ! mtsCheckpointPending ) {
++        return;
++        }
++    mtsCheckpointPending = false;
++    if( mtsCheckpointGame != MTSGameTime::getCurrentTime() ||
++        mtsCheckpointBirthGame != mtsCheckpointGame ||
++        mtsCheckpointNext != nextID || mtsCheckpointBirthNext != nextID ||
++        fflush( NULL ) != 0 || ! mtsMapCheckpointOK() ) {
++        AppLog::errorF( "MTS rollback: save mismatch or map flush failed" );
++        mtsSaveFailures++;
++        return;
++        }
++
++    static unsigned long long serial = 0;
++    const char *tmp = "mtsCheckpointReady.txt.tmp";
++    FILE *f = fopen( tmp, "w" );
++    char ok = f != NULL;
++    if( ok ) {
++        ok = fprintf( f, "MTSROLLBACK 1 %.6f %d %d %llu\n", mtsCheckpointGame,
++                      nextID, mtsCheckpointCount, ++serial ) > 0 &&
++            fflush( f ) == 0 && ! ferror( f ) && fsync( fileno( f ) ) == 0;
++        if( fclose( f ) != 0 ) {
++            ok = false;
++            }
++        }
++    if( ! ok || rename( tmp, mtsCheckpointName ) != 0 ) {
++        AppLog::errorF( "MTS rollback: failed to publish %s (%s)",
++                        mtsCheckpointName, strerror( errno ) );
++        unlink( tmp );
++        mtsSaveFailures++;
++        return;
++        }
++    mtsCheckpointVisible = true;
++    }
++
++
+ static void mtsStepBirthReady( char inRoundEnded = false,
+                                char inRoundSaved = true ) {
+     static double lastCheck = -1;
+@@ -21457,7 +21505,9 @@
+         else {
+             fprintf( f, "%d %.0f\n", ready, soonest );
+             }
+-        written = fclose( f ) == 0 &&
++        char valid = ! mtsRollback ||
++            ( fflush( f ) == 0 && ! ferror( f ) && fsync( fileno( f ) ) == 0 );
++        written = fclose( f ) == 0 && valid &&
+             rename( "mtsBirthReady.txt.tmp", "mtsBirthReady.txt" ) == 0;
+         }
+     if( ! written ) {
+@@ -21474,6 +21524,10 @@
+     if( turn ) {
+         publishedGame = game;
+         publishedIssued = issued;
++        if( mtsRollback ) {
++            mtsCheckpointBirthGame = game;
++            mtsCheckpointBirthNext = issued + 1;
++            }
+         owedGame = -1;
+         }
+     lastReady = ready;
+@@ -21488,9 +21542,23 @@
+     
+     useMainSettings();
+     
++    const char *rollback = getenv( "OHOL_ROLLBACK" );
++    mtsRollback = rollback != NULL && strcmp( rollback, "1" ) == 0;
++    if( mtsRollback && ! mtsClearCheckpoint() ) {
++        return 1;
++        }
++
+     // MTS patch: read timeScale and start the game clock (before this,
+     // e.g. during static init, Time:: calls return the real clock)
+     MTSGameTime::start();
++    if( mtsRollback && ( ! MTSGameTime::turnClock() ||
++        ! SettingsManager::getIntSetting( "mtsPlayerSaves", 0 ) ||
++        ! SettingsManager::getIntSetting( "mtsPlayerSavesAtRoundEnd", 1 ) ||
++        ! SettingsManager::getIntSetting( "mtsNoCooldownBypass", 0 ) ) ) {
++        fprintf( stderr, "MTS rollback requires turn clock, round-end "
++                 "player saves and birth readiness\n" );
++        return 1;
++        }
+     if( MTSGameTime::turnClock() ) {
+         FILE *terrain = fopen( "biomeRandSeed.txt", "r" );
+         if( terrain != NULL ) {
+@@ -22055,10 +22123,16 @@
+         // which handled everything due up to it: save the living players
+         // (player-saves.patch; mtsPlayerSavesAtRoundEnd)
+         if( MTSGameTime::takeRoundEnd() ) {
++            if( mtsRollback ) {
++                mtsCheckpointGame = MTSGameTime::getCurrentTime();
++                }
+             int failedBefore = mtsPlayerSavesFailures();
+             mtsPlayerSavesRoundEnd();
+             mtsStepBirthReady( true,
+                                mtsPlayerSavesFailures() == failedBefore );
++            if( mtsRollback ) {
++                mtsPublishCheckpoint();
++                }
+             }
+ 
+         // MTS patch: turn clock (mtsTurnClock) target poll + report (with
+@@ -22069,11 +22143,17 @@
+         MTSGameTime::setSaveFailures( mtsPlayerSavesFailures() +
+                                       mtsBirthReadyFailures );
+         MTSGameTime::turnStep( mtsPlayerSavesRoundEndOn() );
++        if( mtsRollback && mtsCheckpointVisible && ! MTSGameTime::paused() ) {
++            mtsClearCheckpoint();
++            }
+         mtsStepBirthReady(); // MTS patch
+ 
+         double curStepTime = Time::getCurrentTime();
+ 
+         mtsPlayerSavesStep(); // MTS patch: periodic save
++        if( mtsRollback ) {
++            mtsPublishCheckpoint();
++            }
+         
+         // flush past players hourly
+         if( curStepTime - lastPastPlayerFlushTime > 3600 ) {

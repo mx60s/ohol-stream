@@ -321,6 +321,9 @@ export const config = {
   maxWorldTurns: Math.max(0, Math.floor(num("MAX_WORLD_TURNS", 0))),
   /** Keep the saved round number when a single, deliberately resumed research run spans collection segments. */
   resumeWorldTurnNumber: env.RESUME_WORLD_TURN_NUMBER === "1",
+  /** Local checkpoints require the same opt-in on the native server. */
+  checkpointDir: env.OHOL_ROLLBACK === "1" ? env.OHOL_CHECKPOINT_DIR ?? "" : "",
+  checkpointInterval: num("OHOL_CHECKPOINT_INTERVAL", 10),
   /** halt after this many minutes */
   maxRuntimeMin: num("MAX_RUNTIME_MIN", 90),
   /** omniscient broadcast narrator; 0 disables */

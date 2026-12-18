@@ -903,6 +903,13 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** save this life's short-term state (resumestate.ts): after each act phase, before an action list, at a stop */
   saveState(clean = false, bodyExact = clean) {
+    const state = this.resumeSnapshot(clean, bodyExact);
+    if (state) saveResumeState(this.stateFile, state);
+  }
+
+  /** Serialize synchronously at a paused boundary. Never publish a checkpoint
+   * as the active process's own graceful-stop save. */
+  resumeSnapshot(clean: boolean, bodyExact: boolean): ResumeState | undefined {
     const w = this.world;
     const me = w?.self;
     // after a stop nothing may overwrite the stop's own save (an action list still unwinding)
@@ -917,7 +924,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       ...(this.lastReflexGameS != null ? { lastReflexGameS: this.lastReflexGameS } : {}),
       ...(this.cfg.traceFormat && this.trace ? { trace: this.trace } : {}),
     };
-    saveResumeState(this.stateFile, st);
+    return st;
   }
 
   /**

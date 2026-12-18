@@ -42,6 +42,7 @@ import { GameplayRandomRecorder } from "./gameplayrandom.ts";
 import { ThinkGate } from "./agent/thinkturn.ts";
 import { turnClock } from "./agent/turns.ts";
 import { makeTimedGoalReminder, GOAL_REMINDER_TEXT } from "./tools/goal-reminder.ts";
+import { captureRound } from "./rewind/capture.ts";
 import { readBackupStatus } from "./backup/backup.ts";
 import { readPlayerSaves } from "./playersaves.ts";
 import { addReason, checkMissedTurns, GAME_S_PER_YEAR, HOLD_RECORD_MS, HUNGER_AFTER_TURNS, MISSED_TURNS_FLAG, type LifeCore } from "./lives.ts";
@@ -480,6 +481,20 @@ export class Population implements SpeechSink {
         onActEnd: (n, gameTime) => {
           this.endHold();
           this.logPositions(n, gameTime);
+          // The native clock has paused. No admission, model request or next
+          // act window can start while we assemble this synchronous snapshot.
+          if (c.checkpointDir && Number.isSafeInteger(c.checkpointInterval) && c.checkpointInterval > 0 &&
+              n % c.checkpointInterval === 0 && gameTime != null && this.extras.lives && this.turns) {
+            try {
+              captureRound({
+                root: c.checkpointDir, logDir: c.logDir, world: c.clockDir, runId: c.runId, round: n, gameTime,
+                eventsDir: this.log.dir, agents: this.agents, lives: this.extras.lives.book.lives.values(),
+                turn: this.turnState("idle"),
+              });
+            } catch (e) {
+              console.warn("Round checkpoint skipped", n, (e as Error).message);
+            }
+          }
         },
         warn: (text) => {
           this.log.emitEvent("system", { text });
@@ -1456,11 +1471,15 @@ export class Population implements SpeechSink {
 
   /** the coordinator's phase, on disk (research/turn-state.json): a restart can tell whether the old process died mid-window */
   private writeTurnState(phase: string) {
+    writeTurnState(this.cfg.logDir, this.turnState(phase));
+  }
+
+  private turnState(phase: string): SavedTurnState {
     const t = this.turns;
-    writeTurnState(this.cfg.logDir, { phase, n: t?.n ?? 0, t: Date.now(), ...(t ? {
+    return { phase, n: t?.n ?? 0, t: Date.now(), ...(t ? {
       counters: { totalActs: t.totalActs, heldMs: t.heldMs, heldMsBy: t.heldMsBy, missedTurns: t.missedTurns, lifeHolds: t.exportHolds?.() },
       admissions: { runId: this.cfg.runId, state: this.logins.snapshot() },
-    } : {}) });
+    } : {}) };
   }
 
   /** Reconcile any birth/death written after the last phase checkpoint. Old runs can reconstruct their completed lives. */
