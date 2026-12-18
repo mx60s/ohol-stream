@@ -932,38 +932,31 @@ function comparePlaces(pos: Pos, a: Place, b: Place): number {
   return Number(a.stale) - Number(b.stale) || dist(pos, a.at) - dist(pos, b.at);
 }
 
-function nearestPlace(name: string, p: Places[string], pos: Pos, gameS?: number): Place | null {
+/** Check each saved tile against the player's map before ranking. A different
+ * item at a remembered location invalidates that food sighting, without revealing the replacement. */
+function nearestPlace(name: string, p: Places[string], pos: Pos, gameS?: number, c?: ViewCtx): Place | null {
+  const food = c?.traceRecipeOnly && handFood(c.gd, p.id);
   let best: Place | null = null;
   for (const at of p.at) {
     const until = p.until?.[String(at)];
-    const stale = until != null && gameS != null && gameS >= until && dist(pos, at) > VIEW_RADIUS;
-    const next = { name, at, stale };
+    const next = { name, at, stale: until != null && gameS != null && gameS >= until && dist(pos, at) > VIEW_RADIUS };
+    if (c && food) {
+      const id = foodAtSighting(c.w, c.gd, { x: at[0], y: at[1], id: p.id });
+      if (id === 0) continue;
+      if (id === undefined) next.stale = true;
+      else next.name = c.gd.name(id);
+    }
     if (!best || comparePlaces(pos, next, best) < 0) best = next;
   }
   return best;
 }
 
-/** Reconcile the player's sightings with the same map the hunger alert uses.
- * Check every saved tile before ranking. Never disclose a different item that replaced one. */
-function recalledPlace(c: RecallCtx, name: string, p: Places[string], pos: Pos): Place | null {
-  if (!c.traceRecipeOnly || !handFood(c.gd, p.id)) return nearestPlace(name, p, pos, c.gameS);
-  let best: Place | null = null;
-  for (const at of p.at) {
-    const id = foodAtSighting(c.w, c.gd, { x: at[0], y: at[1], id: p.id });
-    if (id === 0) continue;
-    const next = nearestPlace(id ? c.gd.name(id) : name, { ...p, at: [at] }, pos, c.gameS)!;
-    if (!id) next.stale = true;
-    if (!best || comparePlaces(pos, next, best) < 0) best = next;
-  }
-  return best;
-}
-
-export function rememberedPlace(query: string, places: Places, pos: Pos, gameS?: number): Place | null {
+export function rememberedPlace(query: string, places: Places, pos: Pos, gameS?: number, c?: ViewCtx): Place | null {
   for (const level of [2, 1] as const) {
     let best: Place | null = null;
     for (const [name, p] of Object.entries(places)) {
       if (nameMatch(query, name) !== level) continue;
-      const next = nearestPlace(name, p, pos, gameS);
+      const next = nearestPlace(name, p, pos, gameS, c);
       if (next && (!best || comparePlaces(pos, next, best) < 0)) best = next;
     }
     if (best) return best;
@@ -2121,7 +2114,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     const k = PLACE_KINDS[kind];
     const found: Place[] = [];
     for (const [name, p] of Object.entries(c.places)) if (k.test(c.gd, p.id)) {
-      const place = recalledPlace(c, name, p, pos);
+      const place = nearestPlace(name, p, pos, c.gameS, c);
       if (place && !found.some(other => other.at[0] === place.at[0] && other.at[1] === place.at[1])) found.push(place);
     }
     found.sort((x, y) => comparePlaces(pos, x, y));
@@ -2162,7 +2155,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const broad = canSuggest && r.kind === "steps" && r.steps.length > RECALL_STEPS &&
     /^[a-z]{3,}$/i.test(wordsForRecipe) &&
     !r.goals.some(id => single(normFull(c.gd.name(id))) === single(normFull(wordsForRecipe)));
-  const place = r.kind === "none" ? rememberedPlace(t, c.places, pos, c.gameS) : null;
+  const place = r.kind === "none" ? rememberedPlace(t, c.places, pos, c.gameS, c) : null;
   if (activity) {
     if (!place || nameMatch(t, place.name) !== 2) {
       const crop = planting[1];
@@ -2264,7 +2257,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const locations: string[] = [];
   for (const n of parts) {
     const p = c.places[n];
-    const nearest = p && recalledPlace(c, n, p, pos);
+    const nearest = p && nearestPlace(n, p, pos, c.gameS, c);
     if (!nearest) continue;
     const { at, stale } = nearest;
     locations.push(`${shownName(nearest.name)} at (${at[0]}, ${at[1]})${stale ? " (may be gone)" : ""}`);

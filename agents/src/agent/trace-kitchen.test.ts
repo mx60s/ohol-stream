@@ -4,7 +4,7 @@ import { GameData } from "../game/gameData.ts";
 import { Body } from "../game/body.ts";
 import { FakeGame } from "../game/fakeGame.ts";
 import { traceRig } from "./trace-rig.ts";
-import { recallTopic, resultText, type RecallCtx } from "./traceview.ts";
+import { recallTopic, rememberedPlace, resultText, type RecallCtx } from "./traceview.ts";
 
 const gd = new GameData();
 const player = { id: 1, x: 0, y: 0, age: 22, female: true, held: 0 };
@@ -97,14 +97,17 @@ test("egg and fired pottery searches identify finished recipes without changing 
 test("food recall skips a known empty or replaced tile and flags unconfirmed sightings", () => {
   const c = recipeCtx();
   c.places = { Gooseberry: { id: id("Gooseberry"), at: [[1, 0], [3, 0], [4, 0], [500, 0]] } };
+  assert.deepEqual(rememberedPlace("Gooseberry", c.places, [0, 0], c.gameS, c)?.at, [4, 0]);
   const food = recallTopic("food", c, 22, () => assert.fail("category opened a page"));
   assert.match(food, /Past sightings.*Gooseberry at \(4, 0\)/);
   assert.match(food, /Food recipes in the book: .*Wild Carrot/);
   const where = recallTopic("where is food", c, 22);
   assert.doesNotMatch(where, /\(1, 0\)|\(3, 0\)|Wild Onion|recipes/);
   c.places.Gooseberry.at = [[1, 0], [3, 0]];
+  assert.equal(rememberedPlace("Gooseberry", c.places, [0, 0], c.gameS, c), null);
   assert.match(recallTopic("food", c, 22), /no remaining food/);
   assert.doesNotMatch(recallTopic("Gooseberry", c, 22), /Gooseberry at/);
   c.places.Gooseberry.at = [[500, 0]];
+  assert.equal(rememberedPlace("Gooseberry", c.places, [0, 0], c.gameS, c)?.stale, true);
   assert.match(recallTopic("food", c, 22), /may be gone/);
 });
