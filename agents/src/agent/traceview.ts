@@ -1780,9 +1780,14 @@ function subjectTitles(gd: GameData, topic: string, words: string): string[] {
     }
     return wateringTitles(gd, key);
   }
-  return names.filter(name => {
+  return names.flatMap(name => {
     const r = search(gd, name);
-    return r.kind === "steps" && r.goals.every(id => gd.name(id) === name && (r.steps.length > 0 || gd.depth(id) === 0));
+    if (r.kind !== "steps" || !r.goals.length) return [];
+    // The index can use the raw title of a unique item whose visible name includes
+    // its state (e.g. Cooked Omelette). Never promote a partial match to a title.
+    const title = gd.name(r.goals[0]);
+    if (title !== name && (r.goals.length !== 1 || cleanName(gd.get(r.goals[0])!.name) !== name)) return [];
+    return r.goals.every(id => gd.name(id) === title && (r.steps.length > 0 || gd.depth(id) === 0)) ? [title] : [];
   }).slice(0, 4);
 }
 
@@ -2128,7 +2133,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       // Include a partial sighting below the list. Exact memories retain priority.
       (!place || (subjects.length && nameMatch(t, place.name) === 1)) && (r.kind === "none" || broad)) {
     const suggestions = subjects.length ? subjects : nearbyRecipes(c.gd, wordsForRecipe, !!broad);
-    const label = subjects.some(name => c.gd.depth(c.gd.idByName(name)!) === 0) ? "titles" : "recipes";
+    const label = subjects.some(name => {
+      const id = c.gd.idByName(name.replace(/ \([^()]*\)$/, ""));
+      return id != null && c.gd.depth(id) === 0;
+    }) ? "titles" : "recipes";
     if (suggestions.length >= (broad ? 2 : 1)) {
       L.push(`No exact match for "${t}". Related ${label}: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);
       if (!place) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");

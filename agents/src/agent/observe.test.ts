@@ -220,7 +220,7 @@ test("a plant and the food it gives never share a name in the observation", () =
   assert.equal(gd.name(805), "Wild Onion (plant)");
   assert.equal(gd.name(808), "Wild Onion");
   assert.equal(gd.name(4251), "Wild Garlic (plant)");
-  assert.equal(gd.name(517), "Cooked Goose (not edible yet)");
+  assert.equal(gd.name(517), "Cooked Goose (not edible on skewer)");
   assert.equal(gd.name(518), "Cooked Goose");
   assert.equal(gd.name(id("Wild Gooseberry Bush")), "Wild Gooseberry Bush", "no clash, no suffix");
   const g = new FakeGame(gd);

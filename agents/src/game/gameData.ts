@@ -96,7 +96,9 @@ export class GameData {
       const p = this.objects.get(o.parent);
       if (p) {
         n = cleanName(p.name) + this.clashSuffix(p.id);
-        if (p.numUses > 1) {
+        // Live bison cycle through these stages on their own. They aren't stock or health.
+        const bisonStage = /\bBison\b/.test(p.name) && this.animalMove(p.id) !== null;
+        if (p.numUses > 1 && (OBS_LEGACY || !bisonStage)) {
           const unit = !OBS_LEGACY && p.name === "Shot Turkey# no arrow" ? " feathers" : "";
           n += ` (${o.useIndex + 1}/${p.numUses}${unit} left)`;
         }
@@ -111,7 +113,7 @@ export class GameData {
    * (dig it with a Sharp Stone) vs the Wild Carrot you eat, a Cooked Goose
    * still on its skewer vs the edible one. The client shows different
    * sprites; we add a suffix to the non-food one: " (plant)" if it is fixed
-   * in place, " (not edible yet)" otherwise. The edible one keeps its name.
+   * in place, or why the food is not yet edible. The edible one keeps its name.
    */
   private clashSuffix(id: number): string {
     if (!this.clashCache) {
@@ -124,7 +126,11 @@ export class GameData {
       this.clashCache = new Map();
       for (const g of groups.values()) {
         if (g.length < 2 || !g.some((o) => o.food > 0)) continue;
-        for (const o of g) if (!(o.food > 0)) this.clashCache.set(o.id, o.permanent ? " (plant)" : " (not edible yet)");
+        for (const o of g) {
+          if (o.food > 0) continue;
+          const skewered = !OBS_LEGACY && /^Cooked (Rabbit|Goose|Fish)$/.test(o.name);
+          this.clashCache.set(o.id, o.permanent ? " (plant)" : skewered ? " (not edible on skewer)" : " (not edible yet)");
+        }
       }
     }
     return this.clashCache.get(id) ?? "";
@@ -142,6 +148,8 @@ export class GameData {
     // Distinct sprites on the same stalk. Mashed pods look like plain debris.
     if (o.name === "Milkweed Debris#Flowering") return " (with flowers)";
     if (o.name === "Milkweed Debris#Fruit") return " (with pods)";
+    // Both stages occupy the cooking surface. The served food is a separate Omelette.
+    if (o.name === "Cooked Omelette" || o.name === "Burned Omelette") return " (still on hot rock)";
     // The sprites show an arrow, a bare carcass or the progress of a trap.
     // In particular an unbaited snare has no countdown to a catch.
     if (o.name === "Shot Turkey# with Arrow") return " (arrow embedded)";

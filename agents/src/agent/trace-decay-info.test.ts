@@ -55,6 +55,7 @@ test("upper bounds, sub-turn estimates and same loop exemptions as before", () =
   assert.equal(label("Leaf", true, 39468), "gone in less than 1 turn (about 0.4 game s)");
   assert.equal(label("Ember Leaf", false, 3300), null);
   assert.equal(label("Sharp Stone", true, 0), null);
+  assert.equal(label("Cooked Omelette", true, 2508), "becomes Burned Omelette (still on hot rock) in 1 turn");
   assert.equal(stall(soon), 0);
   for (const name of ["Ember Leaf", "Leaf"]) for (const exact of [true, false]) {
     const total = realMs(name === "Leaf" ? 120 : 10, clock);

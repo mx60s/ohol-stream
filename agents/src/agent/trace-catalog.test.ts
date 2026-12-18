@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GameData } from "../game/gameData.ts";
 import { search } from "../game/search.ts";
-import { recallTopic, type RecallCtx } from "./traceview.ts";
+import { nameMatch, recallTopic, type RecallCtx } from "./traceview.ts";
 import { call, traceRig } from "./trace-rig.ts";
 
 const gd = new GameData();
@@ -167,8 +167,32 @@ test("a loose search leaves the book closed or keeps the same page until explici
   assert.match(r.world(3), /Clay Bowl/);
   assert.match(r.world(4), /Cooked Omelette/);
   for (const i of [2, 3, 4]) assert.deepEqual(pages(i), ["Your open recipe: Fire."]);
-  assert.deepEqual(pages(5), ["Your open recipe: Cooked Omelette."]);
+  assert.deepEqual(pages(5), ["Your open recipe: Cooked Omelette (still on hot rock)."]);
   assert.deepEqual(pages(6), []);
+});
+
+test("cooking lookups and actions accept both the original name and the visible stage", () => {
+  const c = context();
+  const onRock = "Cooked Omelette (still on hot rock)";
+  const noPage = () => assert.fail("a loose query opened a page");
+  assert.ok(recallTopic("cooked egg", c, 21, noPage).includes(onRock + ", Omelette."));
+  assert.ok(recallTopic("cook", c, 21, noPage).includes(onRock));
+  for (const query of ["Cooked Omelette", onRock]) {
+    assert.equal(nameMatch(query, onRock), 2);
+    const r = search(gd, query);
+    assert.equal(r.kind, "steps");
+    assert.deepEqual(r.goals, [1281]);
+    assert.ok(r.steps.at(-1)?.endsWith("becomes " + onRock));
+  }
+  const plated = search(gd, "Omelette");
+  assert.equal(plated.kind, "steps");
+  assert.ok(plated.goals.every(id => gd.isFood(id)));
+  assert.equal(plated.steps.at(-1), `- Clay Plate on ${onRock}: you get Omelette, it becomes Hot Flat Rock`);
+  for (const meat of ["Rabbit", "Goose", "Fish"]) {
+    const item = gd.transition(gd.idByName("Skewered " + meat)!, gd.idByName("Hot Coals")!)!.newActor;
+    assert.equal(gd.name(item), `Cooked ${meat} (not edible on skewer)`);
+    assert.equal(gd.isFood(item), false);
+  }
 });
 
 test("loose matches preserve notes and place recall and leave legacy misses and nonsense alone", () => {
