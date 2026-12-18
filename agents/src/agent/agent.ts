@@ -6,7 +6,7 @@ import { parseMessage } from "../protocol/messages.ts";
 import { World, GraveBook, EMOTE_WORDS, homesickNotice, type FoodSighting, type Heard, type Player, type SeenEvent, type TriedNothing } from "../game/world.ts";
 import { Body, foodAtSighting, rememberedFoodHint, sayLimit } from "../game/body.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
-import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
+import { FULL_SPEECH, OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
 import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
@@ -29,7 +29,7 @@ export const BABY_CRY_HELD_RESULT = "not said: you were being nursed";
 import { nearDuplicate } from "./kept.ts";
 import { trimObservation } from "./trims.ts";
 import { decisionQuestion, foodBonusOf, SPEECH_RADIUS_TILES, REMEMBER_TEXT, systemPromptFor, thinkPromptOptions, thinkSuffix, THINK_TEXT } from "./prompt.ts";
-import { firstNameKey, mergeSurnames, namingMissNote, namingSayAfterStep, reviewSpeech, surnameOf, type NamingContext } from "./naming.ts";
+import { firstNameKey, mergeSurnames, namingMissNote, namingSayAfterStep, normalizeSpeech, reviewSpeech, surnameOf, type NamingContext } from "./naming.ts";
 import { parseReply, parseExclusiveReply, parseRemember, parseForget, checkActions, checkExclusiveAction, sanitizeAction, ONE_ACTION_TEXT, type Action } from "./reply.ts";
 import { parseIssue } from "./tester.ts";
 import { cutDecision, type CutHealth } from "./thinkcut.ts";
@@ -3831,7 +3831,9 @@ export class Agent implements TurnAgent<TurnPlan> {
     const said = this.speak(text);
     if (turns && /^said "/.test(said)) this.lastSayGameS = turns.gameTime?.() ?? turns.now() / (1000 * this.clock.timeScale);
     const words = me ? /^said "([^"]*)"/.exec(said)?.[1] ?? null : null;
-    let kind = words ? phraseKind(words) : null;
+    // The server treats the entire line as speech if it masked any coordinates.
+    const masked = FULL_SPEECH && said.includes("(coordinates were left out)");
+    let kind = words && !masked ? phraseKind(words) : null;
     // "I AM ..." / "I'M ..." names only someone without a name yet (an Eve naming herself); otherwise it is just talk
     if (kind === "self-naming" && (me?.name ?? this.world!.names.get(me?.id ?? -1))) kind = null;
     const own = this.saidOwn;
@@ -3839,7 +3841,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     let out = said;
     if (me && words && kind) out += await this.phraseOutcome(kind, words, me.id, { leaderBefore, exBefore, orderSeq, heardBefore });
     // a founder without a first name whose line began with I AM: the naming form, or a try at it. Ordinary speech is not
-    if (me && words && unnamedBefore && /^I AM(?![A-Z'])/.test(own?.words ?? words)) {
+    if (me && words && !masked && unnamedBefore && !(FULL_SPEECH && /^I AM \d/.test(words)) && /^I AM(?![A-Z'])/.test(own?.words ?? words)) {
       // the game's answer (her name) decides. Without RESULT_HINTS nothing has waited for it yet
       if (kind && !this.cfg.resultHints && pendingFounder()) await this.body!.waitForReply(FOLLOW_WAIT_MS, () => !pendingFounder(), 50);
       // still no first name: she is told so (runSteps adds the line)
@@ -3975,8 +3977,8 @@ export class Agent implements TurnAgent<TurnPlan> {
   private speak(text: string): string {
     const r = reviewSpeech(text, this.namingContext());
     if (!r.ok) return r.reason;
-    // her own words as the game would have shown them (upper case, no numbers), for the result
-    this.saidOwn = r.founderForm ? { sent: r.say, words: text.toUpperCase().replace(/[^\x20\x21\x24-\x2A\x2C-\x7E]/g, " ").replace(/[0-9]/g, "").replace(/\s+/g, " ").trim() } : null;
+    // Her own words as the game would have shown them, for the result.
+    this.saidOwn = r.founderForm ? { sent: r.say, words: FULL_SPEECH ? normalizeSpeech(text) : text.toUpperCase().replace(/[^\x20\x21\x24-\x2A\x2C-\x7E]/g, " ").replace(/[0-9]/g, "").replace(/\s+/g, " ").trim() } : null;
     const said = this.body!.say(r.say);
     const w = this.world!, me = w.self!;
     const miss = namingMissNote(r.say, me.held.id < 0, w.posOf(me),
@@ -4061,12 +4063,15 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (this.cfg.traceFormat && this.trace) {
       const step = this.traceStep;
       this.traceStep = null;
-      const told = this.trace.mem.told.includes("numbers") || this.traceNotices.some((n) => n.key === "numbers");
+      const speechKey = FULL_SPEECH ? "coordinates" : "numbers";
+      const told = this.trace.mem.told.includes(speechKey) || this.traceNotices.some((n) => n.key === speechKey);
       const said = /^said "([^"]*)"/.exec(result);
-      if (said && /numbers can't be spoken/.test(result) && !told) this.traceNotices.push({ key: "numbers", text: NOTICE.numbers(said[1]), learn: "numbers" });
+      if (FULL_SPEECH && !told && /\(coordinates were left out\)|^said nothing \(only coordinates\)/.test(result))
+        this.traceNotices.push({ key: "coordinates", text: NOTICE.coordinates, learn: "coordinates" });
+      if (!FULL_SPEECH && said && /numbers can't be spoken/.test(result) && !told) this.traceNotices.push({ key: "numbers", text: NOTICE.numbers(said[1]), learn: "numbers" });
       // her words were cut to the length the game allows at her age: the result says what was said and the limit, every
       // time; the limit is also kept for recall (one line, replaced as it grows)
-      const cutAt = /cut off: at your age you can only say (\d+) letters/.exec(result);
+      const cutAt = /cut off: (?:at your age you can only say|at most) (\d+) (?:letters|characters)/.exec(result);
       const me = this.world?.self;
       if (said && cutAt && me) tellNotices(this.trace.mem, [{ key: "", text: NOTICE.speech(this.world!.currentAge(me), Number(cutAt[1])), learn: "speech" }]);
       this.trace.results.push(traceText ?? resultText(action, result, { ...(step ?? {}), numbersTold: told }));

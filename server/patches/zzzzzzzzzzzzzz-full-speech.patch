@@ -1,0 +1,269 @@
+diff --git a/server/server.cpp b/server/server.cpp
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -6906,7 +6906,8 @@
+     }
+ 
+ 
+-static void makePlayerSay( LiveObject *inPlayer, char *inToSay ) {    
++static void makePlayerSay( LiveObject *inPlayer, char *inToSay,
++                           char inSpeechOnly = false ) {
+                         
+     if( inPlayer->lastSay != NULL ) {
+         delete [] inPlayer->lastSay;
+@@ -6919,7 +6920,7 @@
+ 
+     // MTS patch: no curse is ever recognised with mtsNoCurses=1
+ 
+-    char noCurses = mtsNoCurses();
++    char noCurses = inSpeechOnly || mtsNoCurses();
+ 
+     char *cursedName = noCurses ? NULL : isCurseNamingSay( inToSay );
+ 
+@@ -21536,6 +21537,141 @@
+     }
+ 
+ 
++// Full speech keeps ordinary numbers. Remove map locations before the
++// length limit so that a coordinate at the boundary cannot leak in part.
++// These are text spans, not numbers to parse into machine integers.
++static const char *mtsSkipSpace( const char *p ) {
++    while( *p == ' ' ) {
++        p++;
++        }
++    return p;
++    }
++
++
++static const char *mtsNumberEnd( const char *p ) {
++    const char *digits = p;
++    if( *p == '-' || *p == '+' ) {
++        digits++;
++        }
++    p = digits;
++    while( *p >= '0' && *p <= '9' ) {
++        p++;
++        }
++    return p == digits ? NULL : p;
++    }
++
++
++static const char *mtsCoordinateEnd( const char *p ) {
++    char close = *p == '(' ? ')' : *p == '[' ? ']' : *p == '{' ? '}' : 0;
++    if( close ) {
++        p = mtsSkipSpace( p + 1 );
++        }
++    char axis = *p == 'X' || *p == 'Y' ? *p : 0;
++    char explicitAxis = false;
++    if( axis ) {
++        p = mtsSkipSpace( p + 1 );
++        explicitAxis = *p == '=' || *p == ':';
++        if( explicitAxis ) {
++            p = mtsSkipSpace( p + 1 );
++            }
++        }
++    const char *end = mtsNumberEnd( p );
++    if( ! end ) {
++        return NULL;
++        }
++
++    const char *q = mtsSkipSpace( end );
++    char comma = *q == ',';
++    char tight = comma && q[1] != ' ';
++    if( comma ) {
++        q = mtsSkipSpace( q + 1 );
++        }
++    if( axis ) {
++        if( *q != ( axis == 'X' ? 'Y' : 'X' ) ) {
++            // Also mask a single explicit axis, e.g. X=-510.
++            return explicitAxis ? end : NULL;
++            }
++        q = mtsSkipSpace( q + 1 );
++        if( *q == '=' || *q == ':' ) {
++            q = mtsSkipSpace( q + 1 );
++            }
++        }
++    else if( q == end ) {
++        return NULL;
++        }
++    const char *next = mtsNumberEnd( q );
++    if( ! next ) {
++        return explicitAxis ? end : NULL;
++        }
++    if( close && *mtsSkipSpace( next ) == close ) {
++        return mtsSkipSpace( next ) + 1;
++        }
++    // Bare "2, 3 more needed" is ambiguous. Favor ordinary counts unless
++    // there is a sign, no space after the comma, or two large map values.
++    if( axis || *p == '-' || *p == '+' || *q == '-' || *q == '+' ||
++        tight || ( comma && end - p >= 3 && next - q >= 3 ) ) {
++        return next;
++        }
++    return NULL;
++    }
++
++
++static char mtsMaskCoordinates( char *text ) {
++    // Normalize the UTF-8 minus sign and non-ASCII bytes before indexing
++    // the normal ASCII character table. Neither pass increases the length.
++    char *out = text;
++    for( const char *s = text; *s; s++ ) {
++        if( strncmp( s, "\xE2\x88\x92", 3 ) == 0 ) {
++            *out++ = '-';
++            s += 2;
++            }
++        else {
++            *out++ = ( *s < ' ' || *s > '~' ) ? ' ' : *s;
++            }
++        }
++    *out = '\0';
++
++    char masked = false;
++    out = text;
++    for( const char *p = text; *p; ) {
++        // A final X or Y in BOX or DAY is not an axis label.
++        char word = p > text && p[-1] >= 'A' && p[-1] <= 'Z';
++        const char *end = word && ( *p == 'X' || *p == 'Y' ) ?
++            NULL : mtsCoordinateEnd( p );
++        if( end ) {
++            // The shortest match is "1,2" or "X=1" (three bytes).
++            *out++ = '.';
++            *out++ = '.';
++            *out++ = '.';
++            p = end;
++            masked = true;
++            }
++        else {
++            // Do not rescan each suffix of a long number.
++            if( *p >= '0' && *p <= '9' ) {
++                while( *p >= '0' && *p <= '9' ) {
++                    *out++ = *p++;
++                    }
++                }
++            else {
++                *out++ = *p++;
++                }
++            }
++        }
++    *out = '\0';
++    return masked;
++    }
++
++// A number after a naming prefix ("I'M 59", "YOU ARE 2") is an age,
++// not a name. Never pass that to the fuzzy name chooser.
++static char *mtsSpokenName( char *inName, char inFullSpeech ) {
++    if( inFullSpeech && inName && *inName >= '0' && *inName <= '9' ) {
++        return NULL;
++        }
++    return inName;
++    }
++
++
+ int main( int inNumArgs, const char **inArgs ) {
+     // use the serverSettings folder if it's available
+     setUseServerSettings();
+@@ -21588,6 +21724,14 @@
+     int numAllowed = strlen( allowedSayChars );
+     for( int i=0; i<numAllowed; i++ ) {
+         allowedSayCharMap[ (int)( allowedSayChars[i] ) ] = true;
++        }
++
++    const char mtsFullSpeech =
++        SettingsManager::getIntSetting( "mtsFullSpeech", 0 ) == 1;
++    if( mtsFullSpeech ) {
++        for( int i='0'; i<='9'; i++ ) {
++            allowedSayCharMap[i] = true;
++            }
+         }
+     
+ 
+@@ -26373,6 +26517,9 @@
+                     else if( m.type == SAY && m.saidText != NULL &&
+                              mtsMaySay( nextPlayer->lastSayTimeSeconds ) ) {
+ 
++                        char speechOnly = mtsFullSpeech &&
++                            mtsMaskCoordinates( m.saidText );
++
+                         FILE *sayLogFile = fopen( "sayLog.txt", "a" );
+ 
+                         if( sayLogFile != NULL ) {
+@@ -26410,7 +26557,9 @@
+                         nextPlayer->lastSayTimeSeconds =
+                             Time::getCurrentTime();
+ 
+-                        unsigned int sayLimit = getSayLimit( nextPlayer );
++                        // Match the agent's 200 character SAY field.
++                        unsigned int sayLimit = mtsFullSpeech ?
++                            200 : getSayLimit( nextPlayer );
+                         
+                         char speechTruncated = strlen( m.saidText ) > sayLimit;
+                         if( speechTruncated ) {
+@@ -26459,6 +26608,9 @@
+                         m.saidText = cleanedString;
+                         
+                         
++                        // Redaction must never synthesize a command.
++                        // Ordinary spoken phrases keep all native effects.
++                        if( ! speechOnly ) {
+                         char somePropertyGivingSay = false;
+                         char givingMessageSent = false;
+                         
+@@ -27006,7 +27158,8 @@
+                                     }
+                                 }
+                             else {
+-                                char *name = isFamilyNamingSay( m.saidText );
++                                char *name = mtsSpokenName(
++                                    isFamilyNamingSay( m.saidText ), mtsFullSpeech );
+                                 if( name != NULL && name[0] != '\0' &&
+                                     ! isEveNamingBlocked( nextPlayer ) &&
+                                     ! mtsEveNamingRefused( nextPlayer, name ) ) {
+@@ -27674,7 +27827,8 @@
+                                 getLiveObject( - nextPlayer->holdingID );
+                             
+                             if( babyO != NULL && ! babyO->isEve && babyO->name == NULL ) {
+-                                char *name = isBabyNamingSay( m.saidText );
++                                char *name = mtsSpokenName(
++                                    isBabyNamingSay( m.saidText ), mtsFullSpeech );
+ 
+                                 if( name != NULL && strcmp( name, "" ) != 0 ) {
+                                     nameBaby( nextPlayer, babyO, name,
+@@ -27688,7 +27842,8 @@
+                         else {
+                             // not holding anyone
+                         
+-                            char *name = isBabyNamingSay( m.saidText );
++                            char *name = mtsSpokenName(
++                                isBabyNamingSay( m.saidText ), mtsFullSpeech );
+                                 
+                             if( name != NULL && strcmp( name, "" ) != 0 ) {
+                                 // still, check if we're naming a nearby,
+@@ -27746,12 +27901,15 @@
+                                     }
+                                 }
+ 
+-                            // also check if we're holding something writable
++                            }
++                        } // end of spoken commands
++
++                        // Writing keeps its own limit and uses masked text.
++                        if( nextPlayer->holdingID > 0 ) {
+                             unsigned char metaData[ MAP_METADATA_LENGTH ];
+                             int len = strlen( m.saidText );
+-                            
+-                            if( nextPlayer->holdingID > 0 &&
+-                                len < MAP_METADATA_LENGTH &&
++
++                            if( len < MAP_METADATA_LENGTH &&
+                                 getObject( 
+                                     nextPlayer->holdingID )->writable &&
+                                 // and no metadata already on it
+@@ -27848,7 +28006,7 @@
+                         char *cleanSay = trimWhitespace( m.saidText );
+                         
+                         if( strcmp( cleanSay, "" ) != 0 ) {
+-                            makePlayerSay( nextPlayer, cleanSay );
++                            makePlayerSay( nextPlayer, cleanSay, speechOnly );
+                             }
+                         delete [] cleanSay;
+                         }

@@ -5,7 +5,7 @@
 import type { ServerMessage, ObjStack, OldGrave, PlayerUpdate } from "../protocol/types.ts";
 import { withArticle, type Condition, type GameData } from "./gameData.ts";
 import { cleanText } from "../safety.ts";
-import { config, OBS_LEGACY, VIEW_RADIUS, PEOPLE_RADIUS } from "../config.ts";
+import { config, FULL_SPEECH, OBS_LEGACY, VIEW_RADIUS, PEOPLE_RADIUS } from "../config.ts";
 import { turnClock } from "../agent/turns.ts";
 import { BABY_NAMING_PHRASES, FAMILY_NAMING_PHRASES, firstNameKey, surnameOf } from "../agent/naming.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -14,7 +14,8 @@ import path from "node:path";
 /** names come from in-game speech; they reach the public API, the stream and prompts */
 const NAME_MAX = 60;
 /** heard speech, as stored (the server limits speech length by age anyway) */
-const SPEECH_MAX = 200;
+// Leave room for the server’s trust mark and the client’s order annotation.
+const SPEECH_MAX = FULL_SPEECH ? 260 : 200;
 // Views live in the same process. Reports delivered at the same frozen game instant
 // still have an arrival order when the public map or leadership graph merges them.
 let sightingSequence = 0;

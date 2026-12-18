@@ -17,7 +17,7 @@ import { call, traceRig } from "./trace-rig.ts";
 const sentence = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
 const treatment = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + sentence;
 const timing = "Some crafts have steps that must be done quickly once you start. It can help to plan ahead and gather what you’ll need in one place.";
-const paragraph = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share. Communities may run out of nearby food if other methods besides foraging aren't established, and you'll need to migrate.\nEstablishing different roles can get more done.";
+const paragraph = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share. Communities may run out of nearby food if other methods besides foraging aren't established, and you'll need to migrate.";
 const community = "Over generations, a community may need to store food, organize supply routes, develop tools and new ways of working, raise children, pass on skills, hunt, or defend itself. People can share these tasks.";
 const communityOnly = TRACE_SYSTEM_THOUGHT_REQUIRED + "\n\n" + community;
 const communityHome = communityOnly + "\n\n" + paragraph;
@@ -52,6 +52,7 @@ test("each optional prompt appears once in real ordinary and think requests, wit
       const text = messages.map(m => m.content).join("\n");
       assert.equal(text.split(sentence).length - 1, Number(system === treatment));
       assert.equal(text.split(community).length - 1, Number(system.includes(community)));
+      assert.doesNotMatch(text, /Establishing different roles/i);
       assert.equal(text.split(paragraph).length - 1, Number(system.includes(paragraph)));
       assert.equal(text.split(timing).length - 1, Number(system.includes(timing)));
       const logged = replayFields({ ...reply, sentMessages: messages }, null);

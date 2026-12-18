@@ -37,6 +37,10 @@ const gameAdmissionTimes = {
 if (env.TURN_CLOCK === "1" && (Object.values(gameAdmissionTimes).some(n => !Number.isFinite(n) || n < 0) || gameAdmissionTimes.respawnDelayMaxMs < gameAdmissionTimes.respawnDelayMinMs)) {
   throw new Error("Lockstep admission durations must be finite, nonnegative game seconds and the minimum respawn delay must not exceed its maximum.");
 }
+// The native setting and the agent must agree on speech at startup.
+const fullSpeech = env.OHOL_SETTING_mtsFullSpeech ?? "0";
+if (fullSpeech !== "0" && fullSpeech !== "1") throw new Error("OHOL_SETTING_mtsFullSpeech must be 0 or 1");
+export const FULL_SPEECH = fullSpeech === "1";
 // Use the native setting for both the game and the agent's displayed countdown.
 const emberShaftSeconds = env.OHOL_SETTING_mtsEmberShaftSeconds ?? "10";
 if (emberShaftSeconds !== "10" && emberShaftSeconds !== "16") {

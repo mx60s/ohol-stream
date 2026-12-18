@@ -15,6 +15,9 @@
 // phrase that matches wins. Names are cleaned like mtsCleanName(): runs of
 // letters, upper case, at most 16 letters per word.
 
+import { FULL_SPEECH } from "../config.ts";
+import { fullSpeech } from "../game/speech.ts";
+
 export const FAMILY_NAMING_PHRASES = [
   "CALL ME EVE", "CALL ME", "I AM EVE", "I'M EVE", "IM EVE", "I AM CALLED EVE", "I AM NAMED EVE",
   "I AM CALLED", "I AM NAMED", "I AM", "I'M", "IM", "MY NAME IS EVE", "MY NAME IS",
@@ -38,8 +41,12 @@ export function roman(n: number): string {
   return ROMAN[n] ?? String(n);
 }
 
-/** Speech as the server receives it from Body.say: upper case, single spaces. */
+/** Text eligible for naming. The server skips commands on any coordinate-filtered line. */
 export function normalizeSpeech(text: string): string {
+  if (FULL_SPEECH) {
+    const { coordinates, said } = fullSpeech(text);
+    return coordinates ? "" : said;
+  }
   return text.toUpperCase().replace(/[^\x20-\x22\x24-\x7E]/g, " ").replace(/\s+/g, " ").trim();
 }
 
@@ -50,7 +57,9 @@ export function namingRest(said: string, phrases: readonly string[]): string | n
     if (!said.startsWith(p)) continue;
     const rest = said.slice(p.length);
     if (!rest.startsWith(" ")) continue; // "I AM EVERHARD" is not "I AM EVE ..."
-    return rest.trimStart();
+    // Full speech preserves ages such as "I'm 57" and "you are 2".
+    const words = rest.trimStart();
+    return FULL_SPEECH && /^\d/.test(words) ? null : words;
   }
   return null;
 }
@@ -161,7 +170,7 @@ export function reviewSpeech(text: string, ctx: NamingContext): SpeechReview {
     // line is sent (Body.say); punctuation at the end is not, so "I AM AOI." would name nobody: it is sent without it
     const form = ctx.founderFormTolerant ? /^I AM ([A-Z]{1,16})[\s.,!?;:]+$/.exec(said) : null;
     if (form) return { ok: true, say: `I AM ${form[1]}`, founderForm: true };
-    if (said.startsWith("I AM ") && !/^I AM [A-Z]{1,16}$/.test(said)) {
+    if (said.startsWith("I AM ") && !/^I AM [A-Z]{1,16}$/.test(said) && !(FULL_SPEECH && /^I AM \d/.test(said))) {
       return { ok: true, say: text, note: `your surname is ${ctx.assignedSurname}; to choose your first name, say I AM followed by one word of up to 16 letters` };
     }
   } else if (ctx.unnamedEve) {

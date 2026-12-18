@@ -13,7 +13,8 @@ import { sexWord, type PeopleView } from "./people.ts";
 import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses } from "./babycare.ts";
 import { givenNotice, isHungryBabyCry } from "./salience.ts";
 import { gameSecondsFor, turnsFor, turnsTextWall, type TurnClock } from "./turns.ts";
-import { MAX_PEOPLE, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
+import { FULL_SPEECH_RULE } from "../game/speech.ts";
+import { FULL_SPEECH, MAX_PEOPLE, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
 import type { Action } from "./reply.ts";
 import { stepFailed } from "./steps.ts";
@@ -981,7 +982,7 @@ export interface ResultCtx {
   armed?: boolean;
   /** an alert that stopped a walk, worded from where she stands now (alertText) */
   alert?: ((reason: string) => string) | null;
-  /** false: the notice about numbers in speech goes out with this message, so the result does not repeat it */
+  /** false: the notice about numbers or coordinates goes out with this message, so the result does not repeat it */
   numbersTold?: boolean;
   /** a say whose words are those of her previous say: the result says "again" */
   saidAgain?: boolean;
@@ -1163,6 +1164,9 @@ function deed(raw: string, c: ResultCtx): string | null {
     let r: RegExpExecArray | null;
     // cut by the game to the length it allows at her age: exactly what was said, and the limit, every time
     if ((r = /cut off: at your age you can only say (\d+) letters/.exec(rest))) out = `said: "${m[1]}"${again}. You can say about ${r[1]} letters at a time at your age`;
+    if ((r = /cut off: at most (\d+) characters/.exec(rest))) out += `. Your words were cut off at ${r[1]} characters`;
+    if (/coordinates were left out/.test(rest) && c.numbersTold !== false) out += ". The coordinates were left out";
+    if ((r = /; too long to write \(at most (\d+) characters\)/.exec(rest))) out += `. Nothing was written. Writing is limited to ${r[1]} characters`;
     if (/numbers can't be spoken/.test(rest) && c.numbersTold !== false) out += ". The numbers were left out";
     if ((r = /; it was written on the ([^;(]*?)( with this spot \(([^)]*)\) marked)?(?: \(only "([^"]*)" fit\))?(?=;|:|$)/.exec(rest))) out += `. The words were written on the ${r[1].trim()}${r[2] ? `, and this spot (${r[3]}) is marked on it` : ""}${r[4] ? `. Only "${r[4]}" fit` : ""}`;
     // Several native attack phrases also begin with naming prefixes. Preserve a real naming mark,
@@ -1205,6 +1209,7 @@ export function resultText(label: string, raw: string, c: ResultCtx = {}): strin
     raw = raw.slice(lead[0].length);
   }
   // notes the body added at the end ("... (note; note)") stay as a sentence
+  if (raw === "said nothing (only coordinates)") return "You said nothing. Only map coordinates were given.";
   if (label === "(could not act)" || label === "(feeling)") return pre + sentence(raw.replace(/: look again at/, ". Look again at").replace(/;\s+/g, ". "));
   if (label.startsWith("(not done: ")) return pre + sentence(`Your last action may not have happened: ${raw.replace(/^skipped: /, "").replace(/: look again at/, ". Look again at")}`);
   if (label.startsWith("forage (reflex")) {
@@ -1328,7 +1333,8 @@ export const NOTICE = {
   veryHungry: (food: number, cap: number, baby: boolean) => `You are very hungry: ${food} of ${cap}. ${baby ? "Use say with \"F\" so someone feeds you." : "Eat now."}`,
   starving: (food: number, cap: number, baby: boolean) => `You are starving: ${food} of ${cap}. ${baby ? "Use say with \"F\" so someone feeds you." : "Eat now."}`,
   /** speech is cut to a length that grows with age (the game's limit). The result of a cut line says it each time; this is the line kept for recall */
-  speech: (age: number, letters: number) => `${age < 1 ? "As a newborn" : `At ${Math.floor(age)}`} you can say about ${letters} letters at a time. The length grows as you grow up.`,
+  speech: (age: number, letters: number) => FULL_SPEECH ? FULL_SPEECH_RULE : `${age < 1 ? "As a newborn" : `At ${Math.floor(age)}`} you can say about ${letters} letters at a time. The length grows as you grow up.`,
+  coordinates: "Map coordinates were left out. Other numbers can be spoken.",
   numbers: (said: string) => `Numbers cannot be spoken. Your words came out as "${said}". Use landmarks.`,
   foreign: (female: boolean | null) => `You could not understand ${female === false ? "his" : female ? "her" : "their"} words. Spending time near ${female === false ? "him" : female ? "her" : "them"} will teach you both.`,
   /**
@@ -2223,6 +2229,12 @@ export function readMemory(v: unknown): TraceMemory {
   if (typeof o.births === "number") m.births = o.births;
   if (typeof o.nursing === "string") m.nursing = o.nursing;
   if (typeof o.speech === "number") m.speech = o.speech;
+  // Retire only automatically learned rules from older stock saves. Never rewrite a player's own notes.
+  if (FULL_SPEECH) {
+    m.learned = m.learned.filter(({ key, text }) => key !== "numbers" && (key !== "speech" || text === FULL_SPEECH_RULE));
+    m.told = m.told.filter(key => key !== "numbers");
+    if (m.speech !== sayLimit(0)) m.speech = null;
+  }
   if (Array.isArray(o.kids)) m.kids = o.kids.filter((x): x is number => typeof x === "number");
   return m;
 }
@@ -2359,7 +2371,8 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
     }
   }
   // The server assigns a name at age two. Give nearby people a chance after the first birthday.
-  if (!told("nearbyNaming") && sayLimit(age) >= "YOU ARE ANA".length) {
+  // Preserve the original age threshold for this hint even when babies can speak in full.
+  if (!told("nearbyNaming") && age >= 9 && sayLimit(age) >= "YOU ARE ANA".length) {
     const [x, y] = w.posOf(me);
     const eligible = [...w.players.values()].some(p => {
       if (p.id === me.id || !p.ancestors.length || p.name || w.names.get(p.id) || w.currentAge(p) < 1) return false;
@@ -2412,7 +2425,7 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
 export const REMEMBER_ONE = "You will remember this.";
 export const REMEMBER_SEVERAL = "You will remember these.";
 /** a result that carries a line kept for recall: the length of speech at her age (agent.ts record) */
-const KEPT_RESULT = /You can say about (\d+) letters at a time at your age\.$/;
+const KEPT_RESULT = /(?:You can say about|Your words were cut off at) (\d+) (?:letters at a time at your age|characters)\.$/;
 
 /** the length of speech the results of a message state (a say that was cut), or null */
 export function speechLetters(results: readonly string[]): number | null {

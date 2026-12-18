@@ -8,7 +8,8 @@ import type { ObjStack } from "../protocol/types.ts";
 import { TILE_JUST_CHANGED_MS, type FoodSighting, type Player, type TriedNothing, type World } from "./world.ts";
 import { withArticle, type GameData } from "./gameData.ts";
 import { COMMANDS, EMOTES } from "../agent/reply.ts";
-import { OBS_LEGACY } from "../config.ts";
+import { fullSpeech, FULL_SPEECH_LIMIT } from "./speech.ts";
+import { FULL_SPEECH, OBS_LEGACY } from "../config.ts";
 import { REFUSE_FOOD_EMOTE, fedSecondsLeft, notePickup, nurses } from "../agent/babycare.ts";
 import { turnsTextWall } from "../agent/turns.ts";
 
@@ -1323,6 +1324,16 @@ export class Body {
   }
 
   say(text: string): string {
+    if (FULL_SPEECH) {
+      const { wire, coordinates, cut, said } = fullSpeech(text);
+      if (coordinates && !/[A-Z0-9]/.test(said)) return "said nothing (only coordinates)";
+      if (!said) return "said nothing";
+      this.send(`SAY 0 0 ${wire}`);
+      const clipped = cut ? ` (cut off: at most ${FULL_SPEECH_LIMIT} characters)` : "";
+      const masked = coordinates ? " (coordinates were left out)" : "";
+      const wrote = OBS_LEGACY ? "" : this.writtenNote(said);
+      return `said "${said}"${clipped}${masked}${coordinates ? "" : this.orderNote(said)}${wrote}`;
+    }
     // printable ASCII only: '#' ends a protocol message, and the game font has nothing else
     // and no '+': "+WORD+" is the server's cue to the client (+HOMESICK+), not something a person says
     const upper = text.toUpperCase().replace(/[^\x20-\x22\x24-\x2A\x2C-\x7E]/g, " ").replace(/\s+/g, " ").trim();
@@ -1335,12 +1346,18 @@ export class Body {
     this.send(`SAY 0 0 ${clean}`);
     const wrote = OBS_LEGACY ? "" : this.writtenNote(clean.slice(0, limit));
     const nums = lostNumbers ? " (numbers can't be spoken: they were left out)" : "";
+    const order = this.orderNote(clean);
+    return (clean.length > limit ? `said "${clean.slice(0, limit)}" (cut off: at your age you can only say ${limit} letters)${nums}${order}` : `said "${clean}"${nums}${order}`) + wrote;
+  }
+
+  private orderNote(clean: string): string {
+    const s = this.world.self;
     // server.cpp: "ORDER," is an order only from someone with followers (FW, as the observation's "Your followers")
     const followers = s ? [...this.world.leaders.values()].filter((l) => l === s.id).length : 0;
     let order = /^ORDER,/.test(clean) && !followers ? " (you have no followers: it was heard as plain speech, not as an order)" : "";
     // RESULT_HINTS: "ORDER" without the comma (bare, "ORDER:", "ORDER LIRA ...") is plain speech: say the form that works
     if (this.resultHints && /^ORDER\b/.test(clean) && !/^ORDER,/.test(clean)) order = ` (heard as plain speech, not as an order: ${orderHowTo(followers)})`;
-    return (clean.length > limit ? `said "${clean.slice(0, limit)}" (cut off: at your age you can only say ${limit} letters)${nums}${order}` : `said "${clean}"${nums}${order}`) + wrote;
+    return order;
   }
 
   /**
@@ -1352,7 +1369,8 @@ export class Body {
   private writtenNote(said: string): string {
     const s = this.world.self;
     const o = s && s.held.id > 0 ? this.gd.get(s.held.id) : undefined;
-    if (!s || !o?.writable || said.length >= WRITING_MAX + 1) return "";
+    if (!s || !o?.writable) return "";
+    if (said.length > WRITING_MAX) return FULL_SPEECH ? `; too long to write (at most ${WRITING_MAX} characters)` : "";
     let text = said;
     let where = "";
     if (/\+map/.test(o.name)) {
@@ -1441,6 +1459,7 @@ function ring(x: number, y: number, r: number): Pos[] {
  * and 16, then 66 plus one per two years.
  */
 export function sayLimit(age: number): number {
+  if (FULL_SPEECH) return FULL_SPEECH_LIMIT;
   const floorAge = Math.floor(age);
   const adultBase = 50;
   if (floorAge >= 16) return 16 + Math.trunc((floorAge - 16) / 2) + adultBase;

@@ -8,6 +8,8 @@ import { repeatedWorkView } from "./repeated-work.ts";
 import { parentText } from "./recipe-memory.ts";
 import { cleanText } from "../safety.ts";
 import { cleanGoal, EMOTES, REMEMBER_CHARS, type Action } from "./reply.ts";
+import { FULL_SPEECH } from "../config.ts";
+import { FULL_SPEECH_RULE, FULL_SPEECH_LIMIT } from "../game/speech.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
 import type { ChatMessage, LlmResult } from "./llm.ts";
 import { emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
@@ -39,7 +41,7 @@ export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(
 const PREPARE_SUPPLIES = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
 const TIMED_CRAFTS = "Some crafts have steps that must be done quickly once you start. It can help to plan ahead and gather what you’ll need in one place.";
 const COMMUNITY = "Over generations, a community may need to store food, organize supply routes, develop tools and new ways of working, raise children, pass on skills, hunt, or defend itself. People can share these tasks.";
-const HOME_BASE = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share. Communities may run out of nearby food if other methods besides foraging aren't established, and you'll need to migrate.\nEstablishing different roles can get more done.";
+const HOME_BASE = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share. Communities may run out of nearby food if other methods besides foraging aren't established, and you'll need to migrate.";
 
 /** Decisions and thinking share the same system prompt throughout a life. */
 export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false, recipeOnly = false, traceCommunity = false): string {
@@ -111,7 +113,7 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     { person: str }, ["person"]));
   if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up a child under 5 with empty hands. Use a name, a flower or "my baby" for your own baby in view. A woman aged 14 to 40 automatically nurses any hungry baby she picks up. Each pickup costs her 1 food, even if the baby refuses. The child’s food stops draining in her arms.', { person: str }, ["person"]));
   out.push(
-    tool("say", `Say these words aloud. People within ${SPEECH_RADIUS_TILES} tiles hear you.`, { text: str }, ["text"]),
+    tool("say", `Say these words aloud. People within ${SPEECH_RADIUS_TILES} tiles hear you.${FULL_SPEECH ? " " + FULL_SPEECH_RULE : ""}`, { text: str }, ["text"]),
     tool("emote", `Show a face or gesture to people near you: ${Object.keys(EMOTES).join(", ")}.`, { name: str }, ["name"]),
     tool("wait", "Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer.", { turns: int }, ["turns"]),
   );
@@ -459,7 +461,7 @@ const num = (v: unknown): number | undefined => {
   const n = typeof v === "number" ? v : typeof v === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN;
   return Number.isFinite(n) ? Math.round(n) : undefined;
 };
-const NAME_LIMIT = 60, SAY_INPUT_LIMIT = 200;
+const NAME_LIMIT = 60, SAY_INPUT_LIMIT = FULL_SPEECH_LIMIT;
 const name60 = (v: unknown) => (typeof v === "string" ? cleanText(v, NAME_LIMIT).replace(/[^A-Za-z0-9 ,.'()\-/]/g, " ").replace(/\s+/g, " ").trim() : "");
 
 /**
