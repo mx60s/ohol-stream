@@ -36,9 +36,24 @@ test("plant and crop searches distinguish the activity from the wild noun", () =
     assert.doesNotMatch(text, /Wild Bean Plant|Sprinkler|@/);
   }
   assert.deepEqual(c.lookups, before);
-  assert.match(suggest("Wild Bean Plant", c), /^Wild Bean Plant\.\nIt is found in the wild\.$/);
+  assert.match(suggest("Wild Bean Plant", c), /^Wild Bean Plant\.\nIt is found in the wild\.\nDry bean pods .*cannot be eaten directly\.$/);
   assert.doesNotMatch(suggest("plant", { ...c, traceRecipeOnly: false }), /Planting examples/);
   assert.match(suggest("grow wheat", { ...c, traceRecipeOnly: false }), /know nothing called/);
+});
+
+test("food searches distinguish seed stock, cooked potatoes, and the food recipe without changing the open page", () => {
+  const c = context();
+  for (const q of ["Cooked Potato", "cook potatoes", "Baked Potatoes", "roast potato"]) {
+    assert.match(suggest(q, c), /Related recipes: Baked Potato, Raw Potato\./);
+  }
+  for (const title of ["Baked Potato", "Raw Potato", "Wild Potato Tubers", "Dry Planted Potatoes"]) exact(title);
+  assert.match(suggest("Wild Potato", c), /for planting.*for baking\.\nSee also Wild Potato Tubers, Dry Planted Potatoes\./);
+  assert.match(suggest("Flint", c), /See also Flint Chip\./);
+  let kept: string[] = [];
+  const text = recallTopic("Wild Potato Tubers", c, 21, (_, lines) => { kept = lines; return false; });
+  assert.match(text, /for planting.*for baking\.\nSee also Dry Planted Potatoes, Baked Potato\./);
+  assert.ok(kept.length);
+  assert.doesNotMatch(kept.join("\n"), /for planting|See also/);
 });
 
 test("grow and plant offer the same verified pages without selecting a noun hit", () => {

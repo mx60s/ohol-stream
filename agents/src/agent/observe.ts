@@ -716,7 +716,7 @@ function resourceLines(w: World, gd: GameData, pos: [number, number], food: Food
 // Use the same set of visible countdowns for observations and remembered places.
 export function timedDecay(gd: GameData, id: number) {
   const t = id > 0 ? gd.transition(-1, id) : undefined;
-  if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S) || t.move !== 0) return null;
+  if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S * gd.timerScale(id)) || t.move !== 0) return null;
   if (t.newTarget > 0 && gd.name(t.newTarget) === gd.name(id)) return null;
   return t;
 }
@@ -752,6 +752,10 @@ export function decayTimer(gd: GameData, id: number, since: Since, now: number, 
       return `${change} in less than 1 turn (${s < 0.1 ? "<0.1" : "about " + s.toFixed(1)} game s)`;
     }
     if (turns === 1) return `${change} in 1 turn`;
+    if (gd.timerScale(id) === 2) {
+      const rounded = Math.round(turns * 10) / 10;
+      return `${change} in about ${rounded} ${rounded === 1 ? "turn" : "turns"}`;
+    }
   }
   if (leftMs <= clock.cycleMs) return t.newTarget > 0 ? `may become ${gd.name(t.newTarget)} soon` : "may disappear soon";
   const when = since.exact ? `in ${turnsTextWall(leftMs / 1000, clock)}` : `within ${Math.ceil(leftMs / clock.cycleMs)} turns`;

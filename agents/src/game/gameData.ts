@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type { ObjStack } from "../protocol/types.ts";
 import { config, OBS_LEGACY } from "../config.ts";
+import { applyObjectTimerMultiplier, OBJECT_TIMER_IDS } from "./object-timers.ts";
 
 export interface GameObject {
   id: number;
@@ -69,14 +70,12 @@ export class GameData {
       push(this.byActor, t.actor, t);
       push(this.byTarget, t.target, t);
     }
-    // Match the native transition override without rewriting the shared data dump.
-    if (config.emberShaftSeconds !== 10) {
-      const ember = this.transition(-1, 75);
-      if (!ember || ember.newTarget !== 67 || ![10, config.emberShaftSeconds].includes(ember.autoDecaySeconds)) {
-        throw new Error("Expected Ember Shaft to cool into Long Straight Shaft");
-      }
-      ember.autoDecaySeconds = config.emberShaftSeconds;
-    }
+    applyObjectTimerMultiplier(this, config.objectTimerMultiplier, config.emberShaftSeconds);
+  }
+
+  /** Retain eligibility for a countdown or recipe step even when it lasts longer in a pilot. */
+  timerScale(id: number): number {
+    return config.objectTimerMultiplier === 2 && (OBJECT_TIMER_IDS as readonly number[]).includes(id) ? 2 : 1;
   }
 
   get(id: number): GameObject | undefined {

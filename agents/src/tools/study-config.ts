@@ -76,7 +76,7 @@ export const RESUME_FIELDS = [
   "controlAdapter", "mixedIdentity", "goalAgeReminder", "assignedFounderSurnames", "followLanguageFraction", "founderLanguagesShared", "memoryYearThinking",
   // the lockstep admission timing (JOIN_STAGGER_GAME_S, RESPAWN_DELAY_MIN/MAX_GAME_S, EVE_MIN_GAP_GAME_S,
   // FAMILY_ROOM_MAX_HOLD_GAME_S) and the fresh world's first game second (STUDY_GAME_START_S, read by server/run.sh)
-  "gameAdmissions", "studyGameStartS", "singleDaughterAge", "emberShaftSeconds", "traceDecayInfo",
+  "gameAdmissions", "studyGameStartS", "singleDaughterAge", "emberShaftSeconds", "objectTimerMultiplier", "traceDecayInfo",
 ];
 
 /** KEY=value lines; # comments and blank lines skipped; values literal (one pair of surrounding quotes removed). */
@@ -151,6 +151,7 @@ export function consistency(e: any): string[] {
   eq("EARLY_MAX_BABIES vs server mtsEarlyMaxBabies", c.earlyMaxBabies, sv.mtsEarlyMaxBabies ?? 0);
   eq("EARLY_MAX_GENERATIONS vs server mtsEarlyMaxGenerations", c.earlyMaxGenerations, sv.mtsEarlyMaxGenerations ?? 5);
   eq("Ember Shaft decay vs server mtsEmberShaftSeconds", c.emberShaftSeconds ?? 10, sv.mtsEmberShaftSeconds ?? 10);
+  eq("Object timer multiplier", c.objectTimerMultiplier ?? 1, sv.mtsObjectTimerMultiplier ?? 1);
   const daughterAge = c.singleDaughterAge ?? 0;
   eq("MTS_SINGLE_DAUGHTER_AGE vs server mtsSingleDaughterAge", daughterAge, sv.mtsSingleDaughterAge ?? 0);
   if (daughterAge) {

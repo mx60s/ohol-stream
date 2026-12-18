@@ -43,6 +43,8 @@ if (fullSpeech !== "0" && fullSpeech !== "1") throw new Error("OHOL_SETTING_mtsF
 export const FULL_SPEECH = fullSpeech === "1";
 // Use the native setting for both the game and the agent's displayed countdown.
 const emberShaftSeconds = env.OHOL_SETTING_mtsEmberShaftSeconds ?? "10";
+const objectTimerMultiplier = env.OHOL_SETTING_mtsObjectTimerMultiplier ?? "1";
+if (!["1", "2"].includes(objectTimerMultiplier)) throw new Error("OHOL_SETTING_mtsObjectTimerMultiplier must be 1 or 2");
 if (emberShaftSeconds !== "10" && emberShaftSeconds !== "16") {
   throw new Error("OHOL_SETTING_mtsEmberShaftSeconds must be 10 or 16 game seconds");
 }
@@ -440,6 +442,7 @@ export const config = {
   /** Earliest maternal age for one daughter per mother. 0 = normal births. */
   singleDaughterAge,
   emberShaftSeconds: Number(emberShaftSeconds),
+  objectTimerMultiplier: Number(objectTimerMultiplier),
   /**
    * Founders' grace (FOUNDER_GRACE_YEARS, game years, default 3; 0 = off): after the starting Eves have appeared,
    * no login (no join, no respawn) until each living founder has lived this many game years since (logins.ts).

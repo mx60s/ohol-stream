@@ -49,6 +49,8 @@ import { traceCraftingPanel } from "./trace-crafting.ts";
 import { briefHistory, recordBriefMemory, sameWorkPeriod } from "./brief-memory.ts";
 import { traceStall } from "./trace-stall.ts";
 import { repeatedWorkLoop } from "./repeated-work.ts";
+import { plantNote } from "../game/plant-feedback.ts";
+import { kitchenNote } from "../game/kitchen-feedback.ts";
 import { loopRecap, nearbyActivity, planRecovery, recordRecovery, type LoopRecord } from "./loop-recovery.ts";
 import {
   GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, TRACE_NOT_NAMED, THINK_AFTER_THINK, WAIT_NOTICE,
@@ -1997,7 +1999,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       return { text: `${need} Use eat with no target now. The nearest food you can pick by hand on your map is ${this.gd.name(id)} ${where}.`, source: { kind: "nearby", x, y, id, where, seenAt: world.cell(x, y)?.t } };
     }
     const next = rememberedFoodHint(world, this.gd, world.posOf(me), 20, "original-sighting");
-    return { text: `${need} You know of no food you can pick by hand within 20 tiles. ${next.text}`, source: next.sighting && { ...next.sighting, kind: "remembered" } };
+    return { text: `${need} Your current map shows no food you can pick by hand within 20 tiles. ${next.text}`, source: next.sighting && { ...next.sighting, kind: "remembered" } };
   }
 
   /**
@@ -2834,7 +2836,8 @@ export class Agent implements TurnAgent<TurnPlan> {
           if (ch.kind === "one") return await b.forage(ch.thing.x, ch.thing.y);
         }
         const names = [...new Set(food.map((x) => `${this.gd.name(x.id)} ${thingWhere(pos, [x.x, x.y])}`))].slice(0, 4);
-        const reason = heldMatch ? `you are holding the ${heldName}, but you cannot eat it as it is` : `you see no food called "${q}" here`;
+        const fact = heldMatch && this.cfg.traceRecipeOnly ? kitchenNote(this.gd, me.held.id) || plantNote(this.gd, me.held.id) : "";
+        const reason = heldMatch ? `you are holding the ${heldName}, but you cannot eat it as it is${fact ? ". " + fact.replace(/\.$/, "") : ""}` : `you see no food called "${q}" here`;
         return `nothing happened (${reason}${names.length ? `; food you can pick by hand: ${names.join(", ")}` : `; no food you can pick by hand is near. ${b.noFoodNext()}`})`;
       }
       case "pick_up_baby": {
@@ -4166,7 +4169,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       const cutAt = /cut off: (?:at your age you can only say|at most) (\d+) (?:letters|characters)/.exec(result);
       const me = this.world?.self;
       if (said && cutAt && me) tellNotices(this.trace.mem, [{ key: "", text: NOTICE.speech(this.world!.currentAge(me), Number(cutAt[1])), learn: "speech" }]);
-      this.trace.results.push(traceText ?? resultText(action, result, { ...(step ?? {}), numbersTold: told }));
+      this.trace.results.push(traceText ?? resultText(action, result, { ...(step ?? {}), recipeData: this.cfg.traceRecipeOnly ? this.gd : undefined, numbersTold: told }));
     }
   }
 

@@ -342,7 +342,7 @@ test("hunger assist limits targetless eat to 20 tiles and uses the player's own 
   const near = draft();
   assert.match(near.text, /Use eat with no target now\..*Wild Gooseberry Bush 20 east\./);
   me.x = -1;
-  assert.match(draft().text, /You know of no food you can pick by hand within 20 tiles\. Walk further to see new ground/);
+  assert.match(draft().text, /Your current map shows no food you can pick by hand within 20 tiles\. Walk further to see new ground/);
   assert.doesNotMatch(draft().text, /You saw a Wild Gooseberry Bush|Use eat with no target/);
   me.x = 0;
   R.A.traceCommit(near, { name: "look", args: {}, thought: "" });

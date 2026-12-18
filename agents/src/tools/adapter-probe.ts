@@ -126,6 +126,7 @@ export function resumedSettingsProblems(logDir: string, want: Record<string, unk
     if (!("memoryYearBlocks" in got)) got.memoryYearBlocks = false;
     if (!("memoryBlockYears" in got)) got.memoryBlockYears = 5;
     if (!("emberShaftSeconds" in got)) got.emberShaftSeconds = 10;
+    if (!("objectTimerMultiplier" in got)) got.objectTimerMultiplier = 1;
     if (!("singleDaughterAge" in got)) got.singleDaughterAge = 0;
     if (!("assignedFounderSurnames" in got)) got.assignedFounderSurnames = false;
     if (!("followLanguageFraction" in got)) got.followLanguageFraction = 0;

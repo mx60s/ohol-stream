@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GameData, withArticle } from "./gameData.ts";
+import { plantNote } from "./plant-feedback.ts";
 import { ANIMAL_JUMP_TILES, Body, sayLimit } from "./body.ts";
 import { FakeGame } from "./fakeGame.ts";
 import { resultText } from "../agent/traceview.ts";
@@ -267,7 +268,7 @@ test("failed take-out and swap do not describe a live turkey as fixed in place",
   assert.equal(await body.swap(1, 0), "swap at (1,0): nothing happened (the Turkey can't be picked up)");
 });
 
-test("recipe-only mode suppresses reverse instructions and preserves a real craft", async () => {
+test("recipe-only mode explains reversed ingredients without revealing the product and preserves a real craft", async () => {
   const g = setup(gd.idByName("Small Curved Shaft")!, [9, 9]);
   g.setTile(1, 0, gd.idByName("Rope")!);
   g.start();
@@ -275,11 +276,61 @@ test("recipe-only mode suppresses reverse instructions and preserves a real craf
   body.resultHints = true;
   assert.match(await body.use(1, 0), /Hold the Rope and use it on the Small Curved Shaft/);
   body.traceRecipeOnly = true;
-  assert.equal(await body.use(1, 0), "use at (1,0): nothing happened (a Small Curved Shaft does nothing on a Rope)");
+  assert.equal(await body.use(1, 0), "use at (1,0): nothing happened (a Small Curved Shaft does nothing on a Rope. These ingredients are reversed. The Rope goes in your hand)");
   await body.drop(0, 1);
   await body.use(1, 0);
   assert.match(await body.use(0, 1), /tile \(0,1\) Small Curved Shaft -> Bow Drill Bow/);
   assert.equal(g.world.objAt(0, 1).id, gd.idByName("Bow Drill Bow"));
+});
+
+test("failed attempts describe the current crafting stage without offering unrelated moves", async () => {
+  const checks: [string, string, RegExp][] = [
+    ["Straight Branch", "Sharp Stone", /ingredients are reversed\. The Sharp Stone goes in your hand/],
+    ["Stone Hatchet", "Maple Tree", /loose branches but cannot fell this tree/],
+    ["Stone Hatchet", "Kindling", /hatchet is still in your hand/],
+    ["Wheat Seed Head", "Ripe Wheat", /crop is already ripe/],
+    ["Tied Skewer", "Wild Squash", /cannot be roasted/],
+    ["Thread", "Milkweed Stalk", /Stalks pair with stalks/],
+    ["Milkweed Stalk", "Thread", /thread pairs with thread/],
+    ["Kindling", "Large Fast Fire", /cannot take more kindling until it settles back to Fire/],
+    ["Juniper Tinder", "Hot Coals", /Tinder starts a fire but cannot refuel one/],
+    ["Ember Leaf", "Juniper Tree", /tinder is still on the tree/],
+    ["Leaf", "Long Straight Shaft", /shaft has no ember/],
+    ["", "Flint", /fixed flint deposit/],
+    ["", "Yew Tree", /no branch to take yet/],
+    ["", "White Pine Tree", /no needles to take yet/],
+    ["", "Ember Shaft", /must be used in place/],
+    ["", "Burning Tinder", /must be used in place/],
+    ["", "Burdock", /root is underground and needs digging/],
+  ];
+  for (const [tool, target, why] of checks) {
+    const g = setup(tool ? gd.idByName(tool)! : 0, [9, 9]);
+    g.setTile(1, 0, gd.idByName(target)!);
+    g.start();
+    const body = new Body(g.conn, g.world, gd);
+    body.traceRecipeOnly = true;
+    const text = resultText("use", await body.use(1, 0), { action: { type: "use" } });
+    assert.match(text, /^Nothing happened:/);
+    assert.match(text, why);
+    assert.doesNotMatch(text, /what works on it|Hold the|fixed in place|\.\./);
+  }
+});
+
+test("failed eating distinguishes wild seed stock from food and plants with edible roots", async () => {
+  const g = setup(gd.idByName("Wild Rose Hip")!, [9, 9]);
+  g.setTile(9, 9, 0);
+  g.setTile(1, 0, gd.idByName("Wild Potato")!);
+  g.setTile(2, 0, gd.idByName("Wheat Seed Head")!);
+  g.setTile(3, 0, 404); // Wild Carrot (plant), not the edible Wild Carrot
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  body.traceRecipeOnly = true;
+  assert.match(await body.forage(1, 0), /for planting.*for baking/);
+  assert.match(await body.forage(2, 0), /Seed heads are for planting/);
+  assert.match(await body.forage(3, 0), /edible root is underground/);
+  assert.match(await body.forage(), /supplies seeds and cannot be eaten/);
+  for (const name of ["Wild Carrot", "Burdock Root", "Baked Potato", "Wild Gooseberry Bush"])
+    assert.equal(plantNote(gd, gd.idByName(name)!), "");
 });
 
 test("what works on it: another of the same kind says 'another'", async () => {

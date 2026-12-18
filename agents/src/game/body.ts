@@ -7,6 +7,8 @@ import type { TurnLink } from "../turnclock.ts";
 import type { ObjStack } from "../protocol/types.ts";
 import { TILE_JUST_CHANGED_MS, type FoodSighting, type Player, type TriedNothing, type World } from "./world.ts";
 import { withArticle, type GameData } from "./gameData.ts";
+import { plantNote } from "./plant-feedback.ts";
+import { kitchenNote } from "./kitchen-feedback.ts";
 import { COMMANDS, EMOTES } from "../agent/reply.ts";
 import { fullSpeech, fullSpeechAt, FULL_SPEECH_LIMIT } from "./speech.ts";
 import { OBS_LEGACY } from "../config.ts";
@@ -658,7 +660,18 @@ export class Body {
       const replaced = now !== cell && (now?.since !== cell?.since || (now?.prev !== undefined && now.prev !== target));
       if (now?.obj.id !== target || replaced || me?.held.id !== held) return out + this.tileNow(x, y, true);
       const failure = `${withArticle(this.gd.name(held).replace(/ \(\d+\/\d+ left\)$/, ""))} does nothing on ${withArticle(this.gd.name(target))}`;
-      if (this.traceRecipeOnly) return `${out} (${failure})`;
+      if (this.traceRecipeOnly && !this.gd.transition(target, held)) {
+        const note = kitchenNote(this.gd, target) || kitchenNote(this.gd, held);
+        if (note) return `${out} (${failure}. ${note})`;
+      }
+      if (this.traceRecipeOnly) {
+        // Explain a failed attempt with the two chosen objects. Never suggest
+        // a different target or reveal the product of the reversed recipe.
+        const why = this.reverseUseHint(held, target, this.world.currentAge(me))
+          ? `These ingredients are reversed. The ${this.gd.name(target)} goes in your hand`
+          : this.failedPairDetail(held, target);
+        return why ? `${out} (${failure}. ${why})` : `${out} (${failure})`;
+      }
       const reverse = this.resultHints && this.reverseUseHint(held, target, this.world.currentAge(me));
       if (reverse) return `${out} (${failure}. ${reverse})`;
       return `${out} (${failure}${this.worksOn(target, held)})`;
@@ -666,10 +679,49 @@ export class Body {
     if (/nothing happened$/.test(out) && held === 0 && o && o.permanent && !(o.numSlots > 0) && !this.gd.transition(0, target)) {
       // The server's permanent flag prevents pickup. Animals can still move on their own.
       const name = withArticle(this.gd.name(target));
+      if (this.traceRecipeOnly) {
+        if (this.world.objAt(x, y).id !== target || me?.held.id !== 0) return out + this.tileNow(x, y, true);
+        const note = kitchenNote(this.gd, target) || plantNote(this.gd, target) || this.failedPickupDetail(target);
+        if (note) return `${out} (bare hands do nothing on ${name}. ${note})`;
+      }
       if (this.gd.animalMove(target)) return `${out} (you can't pick up ${name} with bare hands)`;
       return `${out} (bare hands do nothing on ${name}; it's fixed in place and can't be carried${this.traceRecipeOnly ? "" : this.worksOn(target, 0)})`;
     }
     return /nothing happened$/.test(out) ? out + this.tileNow(x, y, r.cellChanged) : out;
+  }
+
+  /** Details about this failed attempt only, never an ambient hint menu. */
+  private failedPairDetail(held: number, target: number): string {
+    const tool = this.gd.name(this.gd.base(held));
+    const object = this.gd.name(this.gd.base(target));
+    if (tool === "Kindling" && object === "Large Fast Fire")
+      return "This fire cannot take more kindling until it settles back to Fire";
+    if (tool === "Juniper Tinder" && ["Hot Coals", "Fire", "Large Fast Fire"].includes(object))
+      return "Tinder starts a fire but cannot refuel one";
+    if (tool === "Ember Leaf" && object === "Juniper Tree") return "The tinder is still on the tree";
+    if (tool === "Leaf" && object === "Long Straight Shaft") return "This shaft has no ember";
+    if (tool === "Stone Hatchet" && object === "Kindling")
+      return "The wood is already chopped. The hatchet is still in your hand";
+    if (tool === "Wheat Seed Head" && object === "Ripe Wheat")
+      return "This crop is already ripe. The seed head is for planting. Harvesting the stalks requires cutting";
+    if (/^(?:Tied |Weak )?Skewer$/.test(tool) && object === "Wild Squash")
+      return "Wild Squash yields seeds and cannot be roasted for food";
+    if (["Stone Hatchet", "Sharp Stone"].includes(tool) && /\bTree(?: \(with branch\))?$/.test(object))
+      return "This tool cuts loose branches but cannot fell this tree";
+    if ((tool === "Thread" && object === "Milkweed Stalk") || (tool === "Milkweed Stalk" && object === "Thread"))
+      return "Stalks pair with stalks and thread pairs with thread";
+    return "";
+  }
+
+  private failedPickupDetail(target: number): string {
+    const name = this.gd.name(this.gd.base(target));
+    if (name === "Flint") return "This is a fixed flint deposit. Only loose chips can be carried.";
+    if (["Ember Shaft", "Burning Tinder", "Hot Coals"].includes(name))
+      return "It must be used in place and cannot be carried.";
+    const next = this.gd.transition(-1, target)?.newTarget;
+    if (next && this.gd.name(next) === `${name} (with branch)`) return "This tree has no branch to take yet.";
+    if (next && this.gd.name(next) === `${name} with Needles`) return "This tree has no needles to take yet.";
+    return "";
   }
 
   /** A normal recipe for the same two loose objects with their roles reversed. */
@@ -1117,12 +1169,16 @@ export class Body {
         const there = this.world.objAt(tx, ty).id;
         const nearest = sources[0];
         const other = nearest ? ` The nearest food by hand: ${this.gd.name(nearest.id)} at (${nearest.x},${nearest.y}).` : ` No food you can pick by hand within ${maxDist} tiles.${this.resultHints ? ` ${this.noFoodNext(maxDist)}` : ""}`;
+        const note = this.traceRecipeOnly && there > 0 && (kitchenNote(this.gd, there) || plantNote(this.gd, there));
+        if (note) return `the ${this.gd.name(there)} at (${tx},${ty}) is not food you can eat as it is. ${note}${other}`;
         return there > 0 ? `the ${this.gd.name(there)} at (${tx},${ty}) is not food: nothing there can be eaten by hand.${other}` : `nothing at (${tx},${ty}) gives food by hand.${other}`;
       }
     } else best = sources[0] ?? null;
     if (!best) {
       const held = s.held.id > 0 ? `; you are holding the ${this.gd.name(s.held.id)}, but you cannot eat it as it is` : "";
-      return `no food you can pick by hand within ${maxDist} tiles${held}${this.resultHints ? `. ${this.noFoodNext(maxDist)}` : ""}`;
+      const note = this.traceRecipeOnly && s.held.id > 0 && (kitchenNote(this.gd, s.held.id) || plantNote(this.gd, s.held.id));
+      const next = this.resultHints ? this.noFoodNext(maxDist) : "";
+      return `no food you can pick by hand within ${maxDist} tiles${held}${note ? `. ${note}` : ""}${next ? `${note ? "" : "."} ${next}` : ""}`;
     }
     const babyId = s.held.id < 0 ? -s.held.id : null;
     const toolId = s.held.id > 0 ? s.held.id : 0;

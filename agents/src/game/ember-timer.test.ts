@@ -41,3 +41,27 @@ test("reject unsupported Ember Shaft timers before play", () => {
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /OHOL_SETTING_mtsEmberShaftSeconds must be 10 or 16/);
 });
+
+test("the visible work windows match West's doubled native game seconds", () => {
+  const run = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import { GameData } from "./src/game/gameData.ts";
+    import { decayTimer } from "./src/agent/observe.ts";
+    import { turnClock } from "./src/agent/turns.ts";
+    const gd = new GameData();
+    const clock = turnClock({ turnClock: true, turnGameS: 2.4, timeScale: 0.33 });
+    const durations = [75, 78, 80, 82, 1281].map(id => gd.transition(-1, id).autoDecaySeconds);
+    const labels = [75, 80, 82, 1281].map(id => decayTimer(gd, id, { t: 0, exact: true }, 0, clock, true));
+    console.log(JSON.stringify({ durations, labels }));
+  `], {
+    cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8",
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, OHOL_NO_DOTENV: "1",
+      OHOL_SETTING_mtsEmberShaftSeconds: "16", OHOL_SETTING_mtsObjectTimerMultiplier: "2" },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const { durations, labels } = JSON.parse(run.stdout);
+  assert.deepEqual(durations, [32, 5, 20, 120, 20]);
+  assert.match(labels[0], /13\.3 turns/);
+  assert.match(labels[1], /8\.3 turns/);
+  assert.match(labels[2], /Hot Coals in about 50 turns/);
+  assert.match(labels[3], /Burned Omelette.*8\.3 turns/);
+});

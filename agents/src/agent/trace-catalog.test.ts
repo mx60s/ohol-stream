@@ -176,7 +176,9 @@ test("cooking lookups and actions accept both the original name and the visible 
   const onRock = "Cooked Omelette (still on hot rock)";
   const noPage = () => assert.fail("a loose query opened a page");
   assert.ok(recallTopic("cooked egg", c, 21, noPage).includes(onRock + ", Omelette."));
-  assert.ok(recallTopic("cook", c, 21, noPage).includes(onRock));
+  const cook = recallTopic("cook", c, 21, noPage);
+  assert.match(cook, /\bOmelette\b/);
+  assert.ok(!cook.includes(onRock), "general cooking should list the plated recipe");
   for (const query of ["Cooked Omelette", onRock]) {
     assert.equal(nameMatch(query, onRock), 2);
     const r = search(gd, query);

@@ -5,7 +5,9 @@
 
 import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
 import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
-import { handFood, sayLimit } from "../game/body.ts";
+import { foodAtSighting, handFood, sayLimit } from "../game/body.ts";
+import { kitchenNote } from "../game/kitchen-feedback.ts";
+import { plantNote } from "../game/plant-feedback.ts";
 import { repeatsIngredient, stepLine, walkBack, search, type SearchResult } from "../game/search.ts";
 import { BIOMES, conditionLine, thingName, THINKING_MARK, timedDecay } from "./observe.ts";
 import { heatWord, personAge } from "./compact.ts";
@@ -941,6 +943,21 @@ function nearestPlace(name: string, p: Places[string], pos: Pos, gameS?: number)
   return best;
 }
 
+/** Reconcile the player's sightings with the same map the hunger alert uses.
+ * Check every saved tile before ranking. Never disclose a different item that replaced one. */
+function recalledPlace(c: RecallCtx, name: string, p: Places[string], pos: Pos): Place | null {
+  if (!c.traceRecipeOnly || !handFood(c.gd, p.id)) return nearestPlace(name, p, pos, c.gameS);
+  let best: Place | null = null;
+  for (const at of p.at) {
+    const id = foodAtSighting(c.w, c.gd, { x: at[0], y: at[1], id: p.id });
+    if (id === 0) continue;
+    const next = nearestPlace(id ? c.gd.name(id) : name, { ...p, at: [at] }, pos, c.gameS)!;
+    if (!id) next.stale = true;
+    if (!best || comparePlaces(pos, next, best) < 0) best = next;
+  }
+  return best;
+}
+
 export function rememberedPlace(query: string, places: Places, pos: Pos, gameS?: number): Place | null {
   for (const level of [2, 1] as const) {
     let best: Place | null = null;
@@ -957,6 +974,8 @@ export function rememberedPlace(query: string, places: Places, pos: Pos, gameS?:
 // --- results as plain sentences
 
 export interface ResultCtx {
+  /** For recipe-book pilots, explain newly created intermediate states. */
+  recipeData?: GameData;
   /** the action that ran (absent for lines that are not an action's result) */
   action?: Action;
   /** where she stood before and after */
@@ -1059,6 +1078,19 @@ function changes(s: string): { at: Pos | null; tile: [string, string] | null; he
   const t = /tile \((-?\d+),(-?\d+)\) ([\s\S]*?) -> ([\s\S]*?)(?=; holding |$)/.exec(s);
   const h = /holding ([\s\S]*?) -> ([\s\S]*?)$/.exec(s);
   return { at: t ? [Number(t[1]), Number(t[2])] : null, tile: t ? [t[3], t[4]] : null, held: h ? [h[1], h[2]] : null };
+}
+
+/** Only the action that made the intermediate, or dropped still-loaded tongs.
+ * Other sightings and ordinary pickups stay quiet. */
+function kitchenResult(gd: GameData, raw: string): string {
+  if (!/^(?:use|drop): /.test(raw) || !/(?:Omelette|Fired Bowl|Fired Plate)/.test(raw)) return "";
+  const { tile, held } = changes(raw.replace(/ \(the tile at .*\)$/, ""));
+  const [before, after] = held ?? ["", ""];
+  if (raw.startsWith("use: ") && before === "Cold Goose Egg" && after === "nothing" && tile?.[0] === "Hot Flat Rock" &&
+    tile[1] === "Cooked Omelette (still on hot rock)") return kitchenNote(gd, gd.idByName("Cooked Omelette") ?? 0);
+  const loaded = raw.startsWith("use: ") && /^Wet (?:Bowl|Plate) in Wooden Tongs$/.test(before) ? after :
+    raw.startsWith("drop: ") && after === "nothing" && tile?.[0] === "nothing" && tile[1] === before ? before : "";
+  return /^(?:Wooden Tongs with Fired Bowl|Fired Plate in Wooden Tongs)$/.test(loaded) ? kitchenNote(gd, gd.idByName(loaded) ?? 0) : "";
 }
 
 /** what a successful action did, without its subject: "picked up the Stone", or null if the result is not one of the known shapes */
@@ -1294,7 +1326,11 @@ export function resultText(label: string, raw: string, c: ResultCtx = {}): strin
     return pre + moved + refusal(stopped.replace(/^you could not reach \((-?\d+),(-?\d+)\): stopped walking at \((-?\d+),(-?\d+)\): /, "you stopped on the way: "));
   }
   const did = deed(raw, c);
-  if (did) return `${pre}${walk ? (c.carriedBy ? `${walk}. You ${did}` : `${walk} and ${did}`) : `You ${did}`}.`.replace(/\.\.$/, ".");
+  if (did) {
+    const note = c.recipeData && kitchenResult(c.recipeData, raw);
+    const result = `${pre}${walk ? (c.carriedBy ? `${walk}. You ${did}` : `${walk} and ${did}`) : `You ${did}`}.`.replace(/\.\.$/, ".");
+    return note ? `${result} ${note}` : result;
+  }
   // anything else: the result as it is, made a sentence (a refusal if it did not do what it was meant to)
   return pre + (walk ? `${walk}. ` : "") + (stepFailed(raw) || / fits more than one person: |^"person" is empty/.test(raw) ? refusal(raw) : sentence(fixCoords(raw)));
 }
@@ -1483,7 +1519,7 @@ function indexTopic(phrases: string, ...titles: string[]) {
   for (const phrase of phrases.split("|")) subjectIndex.set(subjectKey(phrase), titles);
 }
 function subjectKey(phrase: string) {
-  return single(normFull(phrase).replace(/\b(axes|knives|branches|bushes|torches|boxes|leaves|dishes)\b/g, w =>
+  return single(normFull(phrase).replace(/\b(axes|knives|branches|bushes|torches|boxes|leaves|dishes|potatoes)\b/g, w =>
     w === "knives" ? "knife" : w === "leaves" ? "leaf" : w === "axes" ? "axe" : w.slice(0, -2)))
     .replace(/\b(?:the|a|an|of|and|with)\b/g, "").replace(/\s+/g, " ").trim();
 }
@@ -1633,7 +1669,7 @@ indexTopic("garlic|garlic bulb|wild garlic clove", "Wild Garlic", "Garlic Clove"
 indexTopic("burdock plant|dig burdock|edible root", "Burdock Root", "Dug Burdock");
 indexTopic("cactus|prickly pear|barrel cactus fruit", "Cactus Fruit", "Fruiting Barrel Cactus");
 indexTopic("banana tree|banana fruit", "Banana", "Banana Plant");
-indexTopic("egg|raw egg|chicken egg|fresh egg|wild goose egg", "Cold Goose Egg", "Bowl of Goose Eggs");
+indexTopic("egg|raw egg|raw goose egg|chicken egg|fresh egg|wild goose egg", "Cold Goose Egg", "Omelette", "Bowl of Goose Eggs");
 indexTopic("meat|wild meat|animal meat|game meat", "Skinned Rabbit", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
 indexTopic("fruit|wild fruit", "Gooseberry", "Cactus Fruit", "Banana");
 indexTopic("vegetable|veggies", "Wild Carrot", "Wild Onion", "Burdock Root");
@@ -1658,10 +1694,12 @@ indexTopic("berry seed|goose berry seed", "Gooseberry Seed");
 indexTopic("corn seed|maize seed", "Corn Kernel", "Bowl of Corn Seeds");
 indexTopic("wheat harvest|harvest wheat|harvesting wheat|cut wheat|wheat bundle|wheat sheaves|grain|wheat grain", "Harvested Wheat", "Wheat Sheaf", "Threshed Wheat");
 indexTopic("hay|wheat straw", "Straw");
-indexTopic("cook|cooking|cooked", "Cooked Omelette", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
+indexTopic("cook|cooking|cooked", "Omelette", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
 indexTopic("wild carrot plant|carrot plant|seeding carrots in wild", "Wild Carrot (plant)", "Seeding Wild Carrot");
 indexTopic("wild mushroom|mushroom", "Psilocybe Mushroom");
 indexTopic("cook meat|cooked meat|roast meat|cooked food|cooking food", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
+indexTopic("cook potato|cooked potato|bake potato|baked potato|roast potato|roasted potato", "Baked Potato", "Raw Potato");
+indexTopic("cook wild potato|cooked wild potato|bake wild potato|baked wild potato", "Wild Potato Tubers", "Dry Planted Potatoes", "Baked Potato");
 indexTopic("omelet|omelette|egg omelet|hot egg|goose omelette|fried egg|cook egg|cooked egg|cook goose egg|cooked goose egg", "Cooked Omelette", "Omelette");
 indexTopic("flat stone|large flat stone", "Flat Rock");
 indexTopic("hot rock|hot stone|heated flat rock|hot flat stone|cooking stone|heated rock|frying pan|skillet|griddle|pan", "Hot Flat Rock");
@@ -1702,6 +1740,16 @@ const gameProducts = new Map<string, { products: string[]; removal?: string }>([
 // Cross-references appear in the explicit lookup answer. They are separate
 // from the retained page and never get added to sightings or receipts.
 const bookReferences = new Map<string, string[]>([
+  ["Cold Goose Egg", ["Omelette"]],
+  ["Hot Flat Rock", ["Omelette"]],
+  ["Cooked Omelette (still on hot rock)", ["Omelette"]],
+  ["Burned Omelette (still on hot rock)", ["Omelette"]],
+  ["Wooden Tongs with Fired Bowl", ["Clay Bowl"]],
+  ["Fired Plate in Wooden Tongs", ["Clay Plate"]],
+  ["Flint", ["Flint Chip"]],
+  ["Wild Potato", ["Wild Potato Tubers", "Dry Planted Potatoes"]],
+  ["Wild Potato Tubers", ["Dry Planted Potatoes", "Baked Potato"]],
+  ["Raw Potato", ["Baked Potato"]],
   ["Ripe Wheat", ["Harvested Wheat", "Bowl of Flour", "Baked Bread"]],
   ["Wheat Seed Head", ["Dry Planted Wheat"]],
   ["Wheat Sheaf", ["Threshed Wheat", "Bowl of Flour"]],
@@ -2073,12 +2121,18 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     const k = PLACE_KINDS[kind];
     const found: Place[] = [];
     for (const [name, p] of Object.entries(c.places)) if (k.test(c.gd, p.id)) {
-      const place = nearestPlace(name, p, pos, c.gameS);
-      if (place) found.push(place);
+      const place = recalledPlace(c, name, p, pos);
+      if (place && !found.some(other => other.at[0] === place.at[0] && other.at[1] === place.at[1])) found.push(place);
     }
     found.sort((x, y) => comparePlaces(pos, x, y));
     const near = found.slice(0, 6);
-    L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
+    if (c.traceRecipeOnly && kind === "food") {
+      L.push(near.length ? `Past sightings of food you can pick by hand: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : "You know of no remaining food you can pick by hand.");
+      if (!where) {
+        const names = verifiedTitles(c.gd, ["Gooseberry", "Wild Onion", "Wild Carrot", "Burdock Root"], 4);
+        if (names.length) L.push(`Food recipes in the book: ${names.join(", ")}.`);
+      }
+    } else L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
     if (!fireLocation || where) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
   }
   // a thing
@@ -2168,6 +2222,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     let steps = r.steps;
     if (selected && repeatsIngredient(c.gd, recipe))
       steps = ["- Each step is shown once. You may need to repeat steps to replace used-up parts.", ...steps];
+    if (selected && c.traceRecipeOnly && recipe.some(({ t }) => t.target === -1 && c.gd.groundUse(t.actor) === t))
+      steps = ['- "On the ground" means use on an empty tile. Drop sets down the whole item.', ...steps];
     if (selected) steps = ['- In "A on B", A is what you hold or bare hands. B is the target. "You get" describes your hand. "It becomes" describes the target.', ...steps];
     const alreadyKept = selected && keepRecipe(title, steps);
     if (!selected && steps.length > RECALL_STEPS + 2)
@@ -2187,6 +2243,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     } else if (title === "Shot Turkey (no feathers)") {
       L.push("The arrow and all the feathers have been removed from this dead turkey.");
     } else L.push("You do not know how it is made.");
+    if (canSuggest && names.length === 1) {
+      const note = plantNote(c.gd, r.goals[0]) || kitchenNote(c.gd, r.goals[0]);
+      if (note) L.push(note);
+    }
     if (canSuggest && bookReferences.has(title)) {
       const links = verifiedTitles(c.gd, bookReferences.get(title)!, 3);
       if (links.length) L.push(`See also ${links.join(", ")}.`);
@@ -2204,10 +2264,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const locations: string[] = [];
   for (const n of parts) {
     const p = c.places[n];
-    const nearest = p && nearestPlace(n, p, pos, c.gameS);
+    const nearest = p && recalledPlace(c, n, p, pos);
     if (!nearest) continue;
     const { at, stale } = nearest;
-    locations.push(`${shownName(n)} at (${at[0]}, ${at[1]})${stale ? " (may be gone)" : ""}`);
+    locations.push(`${shownName(nearest.name)} at (${at[0]}, ${at[1]})${stale ? " (may be gone)" : ""}`);
     if (locations.length >= 10) break;
   }
   if (locations.length) L.push(`Where you have seen ${r.kind === "steps" ? "the parts" : "one"}: ${locations.join(". ")}.`);
