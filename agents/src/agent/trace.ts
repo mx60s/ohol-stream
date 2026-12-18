@@ -40,7 +40,7 @@ export const TRACE_SYSTEM_THOUGHT_REQUIRED = TRACE_SYSTEM.replace(
 
 const PREPARE_SUPPLIES = "Before starting a timed task, gather the supplies you’ll need for the whole sequence and bring them close together at the work site.";
 const TIMED_CRAFTS = "Some crafts have steps that must be done quickly once you start. It can help to plan ahead and gather what you’ll need in one place.";
-const COMMUNITY = "Over generations, a community may need to store food, organize supply routes, develop tools and new ways of working, raise children, pass on skills, hunt, or defend itself. People can share these tasks.";
+const COMMUNITY = "Over generations, a community may need to store food, organize supply routes, develop tools and new ways of working, raise children, pass on skills, hunt, or defend itself. People can share these tasks. Consider sharing what you discover with others, including younger generations.";
 const HOME_BASE = "When you find a good place to live, consider making it a home base. Bring useful supplies back there to share. Communities may run out of nearby food if other methods besides foraging aren't established, and you'll need to migrate.";
 
 /** Decisions and thinking share the same system prompt throughout a life. */
