@@ -96,7 +96,10 @@ export class GameData {
       const p = this.objects.get(o.parent);
       if (p) {
         n = cleanName(p.name) + this.clashSuffix(p.id);
-        if (p.numUses > 1) n += ` (${o.useIndex + 1}/${p.numUses} left)`;
+        if (p.numUses > 1) {
+          const unit = !OBS_LEGACY && p.name === "Shot Turkey# no arrow" ? " feathers" : "";
+          n += ` (${o.useIndex + 1}/${p.numUses}${unit} left)`;
+        }
       }
     }
     this.nameCache.set(id, n);
@@ -139,6 +142,21 @@ export class GameData {
     // Distinct sprites on the same stalk. Mashed pods look like plain debris.
     if (o.name === "Milkweed Debris#Flowering") return " (with flowers)";
     if (o.name === "Milkweed Debris#Fruit") return " (with pods)";
+    // The sprites show an arrow, a bare carcass or the progress of a trap.
+    // In particular an unbaited snare has no countdown to a catch.
+    if (o.name === "Shot Turkey# with Arrow") return " (arrow embedded)";
+    if (o.name === "Shot Turkey# no arrow") return " (arrow removed)";
+    if (o.name === "Shot Turkey# no feathers") return " (no feathers)";
+    if (o.name === "Shot Mouflon with Lamb#arrow") return " (arrow embedded)";
+    if (o.name === "Shot Mouflon with Lamb#no arrow") return " (arrow removed)";
+    if (/^Snared Rabbit (Family )?Hole#hiding$/.test(o.name)) return " (unbaited)";
+    if (/Rabbit (Family )?Hole#peeking1/.test(o.name)) return " (rabbit peeking)";
+    if (/Rabbit (Family )?Hole#peeking2/.test(o.name)) return " (rabbit emerging)";
+    if (/^Rabbit (Family )?Hole#hiding/.test(o.name)) return " (rabbit hiding)";
+    if (/^Snared (Family )?Rabbit#alive$/.test(o.name)) return " (alive)";
+    if (o.name === "Snared Rabbit#dead") return " (dead)";
+    if (o.name === "Snared Rabbit#dead,family") return " (dead at family hole)";
+    if (o.name === "Skinned Rabbit" && !this.transition(0, o.id)) return " (fur removed)";
     const m = /^\s*(\d+(?:\.\d+)?)(?:\s|$)/.exec(o.name.split("#")[1] ?? "");
     if (!m) return "";
     if (!this.nameCounts) {

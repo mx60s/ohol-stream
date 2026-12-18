@@ -12,6 +12,10 @@ function inverse(line: string): string | null {
   if ((m = /^You put the (.+) into the (.+)\.$/.exec(line))) return "-box:" + m[1] + ":" + m[2];
   if ((m = /^You picked up the (.+)\.$/.exec(line))) return "+ground:" + m[1];
   if ((m = /^You put the (.+) down at \(-?\d+, -?\d+\)\.$/.exec(line))) return "-ground:" + m[1];
+  if ((m = /^You removed the Snare from the (.+?)\. It is now an? (.+)\.$/.exec(line)))
+    return "+split:Snare:" + m[1] + ":" + m[2].split(" (rabbit ")[0];
+  if ((m = /^You set the Snare on the (.+?)\. It is now an? (.+)\.$/.exec(line)))
+    return "-split:Snare:" + m[2] + ":" + m[1].split(" (rabbit ")[0];
   if ((m = /^You took an? (.+?) from the (.+?)\. It is now an? (.+)\.$/.exec(line)))
     return "+split:" + m[1] + ":" + m[2] + ":" + m[3];
   if ((m = /^You used the (.+?) on the (.+?)\. The \2 became an? (.+?), and the \1 was used up\.$/.exec(line)))

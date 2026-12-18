@@ -236,6 +236,10 @@ export function search(gd: GameData, words: string, mode: SearchMode = "agent"):
     for (const o of gd.objects.values()) {
       if (!o.parent && !o.person && !gd.isPlaceholder(o.id) && gd.name(o.id).toLowerCase() === label)
         exact.push(o.id);
+      // A partially harvested carcass is still the arrow-free state for
+      // preparation. Accept only a real feather count copied from the view.
+      if (o.parent && label.endsWith(" feathers left)") && gd.name(o.id).toLowerCase() === label)
+        exact.push(o.parent);
     }
     // An unsuffixed plant/product collision has one edible label. Keep
     // generic tree queries pointing to the natural version with a branch.
@@ -339,7 +343,11 @@ export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent"
   }
   const out: string[] = [];
   if (t.newActor > 0 && (t.actor <= 0 || gd.base(t.newActor) !== gd.base(t.actor))) out.push(`you get ${n(t.newActor)}`);
-  else if (t.actor > 0 && t.newActor === 0 && !same) out.push(`the ${n(t.actor)} is used up`);
+  else if (t.actor > 0 && t.newActor === 0 && !same) {
+    if (mode === "agent" && who === "Snare" && gd.transition(0, t.newTarget)?.newActor === t.actor)
+      out.push("the Snare is set");
+    else out.push(`the ${n(t.actor)} is used up`);
+  }
   if (t.newTarget > 0 && (t.target <= 0 || gd.base(t.newTarget) !== gd.base(t.target))) out.push(t.target > 0 ? `it becomes ${n(t.newTarget)}` : `it leaves ${n(t.newTarget)}`);
   else if (t.target > 0 && t.newTarget === 0 && !out.length) out.push(`the ${n(t.target)} is used up`);
   return `- ${who} on ${where}${out.length ? `: ${out.join(", ")}` : ""}`;

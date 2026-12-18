@@ -1072,10 +1072,16 @@ function deed(raw: string, c: ResultCtx): string | null {
     const ch = changes(m[2]);
     const [tb, ta] = ch.tile ?? ["", ""];
     const [hb, ha] = ch.held ?? ["", ""];
+    const unbaited = /^Snared Rabbit (?:Family )?Hole \(unbaited\)$/;
+    if (hb === "Snare" && ha === "nothing" && unbaited.test(ta))
+      return `set the Snare on ${the(tb)}. It is now ${a(ta)}`;
+    if (hb === "nothing" && ha === "Snare" && unbaited.test(tb))
+      return `removed the Snare from ${the(tb)}. It is now ${a(ta)}`;
     if (ch.held && hb === "nothing" && ha !== "nothing") {
       if (m[1] === "take out" || (ch.tile && ta.startsWith(tb.replace(/ containing .*$/, "")) && / containing /.test(tb))) return `took ${the(ha)} out of ${the(tb.replace(/ containing .*$/, ""))}`;
       if (!ch.tile || ta === "nothing") return `picked up ${the(ha)}`;
-      return `took ${a(ha)} from ${the(tb)}${sameKind(tb, ta) ? "" : `. It is now ${a(ta)}`}`;
+      const stageChanged = tb !== ta && /^(Shot Turkey|Shot Mouflon with Lamb|Skinned Rabbit)\b/.test(tb);
+      return `took ${a(ha)} from ${the(tb)}${sameKind(tb, ta) && !stageChanged ? "" : `. It is now ${a(ta)}`}`;
     }
     if (ch.held && ch.tile && ha === "nothing" && ta.startsWith(tb.replace(/ containing .*$/, "")) && / containing /.test(ta)) return `put ${the(hb)} into ${the(tb.replace(/ containing .*$/, ""))}`;
     if (ch.held && !ch.tile) {
@@ -1599,13 +1605,13 @@ indexTopic("wooden arrow|finished arrow|hunting arrow", "Arrow");
 indexTopic("arrowhead|arrow head|arrow tip|flint arrow head", "Flint Arrowhead");
 indexTopic("feather|arrow feather|arrow fletching", "Goose Feather", "Turkey Feather", "Fletching");
 indexTopic("quiver|arrow case|arrow bag", "Arrow Quiver", "Empty Arrow Quiver");
-indexTopic("trap|animal trap|hunting trap|trapping|trapping animal|traps for rabbits|rabbit trap|bunny trap|rabbit snare|rope trap|snare trap", "Snare", "Snared Rabbit Hole");
-indexTopic("rabbit den|rabbit burrow|rabbit hole|bunny hole|rabbit warren", "Rabbit Hole", "Rabbit Family Hole");
-indexTopic("set snare|set rabbit trap|snared hole|trap on rabbit hole|rabbit hole with snare|set trap", "Snared Rabbit Hole", "Snared Rabbit Family Hole");
+indexTopic("trap|animal trap|hunting trap|trapping|trapping animal|traps for rabbits|rabbit trap|bunny trap|rabbit snare|rope trap|snare trap", "Snare", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole");
+indexTopic("rabbit den|rabbit burrow|rabbit hole|bunny hole|rabbit warren", "Rabbit Hole (rabbit hiding)", "Rabbit Family Hole");
+indexTopic("set snare|set rabbit trap|snared hole|trap on rabbit hole|rabbit hole with snare|set trap", "Snared Rabbit Hole (unbaited)", "Snared Rabbit Family Hole (unbaited)", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole");
 indexTopic("bait|animal bait", "Flat Rock with Rabbit Bait", "Worm");
 indexTopic("rabbit bait|bunny bait|snare bait|bait for rabbit trap|trap bait|mashed burdock", "Flat Rock with Rabbit Bait", "Rabbit Bait Bag");
 indexTopic("baited trap|baited rabbit trap|baited snare|baited rabbit hole|bait snare", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole");
-indexTopic("rabbit|bunny|bunnies|catch rabbit|trap rabbit|trapped rabbit|hunt rabbit", "Snared Rabbit", "Dead Rabbit");
+indexTopic("rabbit|bunny|bunnies|catch rabbit|catching rabbit|trap rabbit|trapped rabbit|hunt rabbit|rabbit hunting|hunting rabbit|rabbit trapping|trapping rabbit|snare rabbit|snaring rabbit", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole", "Dead Rabbit", "Cooked Rabbit");
 indexTopic("skin rabbit|butcher rabbit|rabbit meat|raw rabbit", "Skinned Rabbit", "Rabbit Fur");
 indexTopic("fish|fishing|catch fish|go fishing|fishing gear|fishing tool|fish catching", "Fishing Pole", "Baited Fishing Pole", "Cast Fishing Pole");
 indexTopic("fishing rod|fish pole|fish rod|fishpole|rod for fishing|hooked fishing pole|fishing pole with hook|fishing line with hook|hook|fishhook|fishing hook|fish hook|hook for fishing pole|bone hook", "Fishing Pole");
@@ -1668,7 +1674,7 @@ indexTopic("soup|broth", "Turkey Broth", "Bowl of Turkey Broth");
 
 indexTopic("hunt wolf|shoot wolf|kill wolf|wolf hunting", "Shot Wolf", "Dead Wolf with Arrow");
 indexTopic("hunt boar|shoot boar|wild boar hunting|hunt wild boar|shoot wild boar", "Shot Boar", "Dead Boar");
-indexTopic("hunt turkey|shoot turkey|turkey hunting|dead turkey", "Shot Turkey");
+indexTopic("hunt turkey|shoot turkey|turkey hunting|hunting turkey|dead turkey", "Shot Turkey (arrow embedded)", "Shot Turkey (arrow removed)", "Plucked Turkey", "Cooked Turkey");
 indexTopic("hunt goose|shoot goose|kill goose|goose hunting", "Pond with Dead Goose", "Dead Canada Goose");
 indexTopic("hunt bison|shoot bison|buffalo hunting|hunt buffalo|dead buffalo", "Shot Bison", "Dead Bison");
 indexTopic("roast rabbit|roasted rabbit|grilled rabbit|cooked rabbit meat", "Cooked Rabbit");
@@ -1687,7 +1693,22 @@ const gameProducts = new Map<string, { products: string[]; removal?: string }>([
   ["mouflon", { products: ["Mouflon Hide", "Butchered Mouflon", "Cooked Mutton"], removal: "Dead Mouflon" }],
   ["snake", { products: ["Snake Skin", "Snake Skin Boot"] }],
   ["goose", { products: ["Plucked Goose", "Cooked Goose"], removal: "Dead Canada Goose" }],
-  ["turkey", { products: ["Plucked Turkey", "Cooked Turkey", "Turkey Slice on Plate"], removal: "Plucked Turkey" }],
+  ["turkey", { products: ["Plucked Turkey", "Cooked Turkey", "Turkey Slice on Plate"], removal: "Shot Turkey (arrow removed)" }],
+]);
+
+// Index entries on the first answer only. Do not add steps to the retained
+// page or volunteer moves when an animal, trap or carcass comes into view.
+const huntReferences = new Map<string, string[]>([
+  ["Turkey", ["Shot Turkey (arrow embedded)", "Plucked Turkey", "Cooked Turkey"]],
+  ["Shot Turkey (arrow embedded)", ["Shot Turkey (arrow removed)", "Plucked Turkey"]],
+  ["Shot Turkey (arrow removed)", ["Plucked Turkey", "Cooked Turkey"]],
+  ["Shot Turkey (no feathers)", ["Plucked Turkey", "Cooked Turkey"]],
+  ["Cooked Turkey", ["Carved Turkey on Plate", "Turkey Slice on Plate"]],
+  ["Snare", ["Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole"]],
+  ["Snared Rabbit Hole (unbaited)", ["Baited Snared Rabbit Hole"]],
+  ["Snared Rabbit Family Hole (unbaited)", ["Baited Snared Rabbit Family Hole"]],
+  ["Snared Rabbit (alive)", ["Dead Rabbit", "Cooked Rabbit"]],
+  ["Snared Family Rabbit (alive)", ["Snared Rabbit (dead at family hole)", "Cooked Rabbit"]],
 ]);
 function animalTitles(key: string, words: string): string[] | undefined {
   const q = key.replace(/^what can i do /, "process ").replace(/\b(?:dead|shot|wild|grizzly|canada) /g, "")
@@ -2146,7 +2167,13 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       const food = plant == null ? undefined : harvestTitle(c.gd, plant);
       L.push("It is found in the wild." + (other.length ? ` Also grown (${other.join(", ")}).` : "") +
         (food ? ` See also ${food}.` : ""));
+    } else if (title === "Shot Turkey (no feathers)") {
+      L.push("The arrow and all the feathers have been removed from this dead turkey.");
     } else L.push("You do not know how it is made.");
+    if (canSuggest && huntReferences.has(title)) {
+      const links = verifiedTitles(c.gd, huntReferences.get(title)!, 3);
+      if (links.length) L.push(`See also ${links.join(", ")}.`);
+    }
     if (c.traceDecayInfo && selected) {
       const times = recipeLifetimes(c, r.goals, recipe, steps);
       if (times) L.push(times);
