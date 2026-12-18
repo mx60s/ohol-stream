@@ -338,7 +338,7 @@ export const CRY_EVERY_OTHER = 5;
  * The lines about hungry babies due with this message (docs/trace-format.md "A hungry baby"), and the sounds they
  * replace. A woman is told when her own baby under 3 becomes hungry, wherever she is, and again every CRY_EVERY_MOTHER
  * rounds while it stays hungry within hearing; any other adult within hearing gets a shorter line every CRY_EVERY_OTHER
- * rounds. A sound a hungry baby makes (a word, a face) is heard as that crying, at once, and is not quoted. When her
+ * rounds. Any sound still triggers the alert. In full speech mode, words beyond a bare cry are quoted too. When her
  * estimate of time before her baby gets hungry on the ground runs out she is told once. Nothing is marked here: the caller
  * keeps `cry` and `ground` once the message is answered.
  */
@@ -386,8 +386,8 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
       continue;
     }
     if (!mine && myAge < 14) continue;
-    // what it said and the faces it made are the crying
-    for (const h of said) out.heard.add(h);
+    // Suppress the cry already represented by the alert. Full sentences still reach meanwhileText.
+    for (const h of said) if (!FULL_SPEECH || isHungryBabyCry(h.text)) out.heard.add(h);
     for (const e of faces) out.seen.add(e);
     const last = out.cry[key];
     const sound = hears && said.length + faces.length > 0;
@@ -1666,7 +1666,9 @@ indexTopic("flat stone|large flat stone", "Flat Rock");
 indexTopic("hot rock|hot stone|heated flat rock|hot flat stone|cooking stone|heated rock|frying pan|skillet|griddle|pan", "Hot Flat Rock");
 indexTopic("wooden skewer|roasting stick|cooking skewer", "Skewer");
 indexTopic("loaf|loaf of bread|baking bread", "Baked Bread");
-indexTopic("flour|ground wheat|wheat flour|grind wheat|flour bowl", "Bowl of Flour");
+indexTopic("wheat bread|bread from wheat|bread with wheat|wheat to bread|make bread out of wheat|bread out of wheat|bread from flour", "Bowl of Flour", "Baked Bread", "Slice of Bread");
+indexTopic("wild wheat|harvesting wild wheat", "Ripe Wheat", "Harvested Wheat", "Wheat Seed Head");
+indexTopic("flour|ground wheat|wheat flour|grind wheat|grinding wheat|mill wheat|milling wheat|wheat to flour|flour from wheat|flour bowl", "Bowl of Flour");
 indexTopic("dough|bread dough|leavened dough|wheat dough", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
 indexTopic("pie|pies|baking|bake pie|meat pie", "Cooked Berry Pie", "Cooked Rabbit Pie", "Cooked Carrot Pie");
 indexTopic("berry pie|gooseberry pie|fruit pie|bake berry pie", "Cooked Berry Pie", "Raw Berry Pie");
@@ -1696,9 +1698,15 @@ const gameProducts = new Map<string, { products: string[]; removal?: string }>([
   ["turkey", { products: ["Plucked Turkey", "Cooked Turkey", "Turkey Slice on Plate"], removal: "Shot Turkey (arrow removed)" }],
 ]);
 
-// Index entries on the first answer only. Do not add steps to the retained
-// page or volunteer moves when an animal, trap or carcass comes into view.
-const huntReferences = new Map<string, string[]>([
+// Cross-references appear in the explicit lookup answer. They are separate
+// from the retained page and never get added to sightings or receipts.
+const bookReferences = new Map<string, string[]>([
+  ["Ripe Wheat", ["Harvested Wheat", "Bowl of Flour", "Baked Bread"]],
+  ["Wheat Seed Head", ["Dry Planted Wheat"]],
+  ["Wheat Sheaf", ["Threshed Wheat", "Bowl of Flour"]],
+  ["Threshed Wheat", ["Bowl of Wheat", "Bowl of Flour"]],
+  ["Bowl of Flour", ["Bowl of Dough", "Baked Bread"]],
+  ["Baked Bread", ["Slice of Bread"]],
   ["Turkey", ["Shot Turkey (arrow embedded)", "Plucked Turkey", "Cooked Turkey"]],
   ["Shot Turkey (arrow embedded)", ["Shot Turkey (arrow removed)", "Plucked Turkey"]],
   ["Shot Turkey (arrow removed)", ["Plucked Turkey", "Cooked Turkey"]],
@@ -2170,8 +2178,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     } else if (title === "Shot Turkey (no feathers)") {
       L.push("The arrow and all the feathers have been removed from this dead turkey.");
     } else L.push("You do not know how it is made.");
-    if (canSuggest && huntReferences.has(title)) {
-      const links = verifiedTitles(c.gd, huntReferences.get(title)!, 3);
+    if (canSuggest && bookReferences.has(title)) {
+      const links = verifiedTitles(c.gd, bookReferences.get(title)!, 3);
       if (links.length) L.push(`See also ${links.join(", ")}.`);
     }
     if (c.traceDecayInfo && selected) {

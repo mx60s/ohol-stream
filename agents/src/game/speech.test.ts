@@ -132,4 +132,40 @@ test("a fresh full-speech game matches the prompt, decoder, commands, receipt, h
   assert.equal(mem.learned.filter(m => m.key === "coordinates").length, 1);
   assert.ok(!mem.learned.some(m => m.key === "numbers"));
   assert.doesNotMatch(JSON.stringify(mem), /Numbers cannot|length grows/);
+  await checkInfantSpeech(gd);
 });
+
+// Pass real PS messages through the world and salience hooks. Assert what
+// the listener's model actually receives, including a cry in the same turn.
+async function checkInfantSpeech(gd: GameData) {
+  const message = "MAMA BRING 2 BERRIES 10 TILES NORTH.";
+  for (const [mine, food] of [[true, 1], [false, 1], [true, 4]] as const) {
+    const r = traceRig({
+      gd, players: [
+        { id: 1, age: 30, held: 0, x: 0, y: 0, female: true },
+        { id: 2, age: 0.1, held: 0, x: 1, y: 0, female: true, motherId: mine ? 1 : 3 },
+      ],
+      hooks: { foodOf: (id: number) => id === 2 ? { food, cap: 4 } : null },
+      decisions: [call("look"), call("look")],
+    });
+    const w = r.game.world;
+    for (const text of ["F", message]) {
+      w.handle({ type: "PS", says: [{ id: 2, isCurse: false, text }] });
+      r.A.heardLine(w, w.heard.at(-1));
+    }
+    assert.equal(r.A.pending.some((s: { addressed?: boolean }) => s.addressed), mine);
+    assert.equal(r.A.pending.some((s: { urgent: boolean }) => s.urgent), mine && food === 1);
+    await r.until(() => r.calls.length >= 2);
+    const heard = r.world(0).split("\n").find(line => line.startsWith("Meanwhile:"))!;
+    assert.equal(heard.split(`said "${message}"`).length, 2, "the words appear exactly once");
+    if (food === 1) {
+      assert.match(heard, /crying with hunger/);
+      assert.doesNotMatch(heard, /"F"/);
+      assert.equal(heard.includes("Pick her up to feed her."), mine);
+    } else {
+      assert.match(heard, /said "F".*She is not hungry/);
+      assert.doesNotMatch(heard, /crying with hunger/);
+    }
+    assert.ok(!r.world(1).includes(message), "the next update does not repeat the quote");
+  }
+}

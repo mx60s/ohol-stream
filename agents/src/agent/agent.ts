@@ -1074,7 +1074,8 @@ export class Agent implements TurnAgent<TurnPlan> {
         this.mem.heard(`${who}${h.speakerId != null ? (h.read ? " read aloud" : " said") : ""}: ${pv.quotedSpeech(h)}`);
       }
       // TRACE_FORMAT: a food cry from a baby whose food is known and who is fed is only speech: no event, nothing urgent
-      const fedCry = !!this.cfg.traceFormat && !!sp0 && world.currentAge(sp0) < 3 && babyHungry(this.viewCtx(world), sp0) === false;
+      const fedCry = !!this.cfg.traceFormat && !!sp0 && world.currentAge(sp0) < 3 &&
+        (!FULL_SPEECH || isHungryBabyCry(h.text)) && babyHungry(this.viewCtx(world), sp0) === false;
       if (!fedCry) this.noteSalient(speechEvent(world, h, Date.now(), this.refIn(world), !!this.cfg.resultHints));
       this.noteSalient(fightNoticeEvent(world, h));
     }

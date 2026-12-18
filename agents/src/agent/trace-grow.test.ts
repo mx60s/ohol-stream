@@ -117,3 +117,26 @@ test("people, notes, places and existing pages survive a topic search", async ()
   }
   assert.deepEqual(selected, ["Growing Squash Plant", "Wild Carrot", "Wild Carrot (plant)"]);
 });
+
+test("wheat lookups distinguish seed, harvest and food without opening a suggested recipe", () => {
+  const c = context();
+  const wheat = suggest("wheat", c);
+  assert.match(wheat, /Also grown \(Dry Planted Wheat, Wet Planted Wheat\)/);
+  assert.match(wheat, /See also Harvested Wheat, Bowl of Flour, Baked Bread\./);
+  assert.match(suggest("wild wheat", c), /Ripe Wheat, Harvested Wheat, Wheat Seed Head/);
+  for (const query of ["bread from wheat", "wheat bread", "how do I make bread from wheat?"])
+    assert.match(suggest(query, c), /Bowl of Flour, Baked Bread, Slice of Bread/);
+  for (const query of ["flour from wheat", "milling wheat", "grind wheat"])
+    assert.match(suggest(query, c), /Bowl of Flour/);
+  for (const title of ["Bowl of Flour", "Baked Bread", "Slice of Bread"]) exact(title);
+  const selected: string[] = [];
+  const seed = recallTopic("Wheat Seed Head", c, 21, (title, lines) => {
+    selected.push(title);
+    assert.ok(lines.every(line => !line.includes("See also")));
+    return false;
+  });
+  assert.deepEqual(selected, ["Wheat Seed Head"]);
+  assert.match(seed, /See also Dry Planted Wheat\./);
+  assert.doesNotMatch(seed, /Bread|Flour/);
+  assert.doesNotMatch(suggest("where is wheat", c), /See also|Baked Bread/);
+});
