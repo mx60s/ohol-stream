@@ -162,25 +162,25 @@ diff --git a/server/server.cpp b/server/server.cpp
  int main( int inNumArgs, const char **inArgs ) {
      // use the serverSettings folder if it's available
      setUseServerSettings();
-@@ -21588,6 +21724,14 @@
-     int numAllowed = strlen( allowedSayChars );
+@@ -21589,6 +21725,9 @@
      for( int i=0; i<numAllowed; i++ ) {
          allowedSayCharMap[ (int)( allowedSayChars[i] ) ] = true;
-+        }
-+
-+    const char mtsFullSpeech =
-+        SettingsManager::getIntSetting( "mtsFullSpeech", 0 ) == 1;
-+    if( mtsFullSpeech ) {
-+        for( int i='0'; i<='9'; i++ ) {
-+            allowedSayCharMap[i] = true;
-+            }
          }
++
++    const char mtsEnableFullSpeech =
++        SettingsManager::getIntSetting( "mtsFullSpeech", 0 ) == 1;
      
  
-@@ -26373,6 +26517,9 @@
+     nextID = 
+@@ -26373,6 +26512,14 @@
                      else if( m.type == SAY && m.saidText != NULL &&
                               mtsMaySay( nextPlayer->lastSayTimeSeconds ) ) {
  
++                        // The fifth birthday unlocks full speech. Check
++                        // once so the cap, digits and masking stay in sync.
++                        double sayAge = computeAge( nextPlayer );
++                        char mtsFullSpeech =
++                            mtsEnableFullSpeech && sayAge >= 5.0;
 +                        char speechOnly = mtsFullSpeech &&
 +                            mtsMaskCoordinates( m.saidText );
 +
@@ -194,11 +194,23 @@ diff --git a/server/server.cpp b/server/server.cpp
 -                        unsigned int sayLimit = getSayLimit( nextPlayer );
 +                        // Match the agent's 200 character SAY field.
 +                        unsigned int sayLimit = mtsFullSpeech ?
-+                            200 : getSayLimit( nextPlayer );
++                            200 : getSayLimit( sayAge );
                          
                          char speechTruncated = strlen( m.saidText ) > sayLimit;
                          if( speechTruncated ) {
-@@ -26459,6 +26608,9 @@
+@@ -26422,8 +26571,9 @@
+                         
+                         // replace not-allowed characters with spaces
+                         for( int c=0; c<len; c++ ) {
+-                            if( ! allowedSayCharMap[ 
+-                                    (int)( m.saidText[c] ) ] ) {
++                            unsigned char ch = m.saidText[c];
++                            if( ! allowedSayCharMap[ ch ] &&
++                                !( mtsFullSpeech && ch >= '0' && ch <= '9' ) ) {
+                                 
+                                 m.saidText[c] = ' ';
+                                 }
+@@ -26459,6 +26609,9 @@
                          m.saidText = cleanedString;
                          
                          
@@ -208,7 +220,7 @@ diff --git a/server/server.cpp b/server/server.cpp
                          char somePropertyGivingSay = false;
                          char givingMessageSent = false;
                          
-@@ -27006,7 +27158,8 @@
+@@ -27006,7 +27159,8 @@
                                      }
                                  }
                              else {
@@ -218,7 +230,7 @@ diff --git a/server/server.cpp b/server/server.cpp
                                  if( name != NULL && name[0] != '\0' &&
                                      ! isEveNamingBlocked( nextPlayer ) &&
                                      ! mtsEveNamingRefused( nextPlayer, name ) ) {
-@@ -27674,7 +27827,8 @@
+@@ -27674,7 +27828,8 @@
                                  getLiveObject( - nextPlayer->holdingID );
                              
                              if( babyO != NULL && ! babyO->isEve && babyO->name == NULL ) {
@@ -228,7 +240,7 @@ diff --git a/server/server.cpp b/server/server.cpp
  
                                  if( name != NULL && strcmp( name, "" ) != 0 ) {
                                      nameBaby( nextPlayer, babyO, name,
-@@ -27688,7 +27842,8 @@
+@@ -27688,7 +27843,8 @@
                          else {
                              // not holding anyone
                          
@@ -238,7 +250,7 @@ diff --git a/server/server.cpp b/server/server.cpp
                                  
                              if( name != NULL && strcmp( name, "" ) != 0 ) {
                                  // still, check if we're naming a nearby,
-@@ -27746,12 +27901,15 @@
+@@ -27746,12 +27902,15 @@
                                      }
                                  }
  
@@ -258,7 +270,7 @@ diff --git a/server/server.cpp b/server/server.cpp
                                  getObject( 
                                      nextPlayer->holdingID )->writable &&
                                  // and no metadata already on it
-@@ -27848,7 +28006,7 @@
+@@ -27848,7 +28007,7 @@
                          char *cleanSay = trimWhitespace( m.saidText );
                          
                          if( strcmp( cleanSay, "" ) != 0 ) {

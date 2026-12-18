@@ -8,8 +8,7 @@ import { repeatedWorkView } from "./repeated-work.ts";
 import { parentText } from "./recipe-memory.ts";
 import { cleanText } from "../safety.ts";
 import { cleanGoal, EMOTES, REMEMBER_CHARS, type Action } from "./reply.ts";
-import { FULL_SPEECH } from "../config.ts";
-import { FULL_SPEECH_RULE, FULL_SPEECH_LIMIT } from "../game/speech.ts";
+import { fullSpeechAt, FULL_SPEECH_AGE, FULL_SPEECH_RULE, FULL_SPEECH_LIMIT } from "../game/speech.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
 import type { ChatMessage, LlmResult } from "./llm.ts";
 import { emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
@@ -113,7 +112,7 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     { person: str }, ["person"]));
   if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up a child under 5 with empty hands. Use a name, a flower or "my baby" for your own baby in view. A woman aged 14 to 40 automatically nurses any hungry baby she picks up. Each pickup costs her 1 food, even if the baby refuses. The child’s food stops draining in her arms.', { person: str }, ["person"]));
   out.push(
-    tool("say", `Say these words aloud. People within ${SPEECH_RADIUS_TILES} tiles hear you.${FULL_SPEECH ? " " + FULL_SPEECH_RULE : ""}`, { text: str }, ["text"]),
+    tool("say", `Say these words aloud. People within ${SPEECH_RADIUS_TILES} tiles hear you.${fullSpeechAt(o.age) ? " " + FULL_SPEECH_RULE : ""}`, { text: str }, ["text"]),
     tool("emote", `Show a face or gesture to people near you: ${Object.keys(EMOTES).join(", ")}.`, { name: str }, ["name"]),
     tool("wait", "Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer.", { turns: int }, ["turns"]),
   );
@@ -123,7 +122,9 @@ export function traceTools(o: ToolOptions): ToolDef[] {
 
 /** age-based menu changes, independent of whether the player is currently carried */
 export function toolStage(age: number): number {
-  return age < 3 ? 0 : age < 10 ? 3 : 10;
+  if (age < 3) return 0;
+  if (age < 10) return fullSpeechAt(age) ? FULL_SPEECH_AGE : 3;
+  return 10;
 }
 
 // --- the request: how one well-formed call is guaranteed (docs/trace-format.md "Talking to the model")

@@ -14,7 +14,7 @@ import { turnClock, turnsText, type TurnClock } from "./turns.ts";
 import { ISSUE_FIELD } from "./tester.ts";
 import { EMOTES } from "./reply.ts";
 import { requiresThinkingGoal } from "./thinkturn.ts";
-import { FULL_SPEECH_RULE } from "../game/speech.ts";
+import { SPEECH_BY_AGE } from "../game/speech.ts";
 import { FULL_SPEECH, OBS_LEGACY } from "../config.ts";
 
 /** the prompt additions of the human-parity work; off with OBS_LEGACY=1 (config.ts) */
@@ -374,7 +374,7 @@ Heat and cold make your food run out faster. If your food runs out, you starve.
 
 Each turn you see your food, warmth and age, what you hold and wear, the people and things near you, and what you hear. You hold one thing at a time. With empty hands you can pick up small things, and you can put down what you hold. Using what you hold on something can change one or both: this is how things are combined and made. Food you hold can be eaten; clothing you hold can be worn. Some things (trees, bushes, big rocks, deposits, piles) are fixed in place and can't be carried. You walk next to a target automatically.
 
-You can say whatever you want; people within ${SPEECH_RADIUS_TILES} tiles of you hear it. ${FULL_SPEECH ? FULL_SPEECH_RULE : "Numbers can't be spoken: they are removed. When giving directions to an area, name areas or describe landmarks instead."}${archived ? "" : ` ${familyLanguageRule(o)}`} Some phrases also have specific consequences, whenever they are said:`;
+You can say whatever you want; people within ${SPEECH_RADIUS_TILES} tiles of you hear it. ${FULL_SPEECH ? SPEECH_BY_AGE : "Numbers can't be spoken: they are removed. When giving directions to an area, name areas or describe landmarks instead."}${archived ? "" : ` ${familyLanguageRule(o)}`} Some phrases also have specific consequences, whenever they are said:`;
   return `You are a person in a world.${o.personality ? ` You are ${o.personality}.` : ""} Everyone else is an independent mind like you. ${basics}
 - ${naming}
 - "I FOLLOW YOU": the nearest person becomes your leader. ${o.followLanguage ? FOLLOW_LANGUAGE_RULE + " " : ""}"ORDER, <words>": your followers get it as an order when they come within 10 tiles of you or of someone above them who has it.${o.promptFacts ? " Only people who follow you get orders." : ""}
@@ -442,7 +442,7 @@ CAMP PRIORITIES (in order)
 6. Clay bowls (Stone on Clay, fired) for water; then a berry farm (a picked domestic bush needs a Bowl of Soil, then water, to fruit again).
 
 OTHER FACTS
-- Speech carries only nearby${FULL_SPEECH ? ". " + FULL_SPEECH_RULE : "; babies can say 1-2 letters, children a word, adults a sentence."}
+- Speech carries only nearby${FULL_SPEECH ? ". " + SPEECH_BY_AGE : "; babies can say 1-2 letters, children a word, adults a sentence."}
 - ${familyLanguageRule(o)}
 - ${founderNamingRule(o)} Founders always name themselves. A mother can name the baby she holds by saying "YOU ARE <FIRST>". Babies inherit their mother's surname. The game numbers repeated first names automatically.
 - Everyone wears a unique flower in their hair that others can see.

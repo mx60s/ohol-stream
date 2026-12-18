@@ -8,8 +8,8 @@ import type { ObjStack } from "../protocol/types.ts";
 import { TILE_JUST_CHANGED_MS, type FoodSighting, type Player, type TriedNothing, type World } from "./world.ts";
 import { withArticle, type GameData } from "./gameData.ts";
 import { COMMANDS, EMOTES } from "../agent/reply.ts";
-import { fullSpeech, FULL_SPEECH_LIMIT } from "./speech.ts";
-import { FULL_SPEECH, OBS_LEGACY } from "../config.ts";
+import { fullSpeech, fullSpeechAt, FULL_SPEECH_LIMIT } from "./speech.ts";
+import { OBS_LEGACY } from "../config.ts";
 import { REFUSE_FOOD_EMOTE, fedSecondsLeft, notePickup, nurses } from "../agent/babycare.ts";
 import { turnsTextWall } from "../agent/turns.ts";
 
@@ -1324,7 +1324,8 @@ export class Body {
   }
 
   say(text: string): string {
-    if (FULL_SPEECH) {
+    const s = this.world.self;
+    if (s && fullSpeechAt(this.world.currentAge(s))) {
       const { wire, coordinates, cut, said } = fullSpeech(text);
       if (coordinates && !/[A-Z0-9]/.test(said)) return "said nothing (only coordinates)";
       if (!said) return "said nothing";
@@ -1341,7 +1342,6 @@ export class Body {
     const clean = upper.replace(/[0-9]/g, "").replace(/\s+/g, " ").trim();
     const lostNumbers = clean !== upper;
     if (!clean) return lostNumbers ? "said nothing (numbers can't be spoken)" : "said nothing";
-    const s = this.world.self;
     const limit = s ? sayLimit(this.world.currentAge(s)) : 10;
     this.send(`SAY 0 0 ${clean}`);
     const wrote = OBS_LEGACY ? "" : this.writtenNote(clean.slice(0, limit));
@@ -1370,7 +1370,7 @@ export class Body {
     const s = this.world.self;
     const o = s && s.held.id > 0 ? this.gd.get(s.held.id) : undefined;
     if (!s || !o?.writable) return "";
-    if (said.length > WRITING_MAX) return FULL_SPEECH ? `; too long to write (at most ${WRITING_MAX} characters)` : "";
+    if (said.length > WRITING_MAX) return fullSpeechAt(this.world.currentAge(s)) ? `; too long to write (at most ${WRITING_MAX} characters)` : "";
     let text = said;
     let where = "";
     if (/\+map/.test(o.name)) {
@@ -1459,7 +1459,7 @@ function ring(x: number, y: number, r: number): Pos[] {
  * and 16, then 66 plus one per two years.
  */
 export function sayLimit(age: number): number {
-  if (FULL_SPEECH) return FULL_SPEECH_LIMIT;
+  if (fullSpeechAt(age)) return FULL_SPEECH_LIMIT;
   const floorAge = Math.floor(age);
   const adultBase = 50;
   if (floorAge >= 16) return 16 + Math.trunc((floorAge - 16) / 2) + adultBase;

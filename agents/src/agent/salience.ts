@@ -5,7 +5,6 @@
 
 import type { World, Player, Heard } from "../game/world.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
-import { FULL_SPEECH } from "../config.ts";
 import { ANIMAL_JUMP_TILES } from "../game/body.ts";
 
 /** Only a confirmed give has a recipient. Report where it landed, since
@@ -172,7 +171,6 @@ export function othersWoundEvents(w: World, gd: GameData, seen: Map<number, numb
 }
 
 export function isHungryBabyCry(text: string): boolean {
-  if (FULL_SPEECH) return /^F+[.!?]*$/i.test(text.trim());
   return /^F+\b/i.test(text.trim()) && text.trim().length <= 3;
 }
 
@@ -217,7 +215,7 @@ export function speechEvent(w: World, h: Heard, now = Date.now(), ref: PersonRef
   // family: our own child or mother (or whoever carries us) speaking is meant for us as far as waiting goes; the reason
   // stays "spoke nearby" so the text is unchanged
   const family = mine || me.ancestors[0] === h.speakerId || w.carrierOf(me)?.id === h.speakerId;
-  if (d <= HEAR_RADIUS && (!spBaby || FULL_SPEECH)) return { reason: `${ref(h.speakerId)} spoke nearby`, urgent: false, t: now, ...(family ? { addressed: true } : {}) };
+  if (d <= HEAR_RADIUS && !spBaby) return { reason: `${ref(h.speakerId)} spoke nearby`, urgent: false, t: now, ...(family ? { addressed: true } : {}) };
   return null;
 }
 

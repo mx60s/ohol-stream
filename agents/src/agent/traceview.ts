@@ -13,7 +13,7 @@ import { sexWord, type PeopleView } from "./people.ts";
 import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses } from "./babycare.ts";
 import { givenNotice, isHungryBabyCry } from "./salience.ts";
 import { gameSecondsFor, turnsFor, turnsTextWall, type TurnClock } from "./turns.ts";
-import { FULL_SPEECH_RULE } from "../game/speech.ts";
+import { fullSpeechAt, FULL_SPEECH_AGE, FULL_SPEECH_LIMIT, FULL_SPEECH_RULE } from "../game/speech.ts";
 import { FULL_SPEECH, MAX_PEOPLE, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
 import { SPEECH_RADIUS_TILES } from "./prompt.ts";
 import type { Action } from "./reply.ts";
@@ -338,7 +338,7 @@ export const CRY_EVERY_OTHER = 5;
  * The lines about hungry babies due with this message (docs/trace-format.md "A hungry baby"), and the sounds they
  * replace. A woman is told when her own baby under 3 becomes hungry, wherever she is, and again every CRY_EVERY_MOTHER
  * rounds while it stays hungry within hearing; any other adult within hearing gets a shorter line every CRY_EVERY_OTHER
- * rounds. Any sound still triggers the alert. In full speech mode, words beyond a bare cry are quoted too. When her
+ * rounds. A sound a hungry baby makes (a word, a face) is heard as that crying, at once, and is not quoted. When her
  * estimate of time before her baby gets hungry on the ground runs out she is told once. Nothing is marked here: the caller
  * keeps `cry` and `ground` once the message is answered.
  */
@@ -386,8 +386,8 @@ export function babyLines(c: ViewCtx, told: BabyTold, i: { heard: readonly Heard
       continue;
     }
     if (!mine && myAge < 14) continue;
-    // Suppress the cry already represented by the alert. Full sentences still reach meanwhileText.
-    for (const h of said) if (!FULL_SPEECH || isHungryBabyCry(h.text)) out.heard.add(h);
+    // what it said and the faces it made are the crying
+    for (const h of said) out.heard.add(h);
     for (const e of faces) out.seen.add(e);
     const last = out.cry[key];
     const sound = hears && said.length + faces.length > 0;
@@ -1310,7 +1310,8 @@ export const NOTICE = {
   /** a founder whose family has no name yet (founder surnames not assigned) */
   founderNoSurname: `You are the first of your family. Name yourself and your family by saying "I AM" and two words: your first name, then a family name.`,
   birthday: (age: number, female: boolean) =>
-    age === 1 ? "You are now 1. You can wriggle out of someone's arms."
+    age === FULL_SPEECH_AGE && FULL_SPEECH ? `You are now ${FULL_SPEECH_AGE}. You can say up to ${FULL_SPEECH_LIMIT} characters. Numbers are allowed, but map coordinates are removed.`
+    : age === 1 ? "You are now 1. You can wriggle out of someone's arms."
       : age === 3 ? "You are now 3. You can feed yourself. You will walk slowly until you are 10."
         : age === 10 ? "You are now 10. You walk at full speed, and you can carry a baby."
           : age === 14 && female ? "You are now 14, and can give birth to children."
@@ -1339,9 +1340,9 @@ export const NOTICE = {
   veryHungry: (food: number, cap: number, baby: boolean) => `You are very hungry: ${food} of ${cap}. ${baby ? "Use say with \"F\" so someone feeds you." : "Eat now."}`,
   starving: (food: number, cap: number, baby: boolean) => `You are starving: ${food} of ${cap}. ${baby ? "Use say with \"F\" so someone feeds you." : "Eat now."}`,
   /** speech is cut to a length that grows with age (the game's limit). The result of a cut line says it each time; this is the line kept for recall */
-  speech: (age: number, letters: number) => FULL_SPEECH ? FULL_SPEECH_RULE : `${age < 1 ? "As a newborn" : `At ${Math.floor(age)}`} you can say about ${letters} letters at a time. The length grows as you grow up.`,
+  speech: (age: number, letters: number) => fullSpeechAt(age) ? FULL_SPEECH_RULE : `${age < 1 ? "As a newborn" : `At ${Math.floor(age)}`} you can say about ${letters} letters at a time. The length grows as you grow up.`,
   coordinates: "Map coordinates were left out. Other numbers can be spoken.",
-  numbers: (said: string) => `Numbers cannot be spoken. Your words came out as "${said}". Use landmarks.`,
+  numbers: (said: string) => `Numbers cannot be spoken${FULL_SPEECH ? " before age " + FULL_SPEECH_AGE : ""}. Your words came out as "${said}". Use landmarks.`,
   foreign: (female: boolean | null) => `You could not understand ${female === false ? "his" : female ? "her" : "their"} words. Spending time near ${female === false ? "him" : female ? "her" : "them"} will teach you both.`,
   /**
    * True of this server (server.cpp tryToStartKill / addKillState; settings/youKillPhrases.ini): the phrase starts an
@@ -2264,14 +2265,16 @@ export function readMemory(v: unknown): TraceMemory {
   if (typeof o.births === "number") m.births = o.births;
   if (typeof o.nursing === "string") m.nursing = o.nursing;
   if (typeof o.speech === "number") m.speech = o.speech;
-  // Retire only automatically learned rules from older stock saves. Never rewrite a player's own notes.
-  if (FULL_SPEECH) {
-    m.learned = m.learned.filter(({ key, text }) => key !== "numbers" && (key !== "speech" || text === FULL_SPEECH_RULE));
-    m.told = m.told.filter(key => key !== "numbers");
-    if (m.speech !== sayLimit(0)) m.speech = null;
-  }
+  if (m.age != null && fullSpeechAt(m.age)) retireEarlySpeech(m);
   if (Array.isArray(o.kids)) m.kids = o.kids.filter((x): x is number => typeof x === "number");
   return m;
+}
+
+/** Drop obsolete automatic rules at the fifth birthday, never a player's own notes or past receipts. */
+function retireEarlySpeech(mem: TraceMemory): void {
+  mem.learned = mem.learned.filter(({ key, text }) => key !== "numbers" && (key !== "speech" || text === FULL_SPEECH_RULE));
+  mem.told = mem.told.filter(key => key !== "numbers");
+  if (mem.speech !== FULL_SPEECH_LIMIT) mem.speech = null;
 }
 
 export interface Notice {
@@ -2338,7 +2341,9 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
   const w = c.w, me = w.self!;
   const out: Notice[] = [];
   const told = (k: string) => mem.told.includes(k);
-  const age = Math.floor(w.currentAge(me) + 1e-9);
+  const years = w.currentAge(me);
+  // Do not round a four-year-old into the native five-year speech boundary.
+  const age = !fullSpeechAt(years) && fullSpeechAt(years + 1e-9) ? Math.floor(years) : Math.floor(years + 1e-9);
   const fam = w.familySurname(me);
   const family = fam ? `${fam[0]}${fam.slice(1).toLowerCase()}` : null;
   if (i.newLife && !told("start")) {
@@ -2366,7 +2371,7 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
   if (mem.age != null) {
     for (let y = mem.age + 1; y <= age; y++) {
       if (y === 55 || y === 59 || (y === age && oldAgeNoticeDue)) continue;
-      const special = y === 1 || y === 3 || y === 10 || ((y === 14 || y === 40) && !!me.female);
+      const special = y === 1 || y === 3 || (FULL_SPEECH && y === FULL_SPEECH_AGE) || y === 10 || ((y === 14 || y === 40) && !!me.female);
       out.push({ key: "", text: NOTICE.birthday(y, !!me.female), learn: special ? `age:${y}` : "age" });
     }
   }
@@ -2406,7 +2411,7 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
     }
   }
   // The server assigns a name at age two. Give nearby people a chance after the first birthday.
-  // Preserve the original age threshold for this hint even when babies can speak in full.
+  // Keep the original age threshold for this hint when speech develops at five.
   if (!told("nearbyNaming") && age >= 9 && sayLimit(age) >= "YOU ARE ANA".length) {
     const [x, y] = w.posOf(me);
     const eligible = [...w.players.values()].some(p => {
@@ -2488,6 +2493,7 @@ export function tellNotices(mem: TraceMemory, notices: readonly Notice[]): void 
     if (!n.learn) continue;
     // On milestone birthdays the capability has its own key. Retire the previous plain age as well.
     if (n.learn.startsWith("age:")) mem.learned = mem.learned.filter(l => l.key !== "age");
+    if (FULL_SPEECH && n.learn === `age:${FULL_SPEECH_AGE}`) retireEarlySpeech(mem);
     const i = mem.learned.findIndex((l) => l.key === n.learn);
     if (i >= 0) mem.learned.splice(i, 1);
     mem.learned.push({ key: n.learn, text: n.text });

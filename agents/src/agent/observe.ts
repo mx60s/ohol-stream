@@ -23,7 +23,8 @@ export const BIOMES: Record<number, string> = {
 
 const RESOURCE_RADIUS = 20;
 // radii and listing caps (env settings) and the legacy switch: config.ts
-import { DANGER_RADIUS, FULL_SPEECH, DEATH_STAGGER_S, HINT_RADIUS, MAX_KINDS, MAX_PEOPLE, OBS_LEGACY, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
+import { fullSpeechAt } from "../game/speech.ts";
+import { DANGER_RADIUS, DEATH_STAGGER_S, HINT_RADIUS, MAX_KINDS, MAX_PEOPLE, OBS_LEGACY, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
 /** lines and marks added by the human-parity work; off with OBS_LEGACY=1 (config.ts) */
 const PARITY = !OBS_LEGACY;
 const MAX_HINTS = 8;
@@ -307,7 +308,7 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   const unnamedOwn = [...w.players.values()].find((b) => b.id !== me.id && !b.name && !w.names.get(b.id) && b.ancestors[0] === me.id && (me.held.id === -b.id || dist(w.posOf(me, now), w.posOf(b, now)) <= 3));
   if (unnamedOwn) L.push(`Your baby ${o.personNames ? `(${pv.ref(unnamedOwn.id)}) ` : `#${unnamedOwn.id} `}has no name yet: name her or him now by saying "YOU ARE <FIRST NAME>".`);
   // the official client's speech box stops accepting letters at this length (getSayLimit)
-  if (!FULL_SPEECH && age < 20) L.push(`Speech: at your age you can say at most ${sayLimit(age)} ${o.obsTrims ? "characters" : "letters"}.`);
+  if (age < 20 && !fullSpeechAt(age)) L.push(`Speech: at your age you can say at most ${sayLimit(age)} ${o.obsTrims ? "characters" : "letters"}.`);
   if (w.craving) L.push(`Craving: ${gd.name(w.craving)} (bonus food if eaten).`);
   const under = w.objAt(pos[0], pos[1]);
   if (under.id) L.push(`Under you: ${thingName(w, gd, pv, pos[0], pos[1])}${writingMark(gd, under.id)}.`);

@@ -13,7 +13,7 @@ import type http from "node:http";
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FULL_SPEECH_RULE } from "./game/speech.ts";
+import { SPEECH_BY_AGE } from "./game/speech.ts";
 import { config, FULL_SPEECH, MAX_KINDS, MAX_PEOPLE, OBS_LEGACY, PEOPLE_RADIUS, VIEW_RADIUS, type Config } from "./config.ts";
 import { actionList, decisionQuestion, systemPromptFor, thinkPromptOptions } from "./agent/prompt.ts";
 import { parseExclusiveReply, checkExclusiveAction, parseReply, parseForget, parseRemember, checkActions, validActionTypes, type Action } from "./agent/reply.ts";
@@ -88,7 +88,7 @@ export function replyFields(keptMax: number, exclusive = false): { name: string;
   return [
     { name: "thought", meaning: "one short sentence; shown back to it next turn as its previous thought (max 400 chars)" },
     { name: "goal", meaning: "optional: what the agent is working on now; kept and shown every turn with its age until it changes (max 200 chars)" },
-    { name: "say", meaning: FULL_SPEECH ? `Optional speech before the action. ${FULL_SPEECH_RULE} A baby naming line ('YOU ARE X') waits for a pick_up_baby in the same reply.` : "optional; spoken aloud now, before the action; digits are removed; a baby naming line ('YOU ARE X') waits for a pick_up_baby in the same reply (max 200 chars, cut further by age)" },
+    { name: "say", meaning: FULL_SPEECH ? `Optional speech before the action. ${SPEECH_BY_AGE} A baby naming line ('YOU ARE X') waits for a pick_up_baby in the same reply.` : "optional; spoken aloud now, before the action; digits are removed; a baby naming line ('YOU ARE X') waits for a pick_up_baby in the same reply (max 200 chars, cut further by age)" },
     { name: "remember", meaning: `optional: anything the agent wants to remember, for any reason; kept verbatim with when it was made and listed every turn under THINGS YOU CHOSE TO REMEMBER, numbered, oldest first (up to ${keptMax} entries, the oldest dropped when full; an exact duplicate is not added; max ${REMEMBER_CHARS} chars). A name stated for one stranger in view ("the woman with the red rose is LIRA") becomes the agent's own name for them` },
     { name: "forget", meaning: "optional: the number of a memory as listed (or its exact text) to let go; done before a remember in the same reply" },
     { name: "action", meaning: "one action object (see the table)" },
@@ -151,7 +151,7 @@ export function actionCatalogue(cfg: SpecActions): AgentSpecAction[] {
 
 /** Letters a person can say at a few ages (body.ts sayLimit, ported from the client's getSayLimit). */
 export function sayLimits(): { age: number; letters: number }[] {
-  return [0, 1, 2, 3, 5, 8, 10, 12, 14, 16, 20, 40, 60].map((age) => ({ age, letters: sayLimit(age) }));
+  return [0, 1, 2, 3, ...(FULL_SPEECH ? [4] : []), 5, 8, 10, 12, 14, 16, 20, 40, 60].map((age) => ({ age, letters: sayLimit(age) }));
 }
 
 export function specSettings(cfg: Config, env: NodeJS.ProcessEnv = process.env): AgentSpecSettings {

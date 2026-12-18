@@ -6,7 +6,8 @@ import { parseMessage } from "../protocol/messages.ts";
 import { World, GraveBook, EMOTE_WORDS, homesickNotice, type FoodSighting, type Heard, type Player, type SeenEvent, type TriedNothing } from "../game/world.ts";
 import { Body, foodAtSighting, rememberedFoodHint, sayLimit } from "../game/body.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
-import { FULL_SPEECH, OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
+import { fullSpeechAt } from "../game/speech.ts";
+import { OBS_LEGACY, PEOPLE_RADIUS, type Config } from "../config.ts";
 import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses, trackBabyCare } from "./babycare.ts";
 import type { EventLog } from "../events.ts";
 import type { AgentView } from "../api-types.ts";
@@ -1074,8 +1075,7 @@ export class Agent implements TurnAgent<TurnPlan> {
         this.mem.heard(`${who}${h.speakerId != null ? (h.read ? " read aloud" : " said") : ""}: ${pv.quotedSpeech(h)}`);
       }
       // TRACE_FORMAT: a food cry from a baby whose food is known and who is fed is only speech: no event, nothing urgent
-      const fedCry = !!this.cfg.traceFormat && !!sp0 && world.currentAge(sp0) < 3 &&
-        (!FULL_SPEECH || isHungryBabyCry(h.text)) && babyHungry(this.viewCtx(world), sp0) === false;
+      const fedCry = !!this.cfg.traceFormat && !!sp0 && world.currentAge(sp0) < 3 && babyHungry(this.viewCtx(world), sp0) === false;
       if (!fedCry) this.noteSalient(speechEvent(world, h, Date.now(), this.refIn(world), !!this.cfg.resultHints));
       this.noteSalient(fightNoticeEvent(world, h));
     }
@@ -2038,12 +2038,16 @@ export class Agent implements TurnAgent<TurnPlan> {
       ? tr.results.findIndex(text => text === TRACE_PENDING_LOOK || (text.startsWith("You are at (") && text.includes("\nPeople: ") && text.includes("\nClose by: ")))
       : -1;
     const results = look < 0 ? tr.results : tr.results.map((text, i) => i === look ? lookText(c, far) : text);
+    // On the first message after turning five, a pending receipt describes the previous limit.
+    const spokenResults = fullSpeechAt(due.age) && mem.age != null && !fullSpeechAt(mem.age)
+      ? results.map(line => line.replace(/You can say about (\d+) letters at a time at your age\./, "That line was limited to $1 letters."))
+      : results;
     // a line the harness keeps for her recall says so ("You will remember this.")
-    L.push(...keptMarked(results, notices, mem.speech));
+    L.push(...keptMarked(spokenResults, notices, mem.speech));
     // Explain the temporary removal once, without adding a permanent learned fact or goal.
     if (this.cfg.traceRepeatGuard && world.currentAge(me) >= BABY_AGE && waitLimited(tr) &&
         last?.name.toLowerCase() === "wait" && !results.includes(WAIT_NOTICE)) L.push(WAIT_NOTICE);
-    const letters = speechLetters(results);
+    const letters = speechLetters(spokenResults);
     const nv = first || look >= 0 ? { text: null, kinds: kindsInView(c) } : newInView(c, mem.view, mem.kinds);
     if (nv.text) L.push(nv.text);
     const babies = babyLines(c, mem, { heard, seen, round: this.round() });
@@ -2886,7 +2890,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const one = this.cfg.actionList === false;
     const checked = checkActions(reply, this.cfg.craftMacro, one ? 1 : this.cfg.actionListMax ?? 4, canThink, one, !!this.cfg.personNames);
     // "YOU ARE X" + pick_up_baby: spoken once the baby is in our arms (naming.ts)
-    const sayAfter = say && !("error" in checked) ? namingSayAfterStep(say, checked.steps, (this.world?.self?.held.id ?? 0) < 0) : -1;
+    const sayAfter = say && !("error" in checked) ? namingSayAfterStep(say, checked.steps, (this.world?.self?.held.id ?? 0) < 0, this.hasFullSpeech()) : -1;
     this.spokeThisTurn = false;
     if (say && sayAfter < 0) {
       const said = await this.speakSpaced(say);
@@ -3833,7 +3837,8 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (turns && /^said "/.test(said)) this.lastSayGameS = turns.gameTime?.() ?? turns.now() / (1000 * this.clock.timeScale);
     const words = me ? /^said "([^"]*)"/.exec(said)?.[1] ?? null : null;
     // The server treats the entire line as speech if it masked any coordinates.
-    const masked = FULL_SPEECH && said.includes("(coordinates were left out)");
+    const full = this.hasFullSpeech();
+    const masked = full && said.includes("(coordinates were left out)");
     let kind = words && !masked ? phraseKind(words) : null;
     // "I AM ..." / "I'M ..." names only someone without a name yet (an Eve naming herself); otherwise it is just talk
     if (kind === "self-naming" && (me?.name ?? this.world!.names.get(me?.id ?? -1))) kind = null;
@@ -3842,7 +3847,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     let out = said;
     if (me && words && kind) out += await this.phraseOutcome(kind, words, me.id, { leaderBefore, exBefore, orderSeq, heardBefore });
     // a founder without a first name whose line began with I AM: the naming form, or a try at it. Ordinary speech is not
-    if (me && words && !masked && unnamedBefore && !(FULL_SPEECH && /^I AM \d/.test(words)) && /^I AM(?![A-Z'])/.test(own?.words ?? words)) {
+    if (me && words && !masked && unnamedBefore && !(full && /^I AM \d/.test(words)) && /^I AM(?![A-Z'])/.test(own?.words ?? words)) {
       // the game's answer (her name) decides. Without RESULT_HINTS nothing has waited for it yet
       if (kind && !this.cfg.resultHints && pendingFounder()) await this.body!.waitForReply(FOLLOW_WAIT_MS, () => !pendingFounder(), 50);
       // still no first name: she is told so (runSteps adds the line)
@@ -3974,16 +3979,22 @@ export class Agent implements TurnAgent<TurnPlan> {
   /** this reply's top-level "say" was spoken (a say-only reply records "spoke", not "did nothing") */
   private spokeThisTurn = false;
 
+  private hasFullSpeech(): boolean {
+    const w = this.world;
+    return !!w?.self && fullSpeechAt(w.currentAge(w.self));
+  }
+
   /** Say something, after the naming rules (naming.ts): a refused family name isn't sent; a repeated baby name gets a numeral. */
   private speak(text: string): string {
-    const r = reviewSpeech(text, this.namingContext());
+    const full = this.hasFullSpeech();
+    const r = reviewSpeech(text, this.namingContext(), full);
     if (!r.ok) return r.reason;
     // Her own words as the game would have shown them, for the result.
-    this.saidOwn = r.founderForm ? { sent: r.say, words: FULL_SPEECH ? normalizeSpeech(text) : text.toUpperCase().replace(/[^\x20\x21\x24-\x2A\x2C-\x7E]/g, " ").replace(/[0-9]/g, "").replace(/\s+/g, " ").trim() } : null;
+    this.saidOwn = r.founderForm ? { sent: r.say, words: full ? normalizeSpeech(text, full) : text.toUpperCase().replace(/[^\x20\x21\x24-\x2A\x2C-\x7E]/g, " ").replace(/[0-9]/g, "").replace(/\s+/g, " ").trim() } : null;
     const said = this.body!.say(r.say);
     const w = this.world!, me = w.self!;
     const miss = namingMissNote(r.say, me.held.id < 0, w.posOf(me),
-      [...w.players.values()].filter((p) => p.id !== me.id).map((p) => ({ pos: w.posOf(p), age: w.currentAge(p), named: !!(p.name ?? w.names.get(p.id)), founder: w.founderSurnames.has(p.id) || w.lineage.get(p.id)?.eveId === p.id })));
+      [...w.players.values()].filter((p) => p.id !== me.id).map((p) => ({ pos: w.posOf(p), age: w.currentAge(p), named: !!(p.name ?? w.names.get(p.id)), founder: w.founderSurnames.has(p.id) || w.lineage.get(p.id)?.eveId === p.id })), full);
     const note = [r.note, miss].filter(Boolean).join("; ");
     this.lastSpeakNote = note;
     return note ? `${said}: ${note}` : said;
@@ -4064,12 +4075,13 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (this.cfg.traceFormat && this.trace) {
       const step = this.traceStep;
       this.traceStep = null;
-      const speechKey = FULL_SPEECH ? "coordinates" : "numbers";
+      const full = this.hasFullSpeech();
+      const speechKey = full ? "coordinates" : "numbers";
       const told = this.trace.mem.told.includes(speechKey) || this.traceNotices.some((n) => n.key === speechKey);
       const said = /^said "([^"]*)"/.exec(result);
-      if (FULL_SPEECH && !told && /\(coordinates were left out\)|^said nothing \(only coordinates\)/.test(result))
+      if (full && !told && /\(coordinates were left out\)|^said nothing \(only coordinates\)/.test(result))
         this.traceNotices.push({ key: "coordinates", text: NOTICE.coordinates, learn: "coordinates" });
-      if (!FULL_SPEECH && said && /numbers can't be spoken/.test(result) && !told) this.traceNotices.push({ key: "numbers", text: NOTICE.numbers(said[1]), learn: "numbers" });
+      if (!full && said && /numbers can't be spoken/.test(result) && !told) this.traceNotices.push({ key: "numbers", text: NOTICE.numbers(said[1]), learn: "numbers" });
       // her words were cut to the length the game allows at her age: the result says what was said and the limit, every
       // time; the limit is also kept for recall (one line, replaced as it grows)
       const cutAt = /cut off: (?:at your age you can only say|at most) (\d+) (?:letters|characters)/.exec(result);

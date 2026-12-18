@@ -12,6 +12,8 @@
 // - only women of 14-40 have babies; men never do.
 // So "nobody can carry or feed you any more" is true from 5, not 3; at 3 a child starts to use things itself.
 
+import { fullSpeechAt, FULL_SPEECH_AGE, FULL_SPEECH_RULE } from "../game/speech.ts";
+
 export interface StageStep {
   age: number;
   /** "child" marks the one transition that affects memory, at age three. */
@@ -63,5 +65,6 @@ export function stepsCrossed(from: number, to: number): StageStep[] {
 
 /** the line one step shows to this character (null: none for this sex) */
 export function stageLine(s: StageStep, female: boolean): string | null {
-  return female ? s.female : s.male;
+  const line = female ? s.female : s.male;
+  return line && s.age === FULL_SPEECH_AGE && fullSpeechAt(s.age) ? `${line} ${FULL_SPEECH_RULE}` : line;
 }
