@@ -232,7 +232,7 @@ export class Body {
     return dodge && dodge.length <= plain.length + DANGER_DETOUR ? dodge : plain;
   }
 
-  /** A* over known cells. 8-way, no diagonal corner cutting. `avoid`: tiles treated as blocked (goals excepted). */
+  /** A* over known cells. Eight directions. `avoid`: tiles treated as blocked (goals excepted). */
   private astar(from: Pos, goals: Pos[], maxNodes: number, avoid?: Map<string, unknown>): Pos[] | null {
     if (!goals.length) return null;
     const goalSet = new Set(goals.map((g) => `${g[0]},${g[1]}`));
@@ -261,8 +261,9 @@ export class Body {
         const nx = cur.x + dx, ny = cur.y + dy;
         // server rule: can't walk "down" (y-1) out of a blocking object you stand in
         if (dy === -1 && cur.x === from[0] && cur.y === from[1] && !this.world.walkable(from[0], from[1])) continue;
+        // Like pathFind.cpp and the server's MOVE check, test the landing tile.
+        // A diagonal is legal even when both adjoining cardinal tiles are solid.
         if (!this.world.walkable(nx, ny)) continue;
-        if (dx && dy && (!this.world.walkable(cur.x + dx, cur.y) || !this.world.walkable(cur.x, cur.y + dy))) continue;
         const nk = `${nx},${ny}`;
         if (avoid?.has(nk) && !goalSet.has(nk)) continue;
         const g = cur.g + (dx && dy ? 1.4 : 1);

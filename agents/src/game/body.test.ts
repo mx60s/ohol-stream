@@ -102,6 +102,38 @@ function walked(g: FakeGame): [number, number][] {
   return out;
 }
 
+test("a builder between two walls, an oven and an oven base can leave by an open diagonal", async () => {
+  // West 13, rounds 1096–1162. The original client and server allow a diagonal
+  // step even when both orthogonal neighbors block movement.
+  const g = new FakeGame(gd);
+  g.addPlayer({ id: 1, x: -507, y: 302, age: 33, held: 0, female: true });
+  g.setTile(-508, 302, gd.idByName("Adobe Wall")!);
+  g.setTile(-506, 302, gd.idByName("Marked Pine Wall")!);
+  g.setTile(-507, 303, gd.idByName("Adobe Oven Base")!);
+  g.setTile(-507, 301, gd.idByName("Adobe Oven")!);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  for (const [x, y] of [[-508, 302], [-506, 302], [-507, 303], [-507, 301]]) {
+    assert.equal(g.world.walkable(x, y), false);
+  }
+  for (const [x, y] of [[-506, 303], [-506, 301], [-508, 303], [-508, 301]]) {
+    assert.deepEqual(body.findPath([-507, 302], [[x, y]]), [[x, y]]);
+  }
+  assert.equal(await body.walkTo([[-506, 303]]), "arrived");
+  assert.deepEqual(walked(g), [[-506, 303]]);
+});
+
+test("a blocked landing or a downward step off a blocked start still prevents a diagonal", () => {
+  const g = setup(0, [10, 0]);
+  const wall = gd.idByName("Adobe Wall")!;
+  // The native downward restriction includes both downward diagonals.
+  for (let x = -1; x <= 1; x++) for (let y = 0; y <= 1; y++) g.setTile(x, y, wall);
+  g.start();
+  const body = new Body(g.conn, g.world, gd);
+  assert.equal(body.findPath([0, 0], [[1, 1]]), null);
+  assert.equal(body.findPath([0, 0], [[-1, -1], [0, -1], [1, -1]]), null);
+});
+
 test("pathing goes around a dangerous animal when there is room", async () => {
   const g = setup(0, [99, 99]);
   const BOAR = gd.idByName("Wild Boar")!;
