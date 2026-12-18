@@ -56,6 +56,25 @@ test("grow and plant offer the same verified pages without selecting a noun hit"
   }
 });
 
+test("wild roots cross-reference an edible title only on a plant lookup", () => {
+  const c = context();
+  c.places.Burdock = { id: 804, at: [[4, 3]] };
+  for (const [plant, title] of [["Burdock", "Burdock Root"], ["Seeding Wild Carrot", "Wild Carrot"]]) {
+    const text = suggest(plant, c);
+    assert.ok(text.startsWith(plant + ".\nIt is found in the wild. See also " + title + "."));
+    assert.doesNotMatch(text, /Sharp Stone|Dug |on the ground/);
+    exact(title);
+  }
+  assert.match(suggest("Burdock", c), /Burdock at \(4, 3\)/);
+  for (const q of ["where is Burdock", "food", "Wild Gooseberry Bush", "Wild Bean Plant", "Stone"]) {
+    assert.doesNotMatch(suggest(q, c), /See also/);
+  }
+  assert.doesNotMatch(suggest("Burdock", { ...c, traceRecipeOnly: false }), /See also/);
+  const local = new GameData(), parent = local.transition.bind(local);
+  local.transition = (a, b) => a === 34 && b === 804 ? undefined : parent(a, b);
+  assert.doesNotMatch(suggest("Burdock", { ...c, gd: local }), /See also/);
+});
+
 test("the same wild object can have a verified cultivation route", () => {
   const c = context();
   for (const [q, expected] of [["Ripe Wheat", "Wet Planted Wheat"], ["Milkweed", "Wet Planted Milkweed Seed"], ["Juniper Tree", "Wet Juniper Sapling"]]) {

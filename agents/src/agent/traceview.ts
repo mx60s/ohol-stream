@@ -1926,6 +1926,22 @@ function grownTitles(gd: GameData, goal: number): string[] {
   return [];
 }
 
+// A wild plant may have a different edible title. Cross-reference it when
+// a reusable tool uncovers food that is then picked by hand. Only the
+// explicitly requested plant entry carries this reference.
+function harvestTitle(gd: GameData, plant: number): string | undefined {
+  if (!gd.isPermanent(plant) || handFood(gd, plant)) return;
+  for (const t of gd.usesAsTarget(plant)) {
+    if (t.actor <= 0 || t.newActor !== t.actor || t.newTarget <= 0 ||
+        gd.get(t.actor)?.parent || gd.isPlaceholder(t.actor) || !Number.isFinite(gd.depth(t.actor)) ||
+        gd.transition(t.actor, plant) !== t) continue;
+    const food = handFood(gd, t.newTarget);
+    if (!food) continue;
+    const title = gd.name(food);
+    if (title !== gd.name(plant) && verifiedTitles(gd, [title], 1).length) return title;
+  }
+}
+
 function plantingExamples(gd: GameData, both: boolean): string {
   const choices = nearbyRecipes(gd, "planting", false).slice(0, both ? 2 : 3);
   const parts = choices.length ? [`Planting examples include ${new Intl.ListFormat("en").format(choices)}.`] : [];
@@ -2119,8 +2135,11 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       if (selected) L.push('You will keep this recipe open. Look up another recipe to switch, or recall "clear recipe" to close it.');
     }
     else if (r.goals.some(id => c.gd.depth(id) === 0)) {
-      const other = canSuggest && r.goals.length === 1 ? grownTitles(c.gd, r.goals[0]) : [];
-      L.push("It is found in the wild." + (other.length ? ` Also grown (${other.join(", ")}).` : ""));
+      const plant = canSuggest && r.goals.length === 1 ? r.goals[0] : undefined;
+      const other = plant == null ? [] : grownTitles(c.gd, plant);
+      const food = plant == null ? undefined : harvestTitle(c.gd, plant);
+      L.push("It is found in the wild." + (other.length ? ` Also grown (${other.join(", ")}).` : "") +
+        (food ? ` See also ${food}.` : ""));
     } else L.push("You do not know how it is made.");
     if (c.traceDecayInfo && selected) {
       const times = recipeLifetimes(c, r.goals, recipe, steps);
