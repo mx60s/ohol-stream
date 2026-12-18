@@ -194,11 +194,39 @@ test("ordinary recipes still win, with a real water source in place of an unplay
     assert.equal(agent.kind, "steps");
     assert.equal(client.kind, "steps");
     assert.ok(client.steps.includes("- Clay Bowl on the ground: you get Bowl of Water"));
-    const pond = "- bare hands on Canada Goose Pond with Egg: you get Cold Goose Egg, it becomes Canada Goose Pond";
-    assert.ok(agent.steps.includes(pond));
-    assert.deepEqual({ ...agent, steps: agent.steps.filter(line => line !== pond) },
-      { ...client, steps: client.steps.map(line => line.replace("Clay Bowl on the ground:", "Clay Bowl on Canada Goose Pond:")) });
+    assert.deepEqual(agent, { ...client, steps: client.steps.map(line =>
+      line.replace("Clay Bowl on the ground:", "Clay Bowl on Canada Goose Pond (with or without an egg):")) });
   }
+});
+
+test("do not prepare a pond just to fill a vessel, but keep the prerequisite for hunting the goose", () => {
+  const egg = id("Canada Goose Pond with Egg"), bare = id("Canada Goose Pond");
+  for (const [vessel, target] of [["Clay Bowl", "Bowl of Water"], ["Empty Water Pouch", "Full Water Pouch"]]) {
+    for (const pond of [egg, bare]) assert.equal(gd.transition(id(vessel), pond)?.newActor, id(target));
+    const path = walkBack(gd, [id(target)], "agent");
+    assert.equal(path[0].t, gd.transition(id(vessel), egg));
+    for (const topic of [target, "Wet Planted Wheat"]) {
+      const page = search(gd, topic);
+      assert.equal(page.kind, "steps");
+      assert.ok(page.steps.some(s => s.includes("Canada Goose Pond (with or without an egg)")));
+      assert.ok(page.steps.every(s => !s.includes("Cold Goose Egg")));
+    }
+  }
+  assert.equal(gd.transition(id("Bow and Arrow"), egg), undefined);
+  const hunt = search(gd, "Pond with Dead Goose");
+  assert.equal(hunt.kind, "steps");
+  assert.ok(hunt.steps.includes(stepLine(gd, gd.transition(0, egg)!)));
+  assert.match(hunt.steps.at(-1)!, /Bow and Arrow on Canada Goose Pond:/);
+});
+
+test("the wild ingredient tie-breaker requires a working transition for the held item", (ctx) => {
+  const lookup = gd.transition.bind(gd);
+  const bowl = id("Clay Bowl"), pond = id("Canada Goose Pond with Egg");
+  ctx.mock.method(gd, "transition", (a: number, b: number) => a === bowl && b === pond ? undefined : lookup(a, b));
+  const water = search(gd, "Bowl of Water");
+  assert.equal(water.kind, "steps");
+  assert.ok(water.steps.includes(stepLine(gd, lookup(0, pond)!)));
+  assert.match(water.steps.at(-1)!, /Clay Bowl on Canada Goose Pond: you get Bowl of Water/);
 });
 
 test("a missing middle transition invalidates the entire repeated fill", (ctx) => {

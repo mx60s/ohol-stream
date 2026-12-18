@@ -141,7 +141,17 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
       for (const t of produces.get(o) ?? []) {
         if (used.has(t) || !ordinaryProducer(gd, t, oD, mode)) continue;
         const d = Math.max(t.actor > 0 ? gd.depth(t.actor) : 0, t.target > 0 ? gd.depth(t.target) : 0);
-        if (d < bestD) (bestD = d), (best = t);
+        // The held tool often dominates the depth. In a tie for the same
+        // change in hand, prefer a working wild target over preparing one
+        // first (for example, taking an egg before drawing pond water).
+        if (d < bestD || (mode === "agent" && d === bestD && best &&
+            best.target > 0 && gd.depth(best.target) > 0 && t.target > 0 && gd.depth(t.target) === 0 &&
+            t.actor > 0 && t.actor === best.actor && t.newActor === o && best.newActor === o && o !== t.actor &&
+            !gd.isPlaceholder(t.target) && !gd.isPlaceholder(t.actor) && !gd.isPlaceholder(o) &&
+            gd.transition(t.actor, t.target) === t)) {
+          bestD = d;
+          best = t;
+        }
       }
       // Always prefer an ordinary recipe. A missing dependency can itself be
       // a full container, even if the requested product has a normal recipe.
@@ -253,7 +263,7 @@ export function search(gd: GameData, words: string, mode: SearchMode = "agent"):
     if (fill && t !== fill.at(-1)) continue;
     const line = fill ? fillLine(gd, fill) : mode === "agent" && eatingByproduct(gd, t)
       ? `- Eating ${gd.name(t.actor)} leaves ${gd.name(t.newActor)} in your hand`
-      : stepLine(gd, t);
+      : stepLine(gd, t, mode);
     if (fill && !lines.has(line)) fillLines.push(lines.size);
     lines.add(line);
   }
@@ -314,14 +324,19 @@ export function searchSection(r: SearchResult | null | undefined): { title: stri
 }
 
 /** "- Sharp Stone on Straight Branch: it becomes Long Straight Shaft" */
-export function stepLine(gd: GameData, t: Transition): string {
+export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent"): string {
   const n = (id: number) => displayName(gd, id);
   if (t.actor === -1) {
     return t.newTarget > 0 ? `- ${n(t.target)} turns into ${n(t.newTarget)} by itself` : `- ${n(t.target)} disappears by itself`;
   }
   const who = t.actor === 0 ? "bare hands" : n(t.actor);
   const same = t.actor > 0 && t.target > 0 && n(t.actor) === n(t.target);
-  const where = t.target > 0 ? (same ? `another ${n(t.target)}` : n(t.target)) : "the ground";
+  let where = t.target > 0 ? (same ? `another ${n(t.target)}` : n(t.target)) : "the ground";
+  if (mode === "agent" && where === "Canada Goose Pond with Egg" && t.actor > 0 && t.newActor > 0) {
+    const plain = gd.idByName("Canada Goose Pond");
+    if (plain != null && gd.transition(t.actor, plain)?.newActor === t.newActor)
+      where = "Canada Goose Pond (with or without an egg)";
+  }
   const out: string[] = [];
   if (t.newActor > 0 && (t.actor <= 0 || gd.base(t.newActor) !== gd.base(t.actor))) out.push(`you get ${n(t.newActor)}`);
   else if (t.actor > 0 && t.newActor === 0 && !same) out.push(`the ${n(t.actor)} is used up`);
