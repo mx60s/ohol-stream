@@ -33,6 +33,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ChatMessage, LlmResult } from "./llm.ts";
 import { cleanText } from "../safety.ts";
+import { loopMemoryMatch } from "./kept.ts";
 
 /** the notes' headings, in order; a heading with no lines under it is dropped */
 export const NOTE_HEADINGS = ["What worked", "What didn't work", "What you learned", "Major life events", "Novel situations"];
@@ -388,6 +389,34 @@ export class YearMemory {
     this.writer = null;
   }
 
+  /** Start fresh scratch notes for the same life. Never let an in-flight
+   * summary or its queued retries put the repeated task back into memory. */
+  setAsideLoop(items: string[]): void {
+    this.cancelPending();
+    this.entries = [];
+    this.queue = [];
+    this.decisions = 0;
+    this.lastAt = null;
+    this.yearFrom = null;
+    const matches = loopMemoryMatch(items);
+    this.asked = this.asked.filter(r => !matches(r.text));
+    this.memory = this.memory.filter(line => !matches(line))
+      .filter((line, i, all) => !headingOf(line) || (i + 1 < all.length && !headingOf(all[i + 1])));
+    const removed = new Set(this.years.filter(y => matches(y.text)));
+    // A block can paraphrase the lost year without naming both objects.
+    // Until the normal block writer catches up, use the last remaining
+    // line verbatim, exactly as on restore with year lines but no blocks.
+    this.blocks = this.blocks.flatMap(block => {
+      const members = this.blockMembers(block);
+      if (!matches(block.text) && !members.some(y => removed.has(y))) return [block];
+      const last = members.filter(y => !removed.has(y)).at(-1);
+      return last ? [{ from: block.from, to: last.to, text: last.text, years: 1 }] : [];
+    });
+    this.years = this.years.filter(y => !removed.has(y));
+    this.resumeBlocks();
+    this.saveYears();
+  }
+
   /**
    * A new life: no memory, no entries, no remember items, no year lines; an in-flight summary is
    * discarded when it lands. With a player id (years mode) the empty list is saved for that life.
@@ -425,15 +454,21 @@ export class YearMemory {
       this.years = this.years.slice(-YEAR_LINES_KEPT);
       if (this.blockLen) {
         for (const b of Array.isArray(d.blocks) ? d.blocks : []) if (typeof b?.text === "string" && b.text && Number.isFinite(b.from) && Number.isFinite(b.to)) this.blocks.push({ from: b.from, to: b.to, text: b.text, years: Number.isFinite(b.years) ? b.years : 1 });
-        // year lines saved without blocks (the setting came on in this life): group them now
-        if (!this.blocks.length) for (const y of this.years) this.foldYear(y, false);
-        // a block behind its year lines (the process stopped before its line was written) is written again
-        for (const b of this.blocks) if (b.to > BLOCK_START_AGE && this.blockMembers(b).length > b.years) this.blockQueue.push({ block: b, tries: 0 });
+        this.resumeBlocks();
       }
       return true;
     } catch {
       return false;
     }
+  }
+
+  private resumeBlocks() {
+    this.blockQueue = [];
+    if (!this.blockLen) return;
+    // Year lines saved without blocks (the setting came on in this life): group them now.
+    if (!this.blocks.length) for (const y of this.years) this.foldYear(y, false);
+    // A block behind its year lines is written again.
+    for (const b of this.blocks) if (b.to > BLOCK_START_AGE && this.blockMembers(b).length > b.years) this.blockQueue.push({ block: b, tries: 0 });
   }
 
   private saveYears() {

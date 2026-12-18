@@ -48,6 +48,8 @@ import { recentPlaces, withSightings } from "./recent-places.ts";
 import { traceCraftingPanel } from "./trace-crafting.ts";
 import { briefHistory, recordBriefMemory, sameWorkPeriod } from "./brief-memory.ts";
 import { traceStall } from "./trace-stall.ts";
+import { repeatedWorkLoop } from "./repeated-work.ts";
+import { loopRecap, nearbyActivity, planRecovery, recordRecovery, type LoopRecord } from "./loop-recovery.ts";
 import {
   GO_MAX_TILES, TRACE_CALL_REMINDER, TRACE_NO_THOUGHT, TRACE_REPEAT_NOTICE, TRACE_NOT_NAMED, THINK_AFTER_THINK, WAIT_NOTICE,
   traceCallKey, toolStage, saidAgain, sayKey, thoughtJustNow, fitWindow, requestChars, TokenGauge, callText, commitTurn,
@@ -312,7 +314,8 @@ interface ThinkJob {
   /** recorded and released (kept, interrupted, dropped, ...) */
   ended: boolean;
   /** THINK_NUDGE=1: started on a decision that showed the nudge, or not */
-  trigger?: "nudge" | "voluntary" | "repeat" | "goal";
+  trigger?: "nudge" | "voluntary" | "repeat" | "goal" | "recovery";
+  recovery?: LoopRecord;
   /** trigger "repeat" for a short cycle of different steps rather than one repeated step (cycleOf) */
   repeatCycle?: boolean;
 }
@@ -327,7 +330,7 @@ type CuedFood = FoodSighting & ({ kind: "nearby"; where: string } | { kind: "rem
 
 /** What the model said, parsed (or why it couldn't be). */
 type Decision =
-  | { kind: "reply"; reply: Record<string, any>; obsBuiltAt: number; obsWorldT?: number; consumed?: Salient[]; trimmed?: boolean; cuedWalk?: CuedFood }
+  | { kind: "reply"; reply: Record<string, any>; obsBuiltAt: number; obsWorldT?: number; consumed?: Salient[]; trimmed?: boolean; cuedWalk?: CuedFood; intervention?: () => Promise<void> }
   | { kind: "unparseable"; reason: string; cut: boolean; consumed?: Salient[] };
 
 /** Per-process memory of models that ignore the reasoning cap (see cappedDecision). */
@@ -1098,7 +1101,10 @@ export class Agent implements TurnAgent<TurnPlan> {
       onSelfDied: (reason, age) => {
         // a rolled-back body of a life that already died (endRolledBack): not a death of a life, recorded there
         if (this.endingBody) return this.poke();
-        this.ev("death", `${this.nameOf() ?? this.id} died at age ${age.toFixed(1)} (${reason.replace("reason_", "")})`, { playerId: world.selfId, age, reason });
+        this.ev("death", `${this.nameOf() ?? this.id} died at age ${age.toFixed(1)} (${reason.replace("reason_", "")})`, {
+          playerId: world.selfId, age, reason,
+          ...(reason === "reason_loop_intervention" ? { intervention: "loop", censored: true, ...this.roundField() } : {}),
+        });
         this.poke();
       },
       onHeard: (h) => this.heardLine(world, h),
@@ -1674,7 +1680,7 @@ export class Agent implements TurnAgent<TurnPlan> {
   /** TurnAgent.discard: a decision kept through a hold is dropped unused; what its observation showed is shown again */
   discard(plan: TurnPlan) {
     // TRACE_FORMAT: the call is in the conversation, so its result must say it did not run
-    if (plan.kind === "reply" && this.cfg.traceFormat && this.trace) this.trace.results.push("Nothing happened: play was interrupted before your action ran.");
+    if (plan.kind === "reply" && !plan.intervention && this.cfg.traceFormat && this.trace) this.trace.results.push("Nothing happened: play was interrupted before your action ran.");
     if (plan.kind === "reflex" || !plan.consumed?.length) return;
     this.pending = [...plan.consumed, ...this.pending].slice(-PENDING_MAX);
   }
@@ -2175,6 +2181,16 @@ export class Agent implements TurnAgent<TurnPlan> {
       const baby = world.players.get(Number(id));
       return baby?.ancestors[0] === me.id && world.currentAge(baby) < BABY_AGE;
     });
+    if (this.cfg.traceLoopRecovery && this.thinkOn && !child && !current.hungerCue && !ownCry &&
+        !current.babies.lines.length && !consumed.some(s => s.urgent) && !this.hungryDependent(world, consumed) &&
+        me.held.id === 0 && !world.carrierOf(me) && !this.thinkBlock(this.obsUrgent, true)) {
+      const loop = repeatedWorkLoop(tr, current.text);
+      if (loop) {
+        // This is a controller decision. A model reply can never request a reset or retirement.
+        return { kind: "reply", reply: {}, obsBuiltAt: Date.now(), obsWorldT, consumed,
+          intervention: () => this.interveneInLoop(world, tr, current, consumed, loop) };
+      }
+    }
     const calm = memory && !ownCry && !current.hungerCue;
     const places = calm && !this.cfg.traceRecipeOnly
       ? recentPlaces(this.viewCtx(world), tr.mem, tr.recipe) : "";
@@ -2366,6 +2382,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       return { kind: "unparseable", reason: parsed.reason, cut: res.finishReason === "length" };
     }
     this.traceCommit(current, parsed.call);
+    // Only pickup work plus a brief look or meal can still be a continuation.
+    if (tr.loopRecord && !["use", "go", "drop", "eat", "look"].includes(parsed.call.name)) delete tr.loopRecord;
     // Count valid choices even if executing the action later changes nothing.
     if (this.cfg.traceRepeatGuard && !child && acted && "action" in acted) {
       trackChoice(tr, acted.action.type === "wait");
@@ -2382,6 +2400,58 @@ export class Agent implements TurnAgent<TurnPlan> {
     return { kind: "reply", reply, obsBuiltAt, obsWorldT, consumed, cuedWalk, ...(trimmedFor ? { trimmed: true } : {}) };
   }
 
+  /** Only a completely new run of the same unsuccessful trips can count as a relapse.
+   * A new craft, delivery, conversation, change of route or missing evidence starts over. */
+  private async interveneInLoop(world: World, tr: TraceSaved, current: ReturnType<Agent["traceDraft"]>,
+      consumed: Salient[], loop: NonNullable<ReturnType<typeof repeatedWorkLoop>>) {
+    const me = world.self;
+    const defer = () => { this.pending = [...consumed, ...this.pending].slice(-PENDING_MAX); };
+    if (!me || this.world !== world || this.trace !== tr || !this.alive) return;
+    if (me.held.id !== 0 || world.carrierOf(me) || this.thinkBlock(this.obsUrgent, true) ||
+        this.hungryDependent(world, consumed)) return defer();
+    const now = tr.dropped + tr.turns.length;
+    const at = tr.loopRecord ? tr.loopRecord.at - tr.dropped : -1;
+    const previous = at >= 0 && tr.turns[at]?.name === "think" &&
+      tr.turns.slice(at + 1, tr.turns.length - loop.turns).every(t => ["look", "eat"].includes(t.name))
+      ? tr.loopRecord : undefined;
+    const info = { ...loop, ...this.roundField(), at: now, lifeIndex: this.lifeIndex, playerId: me.id };
+    if (this.cfg.traceLoopRetirement && planRecovery(previous, loop.key, now, loop.turns) === "retire") {
+      // Send in the act window. Only the server's normal death event confirms removal.
+      this.ev("system", "Requested an end to this life after two unsuccessful loop recoveries.",
+        { loopRecovery: { ...info, stage: "requested", previous } });
+      delete tr.loopRecord;
+      this.conn!.send("MTSRETIRE 0 0");
+      return;
+    }
+    const refusal = await this.startThinking(() => {
+      // Called only after receiving a thinking slot. Keep firsthand scene, social
+      // and safety information. Cut the conversation, never the research logs.
+      const c = this.viewCtx(world);
+      const nearby = nearbyActivity(c, this.clock.cycleMs);
+      const recap = loopRecap(loop.items, loop.passes, loop.turns);
+      const snap = [identityText(c), recap, nearby, "Your old plan has been set aside. Decide what matters to you now.", current.text]
+        .filter(Boolean).join("\n\n");
+      this.traceCommit({ ...current, snap }, { name: "think", args: {}, thought: "" });
+      cutWindow(tr, { max: 0, keep: 0, years: "" });
+      this.goal = null;
+      this.goalSetAt = this.lastGoalReminderAt = null;
+      this.history = [];
+      this.pendingTick = null;
+      this.mem.setAsideLoop(loop.items);
+      const removedNotes = this.kept.setAsideLoop(loop.items);
+      delete tr.repeatGuard;
+      delete tr.loopRecord;
+      const recovery = recordRecovery(previous, loop.key, now, loop.turns);
+      this.ev("system", "Condensed repeated pickups and started a thinking turn.",
+        { loopRecovery: { ...info, stage: "started", recap, nearby, removedNotes, attempt: recovery.recoveries } });
+      return recovery;
+    });
+    if (refusal) return defer();
+    this.thinkStartedNow = false; // no ordinary runSteps call consumes this flag
+    const job = this.thinkJob;
+    if (job && !job.ended && job.life === this.lifeSeq) await this.thinkOut(job);
+  }
+
   /** llm.jsonl: where the conversation stands (turns in the window, turns dropped so far, times it was cut) */
   private traceField(): { turns: number; dropped: number; cuts: number; openRecipe?: string } {
     const tr = this.trace;
@@ -2390,6 +2460,7 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** Apply a trace decision: the thought, then the one call (goal and memory calls need no body step). */
   private async applyTrace(d: Decision) {
+    if (d.kind === "reply" && d.intervention) return d.intervention();
     if (d.kind === "unparseable") {
       if (this.cfg.traceRepeatGuard && this.trace) delete this.trace.repeatGuard;
       this.repeatRun = null;
@@ -3117,6 +3188,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       const native = this.traceNative;
       this.traceNative = undefined;
       this.record(stepLabel(desc, i, n), result, true, native);
+      if (action.type === "use" && this.trace?.loopRecord && this.body?.lastUseProducts.length) delete this.trace.loopRecord;
       if (this.cfg.traceRecipeOnly && this.trace && action.type === "use" && this.body) {
         finishTraceRecipe(this.trace, this.body.lastUseProducts);
       }
@@ -3430,7 +3502,7 @@ export class Agent implements TurnAgent<TurnPlan> {
    * and return ""; apply() then keeps the body still through THINK_TURNS act windows (thinkOut), and the reply is
    * applied at the next decide phase (awaitReturn, before anyone's decision).
    */
-  private async startThinking(): Promise<string> {
+  private async startThinking(beginRecovery?: () => LoopRecord): Promise<string> {
     const turns = this.hooks.turns;
     const t = thinkPromptOptions(this.cfg);
     if (!turns || !t) return `unknown action type "think"`;
@@ -3442,7 +3514,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     if (this.cfg.traceFormat && this.trace && thoughtJustNow(this.trace, true)) return THINK_AFTER_THINK;
     // a repeat nudge may be taken inside the ordinary cooldown (its own gap is THINK_NUDGE_REPEAT_GAP)
     const repeat = this.repeatShown;
-    const block = this.thinkBlock(this.obsUrgent, !!repeat);
+    const block = this.thinkBlock(this.obsUrgent, !!repeat || !!beginRecovery);
     if (block) return block.refusal;
     // the life's own model, as its ordinary turns: wait a little for its adapter as a decision does (never another model)
     let route: LifeRoute | null = null;
@@ -3457,8 +3529,11 @@ export class Agent implements TurnAgent<TurnPlan> {
       }
     }
     if (!this.validLifeRoute(route, "think")) return THINK_TEXT.refusedFull;
+    if (beginRecovery && (this.world !== w || w.self?.held.id !== 0 || this.thinkBlock(this.obsUrgent, true)))
+      return THINK_TEXT.refusedFull;
     const slot = this.hooks.thinkGate ? this.hooks.thinkGate.tryAcquire() : { release: () => {} };
     if (!slot) return THINK_TEXT.refusedFull;
+    const recovery = beginRecovery?.();
     this.thinkCooldown.started(this.gameTimeNow());
     // THINK_NUDGE_ON_REPEAT: a think ends the run of repeats and any cycle (counting starts again after it)
     this.repeatRun = null;
@@ -3531,6 +3606,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       abort: new AbortController(), release: slot.release, callStartedAt: now, deadline: now + this.cfg.thinkDeadlineMs,
       promise: Promise.resolve(), done: false, ended: false, partial: "", partialTokens: 0, partialReply: "",
       ...(this.goalNudgeShown ? { trigger: "goal" as const } : this.cfg.thinkNudge || (this.cfg.thinkNudgeOnRepeat ?? 0) > 0 ? { trigger: repeat ? "repeat" as const : this.nudgeShown ? "nudge" as const : "voluntary" as const } : {}),
+      ...(recovery ? { trigger: "recovery" as const, recovery } : {}),
     };
     if (job.trigger === "nudge") this.hooks.thinkGate?.nudge("followed");
     if (job.trigger === "repeat") this.hooks.thinkGate?.nudge("repeatFollowed");
@@ -3738,6 +3814,8 @@ export class Agent implements TurnAgent<TurnPlan> {
 
   /** The thinking turn's records: llm.jsonl kind "think", an action event, the world's counts; frees its slot. */
   private endThinking(job: ThinkJob, outcome: ThinkOutcome, text: string | null, extra: Record<string, unknown>) {
+    if (job.recovery && outcome === "kept" && this.trace && job.life === this.lifeSeq && this.world?.selfId === job.playerId)
+      this.trace.loopRecord = job.recovery;
     // A partial reply can contribute a thought, but it didn't answer the look.
     if (job.far?.length && job.life === this.lifeSeq && this.world?.selfId === job.playerId && this.trace &&
         (outcome === "kept" || (outcome === "interrupted-kept" && extra.replyBack))) {
@@ -3759,6 +3837,7 @@ export class Agent implements TurnAgent<TurnPlan> {
       callMs: (res ? res.latencyMs : Date.now() - job.callStartedAt), observation: job.observation,
       ...(job.thinkWindow ? { thinkWindow: job.thinkWindow } : {}),
       ...(job.trigger ? { trigger: job.trigger, nudgeGroup: this.nudgeLife?.assignment.group ?? null } : {}),
+      ...(job.recovery ? { loopRecovery: job.recovery } : {}),
       ...(job.repeatCycle ? { repeatCycle: true } : {}),
       ...(res ? { reply: res.text, ...llmLogFields(res, this.log.dir ?? null), finishReason: res.finishReason } : this.sideCallTags("think", job.route)),
       ...(!res && job.partial && !this.cfg.llmVisibleSideReplies && this.cfg.llmCaptureReasoning !== false ? {

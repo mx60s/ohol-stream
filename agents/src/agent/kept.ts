@@ -121,6 +121,25 @@ export function keepChildhoodFact(text: string): boolean {
   return !INFANT_NOTE_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
+/** Match the exact item names from a confirmed pickup route. A fact about
+ * just one object can still be useful, even when it is the only object in
+ * the route. Drop it only with evidence of repetition or an instruction. */
+export function loopMemoryMatch(items: readonly string[]): (text: string) => boolean {
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const names = [...new Set(items.map(norm).filter(Boolean))].map(name =>
+    new RegExp("(?:^|[^\\p{L}\\p{N}_])" + name.replace(/[.*+?^$()|[\]\\]/g, "\\$&") + "(?:$|[^\\p{L}\\p{N}_])", "u"));
+  const repeat = /\b(?:again|repeat(?:s|ed|edly|ing)?|over and over|back and forth|loop(?:ed|ing)?|kept (?:trying|picking|dropping))\b/;
+  const returned = /\bpick(?:ed|ing)? up(?: .{1,70})? (?:and|then) (?:put(?:ting)?|drop(?:ped|ping)?)\b/;
+  const plan = /\b(?:next step\b|next[:,]|need to |must |should |plan to |i will |i['’]ll |keep (?:trying|picking|dropping)\b)/;
+  const imperative = /(?:^|[:,] )(?:(?:next|then) )?(?:pick up|put down|drop|fetch|get|bring|use|try|take|return to)\b/;
+  return text => {
+    const line = norm(text);
+    if (names.length > 1 && names.every(pattern => pattern.test(line))) return true;
+    return line.split(/[.!?]\s+/).some(s => names.some(pattern => pattern.test(s)) &&
+      (repeat.test(s) || returned.test(s) || plan.test(s) || imperative.test(s)));
+  };
+}
+
 export class KeptMemory {
   /** the life (player id) these entries belong to */
   playerId: number | null = null;
@@ -147,6 +166,15 @@ export class KeptMemory {
   leaveInfancy(): number {
     const before = this.entries.length;
     this.entries = this.entries.filter((e) => keepChildhoodFact(e.text));
+    if (before !== this.entries.length) this.save();
+    return before - this.entries.length;
+  }
+
+  /** Keep entries verbatim or set them aside in full. The action log is separate. */
+  setAsideLoop(items: string[]): number {
+    const matches = loopMemoryMatch(items);
+    const before = this.entries.length;
+    this.entries = this.entries.filter(e => !matches(e.text));
     if (before !== this.entries.length) this.save();
     return before - this.entries.length;
   }

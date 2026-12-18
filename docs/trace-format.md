@@ -608,7 +608,8 @@ A successful use or a different outcome for that command breaks the match. This 
 does not suppress choices or replace the repeat guard. Leave `TRACE_LOOP_COMPRESSION` off.
 
 **Repeated pickup routes.** In a fresh trace game, `TRACE_REPEATED_WORK=1` summarizes
-repeated trips to pick up items and put them back. The setting defaults to off. It works
+repeated trips to pick up items and put them back. The setting defaults to off unless
+`TRACE_LOOP_RECOVERY=1` is enabled. An explicit 0 disables the display filter. It works
 with either wire format and with `TRACE_HIDE_FAILED_REPEATS=1`. Leave
 `TRACE_LOOP_COMPRESSION` off.
 
@@ -627,6 +628,38 @@ The filter skips urgent requests, young babies, care and thinking turns. It pres
 native call IDs, action menus, saved goals, reader events and the original history.
 `trace.hiddenRepeatedWork` counts the action pairs summarized on that request.
 When the window shrinks, the game recomputes the summary from the surviving turns.
+An automatic walk to pick something up qualifies only when the actual drop is at
+the destination. Unrelated nearby countdowns remain visible. Tolerating those
+timers requires at least three complete passes with known locations.
+
+**Recovery after repeated pickups.** Apply `deploy/study/west-loop-recovery.env` on
+top of the fresh West settings. Build the game server with the loop-retirement
+patch and pass the same environment to the game server and the controller. The
+two features are off in historical profiles and are checked on resume.
+
+`TRACE_LOOP_RECOVERY=1` requires the turn clock, trace format, repeat guard and
+thinking turns. A separate detector checks completed game results through the
+most recent drop. It requires at least four complete passes and at least twelve
+actions. The same items must return to the same locations in the same order.
+Medical, hunger, danger and dependent-care checks take precedence. A changed
+destination, craft, new interaction with those objects or relevant timer breaks
+the match. Each recovery costs a normal thinking turn, even inside its cooldown.
+
+The player's working history starts again with identity, a brief description
+of the repeated task, the current result and recent actions witnessed from
+people still nearby. The game clears the prior goal, sets aside related notes
+and summaries and keeps unrelated facts, relationships and the open recipe.
+The usual thinking request includes the current scene. The model chooses a goal.
+Research logs keep the original actions and record `trigger: "recovery"`.
+
+With `OHOL_SETTING_mtsLoopRetirement=1`, a third full run of the same loop after
+two completed forced reflections ends the life. Evidence from a previous run
+cannot be reused. A gap of up to three looks or meals is allowed. Other activity,
+missing history, or an interrupted or failed recovery resets escalation. The
+controller sends a self-only command in the act window. Players cannot choose
+it as a tool. Count only a confirmed death with `reason_loop_intervention` as an
+experimental removal. The native life log records `loop_intervention`. Separate
+these from starvation in analyses and flag later family and population outcomes.
 
 **A single open recipe.** For a fresh trace game, set `TRACE_CRAFTING_HELP=1` and
 `TRACE_RECIPE_ONLY=1`. The latter defaults to 0 for historical profiles. This mode takes

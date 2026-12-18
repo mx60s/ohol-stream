@@ -81,6 +81,17 @@ test("a resume keeps the ember timer, birth rule, compression and intervention, 
     const problems = (traceLoopCompression: boolean, traceLoopIntervention: string) =>
       resumedSettingsProblems(dir, { traceLoopCompression, traceLoopIntervention }, false).problems;
 
+    for (const key of ["traceRepeatedWork", "traceLoopRecovery", "traceLoopRetirement"]) {
+      assert.ok(RESUME_FIELDS.includes(key));
+      const changes = (v: boolean) => resumedSettingsProblems(dir, { [key]: v }, false).problems;
+      record({});
+      assert.deepEqual(changes(false), []);
+      assert.match(changes(true)[0], new RegExp(key + " false"));
+      record({ [key]: true });
+      assert.deepEqual(changes(true), []);
+      assert.match(changes(false)[0], new RegExp(key + " true"));
+    }
+
     record({});
     const timerProblems = (emberShaftSeconds: number) => resumedSettingsProblems(dir, { emberShaftSeconds }, false).problems;
     assert.deepEqual(timerProblems(10), []);

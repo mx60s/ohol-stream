@@ -5,6 +5,7 @@
 // a window). What the world messages say is in traceview.ts; agent.ts runs the calls with the existing Body.
 
 import { repeatedWorkView } from "./repeated-work.ts";
+import { readLoopRecord, type LoopRecord } from "./loop-recovery.ts";
 import { parentText } from "./recipe-memory.ts";
 import { cleanText } from "../safety.ts";
 import { cleanGoal, EMOTES, REMEMBER_CHARS, type Action } from "./reply.ts";
@@ -592,6 +593,8 @@ export function trackChoice(trace: TraceSaved, wait: boolean): void {
 
 /** Saved with the life so a restart continues the same conversation. */
 export interface TraceSaved {
+  /** Successful forced thinking turns in this episode only, never inherited by a new life. */
+  loopRecord?: LoopRecord;
   /** One flag per recent accepted choice from age three onward. A multi-turn wait counts once. */
   recentWaits?: boolean[];
   v: 1;
@@ -669,7 +672,9 @@ export function readTrace(v: unknown): TraceSaved | null {
         ...(Array.isArray(r.listeners) ? { listeners: r.listeners.filter((id): id is number => typeof id === "number") } : {}),
         ...(Array.isArray(r.heardBy) ? { heardBy: r.heardBy.filter((id): id is string => typeof id === "string") } : {}) }
     : undefined;
+  const loopRecord = readLoopRecord(v.loopRecord, (Number(v.dropped) || 0) + turns.length);
   return { v: 1, opening: v.opening as string | null, turns, dropped: Number(v.dropped) || 0, cuts: Number(v.cuts) || 0, results, mem: readMemory(v.mem), ...g,
+    ...(loopRecord ? { loopRecord } : {}),
     ...(Array.isArray(v.recentWaits) && v.recentWaits.every((x) => typeof x === "boolean")
       ? { recentWaits: v.recentWaits.slice(1 - WAIT_WINDOW) } : {}),
     ...(briefMemory ? { briefMemory } : {}),

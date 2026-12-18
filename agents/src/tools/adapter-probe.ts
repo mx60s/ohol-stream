@@ -143,6 +143,8 @@ export function resumedSettingsProblems(logDir: string, want: Record<string, unk
     if (!("llmSideModel" in got)) got.llmSideModel = "";
     if (!("traceDecayInfo" in got)) got.traceDecayInfo = false;
     if (!("traceHideFailedRepeats" in got)) got.traceHideFailedRepeats = false;
+    for (const key of ["traceRepeatedWork", "traceLoopRecovery", "traceLoopRetirement"])
+      if (!(key in got)) got[key] = false;
     if (!("traceBriefMemory" in got)) got.traceBriefMemory = false;
     if (!("studentLifeRoute" in got)) got.studentLifeRoute = false;
     // Older runs used the model's configured reasoning settings for annual memory lines.

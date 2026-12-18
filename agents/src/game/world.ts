@@ -1635,7 +1635,8 @@ export function deathCause(gd: GameData, reason: string): string | null {
   if (r === "age") return "old age";
   const k = /^killed_(\d+)$/.exec(r);
   if (k) return `killed by ${withArticle(gd.name(Number(k[1])))}`;
-  if (!r || r === "unknown" || r === "disconnected") return null;
+  // Study interventions are recorded on the life, never described to witnesses.
+  if (!r || r === "unknown" || r === "disconnected" || r === "loop_intervention") return null;
   return r.replace(/_/g, " ");
 }
 
