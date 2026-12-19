@@ -4,7 +4,7 @@
 // shape that guarantees one well-formed call, the reply parser, and the conversation itself (append-only, with
 // a window). What the world messages say is in traceview.ts; agent.ts runs the calls with the existing Body.
 
-import { foodMarksEnabled } from "./food-labels.ts";
+import { FOOD_SUFFIX, foodMarksEnabled, unlabelFood } from "./food-labels.ts";
 import { repeatedWorkView } from "./repeated-work.ts";
 import { readLoopRecord, type LoopRecord } from "./loop-recovery.ts";
 import { parentText } from "./recipe-memory.ts";
@@ -48,7 +48,7 @@ const HOME_BASE = "When you find a good place to live, consider making it a home
 export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false, recipeOnly = false, traceCommunity = false): string {
   const system = thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
   const intro = recipeOnly ? system.replace(LOOKUP + " ", "") + "\n\n" + RECIPE_BOOK : system;
-  const foodKey = "In views, hands and the recipe book, * after an item means it is edible as is. Unmarked items may still yield food. Leave * out of names.";
+  const foodKey = "An item labeled (edible) can be eaten as is. Other items may need to be harvested or prepared first.";
   return [intro, foodMarksEnabled() && foodKey, prepareSupplies && PREPARE_SUPPLIES, traceCommunity && COMMUNITY, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
 }
 
@@ -485,8 +485,10 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
   const field = n === "say" ? "text" : n === "recall" ? "topic" :
     n === "give" || n === "use_on_person" || n === "pick_up_baby" ? "person" :
     ["go", "use", "drop", "eat"].includes(n) ? "target" : null;
+  // Strip copied item labels before checking the name length. Preserve speech, notes and person names.
+  const raw = field ? cleanText(a[field], Infinity) : "";
+  const text = field === "target" || field === "topic" ? unlabelFood(raw) : raw;
   if (field) {
-    const text = cleanText(a[field], Infinity);
     const limit = n === "say" ? SAY_INPUT_LIMIT : NAME_LIMIT;
     if (text.length > limit) {
       const units = text.length === Array.from(text).length ? "characters" : "UTF-16 units";
@@ -495,7 +497,7 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
   }
   const out: Action = { type: n };
   const x = num(a.x), y = num(a.y);
-  let target = name60(a.target);
+  let target = name60(field === "target" ? text : a.target);
   const xyIn = /^\(?\s*(-?\d{1,6})\s*,\s*(-?\d{1,6})\s*\)?$/.exec(target);
   if (x !== undefined && y !== undefined) [out.x, out.y] = [x, y];
   else if (xyIn) {
@@ -511,7 +513,7 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
     case "jump":
       return { action: { type: n } };
     case "recall": {
-      const topic = name60(a.topic);
+      const topic = name60(text);
       return { action: { type: "recall", ...(topic ? { what: topic } : {}) } };
     }
     case "remember": {
@@ -641,7 +643,7 @@ export function finishTraceRecipe(t: TraceSaved, products: readonly string[]): v
   const turn = t.turns.at(-1);
   const title = t.recipe?.title;
   if (!title || turn?.name !== "use" || !products.includes(title)) return;
-  const item = t.recipe?.markedFood ? title + "*" : title;
+  const item = t.recipe?.markedFood ? title + FOOD_SUFFIX : title;
   turn.recipe = null;
   delete t.recipe;
   t.results.push(`You made ${item}. The ${title} recipe is closed. Recall ${title} to reopen it.`);
@@ -1050,7 +1052,7 @@ export class TokenGauge {
 }
 
 function openRecipeText(recipe: TraceRecipe): string {
-  return parentText(recipe) + `Your open recipe: ${recipe.title}${recipe.markedFood ? "*" : ""}.\n${recipe.steps.join("\n")}\n\n`;
+  return parentText(recipe) + `Your open recipe: ${recipe.title}${recipe.markedFood ? FOOD_SUFFIX : ""}.\n${recipe.steps.join("\n")}\n\n`;
 }
 
 /** Show just the last deliberately opened page. Only remove a generated block

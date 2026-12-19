@@ -4,9 +4,17 @@ export function foodMarksEnabled(): boolean {
   return process.env.OHOL_FOOD_MARKS === "1";
 }
 
+export const FOOD_SUFFIX = " (edible)";
+
+/** A copied label is presentation only. Keep state qualifiers and any direction after the name. */
+export function unlabelFood(name: string): string {
+  if (!foodMarksEnabled()) return name;
+  return name.replace(/ *\(edible\)(?=$|[\s.,])/gi, "").replace(/\*$/, "").trimEnd();
+}
+
 /** The object itself must be edible. A bush bearing edible fruit is still a bush. */
 export function foodLabel(gd: GameData, id: number, name = gd.name(id)): string {
-  return foodMarksEnabled() && gd.isFood(id) && !name.endsWith("*") ? name + "*" : name;
+  return foodMarksEnabled() && gd.isFood(id) && !name.endsWith(FOOD_SUFFIX) ? name + FOOD_SUFFIX : name;
 }
 
 const titles = new WeakMap<GameData, Set<string>>();
@@ -22,5 +30,5 @@ export function foodTitle(gd: GameData, name: string): string {
     for (const id of gd.objects.keys()) if (!gd.isFood(id)) edible.delete(gd.name(id));
     titles.set(gd, edible);
   }
-  return edible.has(name) ? name + "*" : name;
+  return edible.has(name) ? name + FOOD_SUFFIX : name;
 }

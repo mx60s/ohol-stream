@@ -6,7 +6,7 @@
 import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
 import type { ObjStack } from "../protocol/types.ts";
 import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
-import { foodLabel, foodTitle, foodMarksEnabled } from "./food-labels.ts";
+import { foodLabel, foodTitle, foodMarksEnabled, unlabelFood } from "./food-labels.ts";
 import { foodAtSighting, handFood, sayLimit } from "../game/body.ts";
 import { kitchenNote } from "../game/kitchen-feedback.ts";
 import { plantNote } from "../game/plant-feedback.ts";
@@ -817,7 +817,7 @@ const bare = (name: string) => name.replace(/ containing .*$/, "").replace(/ \(o
 export function namesCuedFood(target: string, name: string, where?: string): boolean {
   const full = normFull(name);
   const plain = normFull(name.replace(/ \((?:\d+\/\d+ left|plant)\)$/i, ""));
-  const query = normFull(target).replace(/(\d+) tiles? /g, "$1 ");
+  const query = normFull(unlabelFood(target)).replace(/(\d+) tiles? /g, "$1 ");
   return [full, plain].some(n => query === n || (!!where && query === `${n} ${normFull(where)}`));
 }
 
@@ -848,6 +848,7 @@ export type ThingChoice =
  * of each is returned so the refusal can list them). Never a guess.
  */
 export function chooseThing(query: string, things: readonly Thing[]): ThingChoice {
+  query = unlabelFood(query);
   const exact = things.filter((t) => nameMatch(query, t.name) === 2);
   if (exact.length) return { kind: "one", thing: exact[0] };
   const part = things.filter((t) => nameMatch(query, t.name) === 1);
@@ -2096,7 +2097,7 @@ function plantingExamples(gd: GameData, both: boolean): string {
 export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe?: (title: string, steps: string[], markedFood?: boolean) => boolean): string {
   const w = c.w, me = w.self!;
   const pos = w.posOf(me);
-  const t = foodMarksEnabled() ? topic.trim().replace(/\*$/, "").trimEnd() : topic.trim();
+  const t = unlabelFood(topic.trim());
   const labels = (names: string[]) => names.map(name => foodTitle(c.gd, name)).join(", ");
   const words = normFull(t).split(" ").filter((x) => x.length > 2);
   const about = (text: string) => {

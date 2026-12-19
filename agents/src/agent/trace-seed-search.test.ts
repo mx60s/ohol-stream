@@ -24,7 +24,7 @@ test("bean and seed aliases list the source, planting stages and edible harvest 
   c.places["Wild Bean Plant"] = { id: gd.idByName("Wild Bean Plant")!, at: [[3, 2]] };
   for (const q of ["bean", "beans", "Bean Seed", "bean seeds"]) {
     const answer = recallTopic(q, c, 21, title => assert.fail("opened " + title));
-    assert.ok(answer.replaceAll("*", "").includes(names.join(", ")), answer);
+    assert.ok(answer.replaceAll(" (edible)", "").includes(names.join(", ")), answer);
     assert.doesNotMatch(answer, /Your open recipe|How it is made| on Deep Tilled Row/);
     if (q === "bean") assert.match(answer, /Wild Bean Plant: .*\(3, 2\)/);
   }
