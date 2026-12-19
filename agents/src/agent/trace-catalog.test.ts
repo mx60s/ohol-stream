@@ -286,3 +286,37 @@ test("only selecting an actual shelter part replaces the open recipe in a runnin
   assert.deepEqual(pages(4), ["Your open recipe: Pine Wall."]);
   assert.deepEqual(pages(5), []);
 });
+
+test("dough shows both fresh and risen options, leaving bread searches and the open book alone", () => {
+  const c = context();
+  const before = { ...c.lookups };
+  const menu = (topic: string) => recallTopic(topic, c, 21, title => assert.fail("opened " + title));
+  for (const q of ["dough", "dough recipe", "how do I make dough?", "wheat dough"]) {
+    const text = menu(q);
+    assert.match(text, /Bowl of Dough, Raw Pie Crust, Bowl of Leavened Dough, Flat Rock with Wheat Dough/);
+    assert.doesNotMatch(text, / on Clay Plate|Your open recipe/);
+  }
+  for (const q of ["fresh dough", "raw dough", "plain dough", "pie dough"])
+    assert.match(menu(q), /Bowl of Dough, Raw Pie Crust/);
+  for (const q of ["bread", "make bread", "bread from wheat", "bread dough", "leavened dough"]) {
+    const text = menu(q);
+    assert.match(text, /Baked Bread|Bowl of Leavened Dough/);
+    assert.doesNotMatch(text, /Pie Crust/);
+  }
+  assert.deepEqual(c.lookups, before);
+  const direct = (topic: string) => {
+    let opened = "";
+    const response = recallTopic(topic, c, 21, (title, steps) => {
+      opened = title;
+      assert.ok(steps.length);
+      assert.doesNotMatch(steps.join("\n"), /See also/);
+      return false;
+    });
+    assert.equal(opened, topic);
+    return response;
+  };
+  assert.match(direct("Bowl of Dough"), /See also Raw Pie Crust, Bowl of Leavened Dough, Flat Rock with Wheat Dough/);
+  assert.match(direct("Raw Pie Crust"), /Bowl of Dough on Clay Plate: it becomes Raw Pie Crust/);
+  for (const q of ["Baked Bread", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough"]) direct(q);
+  assert.doesNotMatch(recallTopic("Bowl of Dough", {...c, traceRecipeOnly: false}, 21), /See also Raw Pie Crust/);
+});

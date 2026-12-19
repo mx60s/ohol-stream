@@ -1741,7 +1741,9 @@ indexTopic("loaf|loaf of bread|baking bread", "Baked Bread");
 indexTopic("wheat bread|bread from wheat|bread with wheat|wheat to bread|make bread out of wheat|bread out of wheat|bread from flour", "Bowl of Flour", "Baked Bread", "Slice of Bread");
 indexTopic("wild wheat|harvesting wild wheat", "Ripe Wheat", "Harvested Wheat", "Wheat Seed Head");
 indexTopic("flour|ground wheat|wheat flour|grind wheat|grinding wheat|mill wheat|milling wheat|wheat to flour|flour from wheat|flour bowl", "Bowl of Flour");
-indexTopic("dough|bread dough|leavened dough|wheat dough", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
+indexTopic("dough|wheat dough", "Bowl of Dough", "Raw Pie Crust", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
+indexTopic("fresh dough|raw dough|plain dough|pie dough", "Bowl of Dough", "Raw Pie Crust");
+indexTopic("bread dough|leavened dough", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
 indexTopic("pie|pies|baking|bake pie|meat pie", "Cooked Berry Pie", "Cooked Rabbit Pie", "Cooked Carrot Pie");
 indexTopic("berry pie|gooseberry pie|fruit pie|bake berry pie", "Cooked Berry Pie", "Raw Berry Pie");
 indexTopic("soup|broth", "Turkey Broth", "Bowl of Turkey Broth");
@@ -1792,6 +1794,7 @@ const bookReferences = new Map<string, string[]>([
   ["Wheat Sheaf", ["Threshed Wheat", "Bowl of Flour"]],
   ["Threshed Wheat", ["Bowl of Wheat", "Bowl of Flour"]],
   ["Bowl of Flour", ["Bowl of Dough", "Baked Bread"]],
+  ["Bowl of Dough", ["Raw Pie Crust", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough"]],
   ["Baked Bread", ["Slice of Bread"]],
   ["Turkey", ["Shot Turkey (arrow embedded)", "Plucked Turkey", "Cooked Turkey"]],
   ["Shot Turkey (arrow embedded)", ["Shot Turkey (arrow removed)", "Plucked Turkey"]],
