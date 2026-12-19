@@ -1,6 +1,7 @@
 import type { GameData, Transition } from "../game/gameData.ts";
 import { stepLine, walkBack, type SearchResult } from "../game/search.ts";
 import type { Since } from "../game/world.ts";
+import { foodLabel } from "./food-labels.ts";
 import { decayTimer, useResult } from "./observe.ts";
 import { realMs } from "./turns.ts";
 import { thingsAround, type Thing, type ViewCtx } from "./traceview.ts";
@@ -101,10 +102,10 @@ export function traceCraftingPanel(c: ViewCtx, recipe?: SearchResult | null, pri
     const leftMs = realMs(gd.transition(-1, id)!.autoDecaySeconds, clock) - Math.max(0, now - since.t);
     timers.push({ base, forRecipe: parts?.has(base) ?? false, leftMs, text: `${where} ${timer}.` });
   }
-  if (held > 0 && !gd.condition(held)) addTimer(held, `${gd.name(held)} in your hands`, w.heldSince);
+  if (held > 0 && !gd.condition(held)) addTimer(held, `${foodLabel(gd, held)} in your hands`, w.heldSince);
   const heldTimer = timers[0];
   for (const t of things) {
-    addTimer(t.id, `${t.name} at (${t.x}, ${t.y})`, w.sinceAt(t.x, t.y));
+    addTimer(t.id, `${t.label ?? t.name} at (${t.x}, ${t.y})`, w.sinceAt(t.x, t.y));
   }
   // Recipe materials have priority, then a held timer. Rank the whole view before
   // truncating so a short-lived item farther away still appears. Stable ties keep nearest first.

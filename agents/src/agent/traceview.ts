@@ -4,11 +4,13 @@
 // character's own World: nothing here knows more than her client was sent.
 
 import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
+import type { ObjStack } from "../protocol/types.ts";
 import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
+import { foodLabel, foodTitle, foodMarksEnabled } from "./food-labels.ts";
 import { foodAtSighting, handFood, sayLimit } from "../game/body.ts";
 import { kitchenNote } from "../game/kitchen-feedback.ts";
 import { plantNote } from "../game/plant-feedback.ts";
-import { repeatsIngredient, stepLine, walkBack, search, type SearchResult } from "../game/search.ts";
+import { repeatsIngredient, renderSteps, stepLine, walkBack, search, type SearchResult } from "../game/search.ts";
 import { BIOMES, conditionLine, thingName, THINKING_MARK, timedDecay } from "./observe.ts";
 import { heatWord, personAge } from "./compact.ts";
 import { sexWord, type PeopleView } from "./people.ts";
@@ -104,7 +106,21 @@ export interface Thing {
   y: number;
   id: number;
   name: string;
+  /** Optional display text. Targeting and sighting keys always use name. */
+  label?: string;
   d: number;
+}
+
+function stackLabel(gd: GameData, stack: ObjStack): string {
+  return gd.describeStack(stack, foodMarksEnabled() ? id => foodLabel(gd, id) : undefined);
+}
+
+function tileLabel(gd: GameData, stack: ObjStack, name: string): string {
+  if (!stack.contained.length) return foodLabel(gd, stack.id, name);
+  // Preserve extra text such as ownership and the identity of someone buried here.
+  const plain = shownName(gd.describeStack(stack));
+  const marked = shownName(stackLabel(gd, stack));
+  return name.startsWith(plain) ? marked + name.slice(plain.length) : name;
 }
 
 /** every thing within `radius` of her, nearest first */
@@ -113,12 +129,19 @@ export function thingsAround(c: ViewCtx, radius = VIEW_RADIUS): Thing[] {
   if (!me) return [];
   const pos = c.w.posOf(me);
   const out: Thing[] = [];
+  const marks = foodMarksEnabled();
   for (let dy = -radius; dy <= radius; dy++)
     for (let dx = -radius; dx <= radius; dx++) {
       const x = pos[0] + dx, y = pos[1] + dy;
       const cell = c.w.cell(x, y);
       if (!cell || !cell.obj.id) continue;
-      out.push({ x, y, id: cell.obj.id, name: shownName(thingName(c.w, c.gd, c.pv, x, y)), d: Math.max(Math.abs(dx), Math.abs(dy)) });
+      const name = shownName(thingName(c.w, c.gd, c.pv, x, y));
+      const t: Thing = { x, y, id: cell.obj.id, name, d: Math.max(Math.abs(dx), Math.abs(dy)) };
+      if (marks) {
+        const label = tileLabel(c.gd, cell.obj, name);
+        if (label !== name) t.label = label;
+      }
+      out.push(t);
     }
   return out.sort((a, b) => a.d - b.d || (a.x - pos[0]) ** 2 + (a.y - pos[1]) ** 2 - ((b.x - pos[0]) ** 2 + (b.y - pos[1]) ** 2));
 }
@@ -196,7 +219,7 @@ export function personText(c: ViewCtx, p: Player): string {
     const k = c.gd.condition(p.held.id);
     if (k?.kind === "wound") bits.push(`wounded (${c.gd.name(p.held.id)})`);
     else if (k?.kind === "sickness") bits.push(`sick (${c.gd.name(p.held.id)})`);
-    else bits.push(`holding ${withArticle(k ? c.gd.name(p.held.id) : c.gd.describeStack(p.held))}`);
+    else bits.push(`holding ${withArticle(k ? c.gd.name(p.held.id) : stackLabel(c.gd, p.held))}`);
   }
   if (p.dying && !c.gd.condition(p.held.id)) bits.push("dying");
   // a baby's food: hungry when its own client says so (or, for her own baby, when her estimate has run out)
@@ -418,6 +441,11 @@ function lower(s: string): string {
   return /^(A|An|The|Your) /.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
 }
 
+function thingGroupText(pos: Pos, { t, n }: { t: Thing; n: number }): string {
+  const name = t.label ?? t.name;
+  return `${n > 1 ? `${n} ${name}, nearest` : name} ${thingWhere(pos, [t.x, t.y])}.`;
+}
+
 /** things grouped by name, nearest of each: "Stone 1 north. 3 Wild Onion, nearest 4 north-east." */
 export function thingsText(pos: Pos, things: readonly Thing[], maxKinds = 60): string {
   const groups = new Map<string, { t: Thing; n: number }>();
@@ -427,7 +455,7 @@ export function thingsText(pos: Pos, things: readonly Thing[], maxKinds = 60): s
     else groups.set(t.name, { t, n: 1 });
   }
   const all = [...groups.values()];
-  const out = all.slice(0, maxKinds).map((g) => (g.n > 1 ? `${g.n} ${g.t.name}, nearest ${thingWhere(pos, [g.t.x, g.t.y])}.` : `${g.t.name} ${thingWhere(pos, [g.t.x, g.t.y])}.`));
+  const out = all.slice(0, maxKinds).map(g => thingGroupText(pos, g));
   if (all.length > maxKinds) out.push(`And ${all.length - maxKinds} more kind${all.length - maxKinds === 1 ? "" : "s"} of thing: look shows them all.`);
   return out.join(" ");
 }
@@ -459,9 +487,9 @@ export function lookText(c: ViewCtx, far?: FarSight[]): string {
   L.push(people.length ? `People: ${people.slice(0, MAX_PEOPLE).map((p) => personText(c, p)).join(" ")}${people.length > MAX_PEOPLE ? ` And ${people.length - MAX_PEOPLE} more.` : ""}` : "People: nobody in view.");
   // the nearest kinds with their place; the kinds beyond them by name only (any of them can be walked to by name)
   const things = thingsAround(c);
-  const kinds = [...new Set(things.map((t) => t.name))];
+  const kinds = [...new Set(things.map((t) => t.label ?? t.name))];
   const near = new Set(kinds.slice(0, LOOK_NEAR_KINDS));
-  L.push(things.length ? `Close by: ${thingsText(pos, things.filter((t) => near.has(t.name)))}` : "Close by: nothing.");
+  L.push(things.length ? `Close by: ${thingsText(pos, things.filter((t) => near.has(t.label ?? t.name)))}` : "Close by: nothing.");
   if (kinds.length > LOOK_NEAR_KINDS) L.push(`Farther off: ${kinds.slice(LOOK_NEAR_KINDS).join(", ")}.`);
   let water: Thing | null = null, fire: Thing | null = null;
   for (const t of thingsAround(c, RESOURCE_RADIUS)) {
@@ -494,7 +522,7 @@ export function handsText(c: ViewCtx): string {
   }
   const k = c.gd.condition(me.held.id);
   if (k) return `taken by ${k.kind === "mark" ? "the" : `a ${k.kind}:`} ${c.gd.name(me.held.id)}`;
-  return c.gd.describeStack(me.held);
+  return stackLabel(c.gd, me.held);
 }
 
 /** Weather is the player’s local heat reading, including the effects of clothing and warmth. */
@@ -569,8 +597,8 @@ export function newInView(c: ViewCtx, before: readonly string[] | null, told: re
   const all = [...groups.values()];
   const out: string[] = people.slice(0, 6).map((p) => personText(c, p));
   // her own things, when she is back in sight of them (not the thing she has just put down beside her)
-  for (const t of own.filter((x) => x.d > 1).slice(0, 3)) out.push(`${t.name} ${thingWhere(pos, [t.x, t.y])}, where you left it.`);
-  for (const g of all.slice(0, maxKinds)) out.push(g.n > 1 ? `${g.n} ${g.t.name}, nearest ${thingWhere(pos, [g.t.x, g.t.y])}.` : `${g.t.name} ${thingWhere(pos, [g.t.x, g.t.y])}.`);
+  for (const t of own.filter((x) => x.d > 1).slice(0, 3)) out.push(`${t.label ?? t.name} ${thingWhere(pos, [t.x, t.y])}, where you left it.`);
+  for (const g of all.slice(0, maxKinds)) out.push(thingGroupText(pos, g));
   const more = all.length - maxKinds;
   if (more > 0) out.push(`And ${more} more kind${more === 1 ? "" : "s"} of thing: look shows them all.`);
   return { text: out.length ? `Now in view: ${out.join(" ")}` : null, kinds: all.slice(0, maxKinds).map((g) => g.t.name) };
@@ -601,7 +629,14 @@ export function heardText(c: ViewCtx, h: Heard): string | null {
 export function seenClause(c: ViewCtx, e: SeenEvent): string {
   const me = c.w.self;
   const pos = me ? c.w.posOf(me) : ([0, 0] as Pos);
-  const line = e.text.replace(/\{(\d+)\}/g, (_m, i: string) => {
+  // These event formats include the complete item name, before substituting player names.
+  let event = e.text;
+  if (foodMarksEnabled() && (e.kind === "ate" || e.kind === "did")) {
+    event = event.replace(/^(\{0\} (?:ate|put down|picked up) an? )(.+?)(?= (?:at|from) \(-?\d+, -?\d+\)$|$)/,
+      (_, prefix, item) => prefix + foodTitle(c.gd, item));
+    event = event.replace(/: it became (.+)$/, (_, item) => ": it became " + foodTitle(c.gd, item));
+  }
+  const line = event.replace(/\{(\d+)\}/g, (_m, i: string) => {
     const p = e.people[Number(i)];
     return p ? shortRef(c, p.id) : "someone";
   });
@@ -672,6 +707,8 @@ function deathAlertText(reason: string): string | null {
 
 /** an alert (the reason of a salient event) as the messages word it: places from where she stands, no shorthand */
 export function alertText(c: ViewCtx, reason: string): string {
+  if (foodMarksEnabled()) reason = reason.replace(/ gave you (an? )(.+?)(?=\. It was set down(?: beside you)? at \(-?\d+, -?\d+\)$)/,
+    (_, article, item) => " gave you " + article + foodTitle(c.gd, item));
   // her baby's food cry, as the event that woke her words it (agent/salience.ts speechEvent)
   const cry = /^(.+?) says "[^"]*"(?: in your arms)? \((?:hungry|you can't nurse|in .*? arms, but)/.exec(reason);
   if (cry) return `${cap(cry[1].replace(/^your baby \((.*)\)$/, "your baby"))} is crying for food.`;
@@ -828,7 +865,7 @@ export function nearbyNames(pos: Pos, things: readonly Thing[], n = 6): string {
   for (const t of things) {
     if (seen.has(t.name)) continue;
     seen.add(t.name);
-    out.push(`${t.name} ${thingWhere(pos, [t.x, t.y])}`);
+    out.push(`${t.label ?? t.name} ${thingWhere(pos, [t.x, t.y])}`);
     if (out.length >= n) break;
   }
   return out.join(", ");
@@ -1001,8 +1038,6 @@ export interface ResultCtx {
 }
 
 const fixCoords = (s: string) => s.replace(/\((-?\d+),(-?\d+)\)/g, "($1, $2)");
-const the = (name: string) => (/^(a|an|the|your|baby) /i.test(name) || /^[A-Z0-9 ]+$/.test(name) ? name : `the ${name}`);
-const a = (name: string) => (/^(a|an|the|your) /i.test(name) || /^[A-Z0-9 ]+$/.test(name) ? name : withArticle(name));
 const sameKind = (x: string, y: string) => x.replace(/ \(.*?\)/g, "") === y.replace(/ \(.*?\)/g, "");
 
 /** a refusal: "Nothing happened: your hands are already empty." */
@@ -1088,6 +1123,10 @@ function kitchenResult(gd: GameData, raw: string): string {
 
 /** what a successful action did, without its subject: "picked up the Stone", or null if the result is not one of the known shapes */
 function deed(raw: string, c: ResultCtx): string | null {
+  // Decorate typed item fields after parsing. Receipt matching and quoted speech stay verbatim.
+  const item = (name: string) => c.recipeData ? foodTitle(c.recipeData, name) : name;
+  const the = (name: string) => /^(a|an|the|your|baby) /i.test(name) || /^[A-Z0-9 ]+$/.test(name) ? name : `the ${item(name)}`;
+  const a = (name: string) => /^(a|an|the|your) /i.test(name) || /^[A-Z0-9 ]+$/.test(name) ? name : withArticle(item(name));
   let m: RegExpExecArray | null;
   const type = c.action?.type;
   const they = c.pronoun ?? "she";
@@ -1186,7 +1225,7 @@ function deed(raw: string, c: ResultCtx): string | null {
     const more = m[2] ? `. ${cap(m[2].replace(/\bit\b/g, they).replace(/\.$/, ""))}` : "";
     return `picked up ${m[1].replace(/^baby /, "")}${more}`;
   }
-  if ((m = /^put ([\s\S]*?) down next to ([\s\S]*?) at \((-?\d+),(-?\d+)\)(; they can pick it up)?$/.exec(raw))) return `put ${m[1]} down beside ${m[2]} at (${m[3]}, ${m[4]})${m[5] ? " for them to pick up" : ""}`;
+  if ((m = /^put ([\s\S]*?) down next to ([\s\S]*?) at \((-?\d+),(-?\d+)\)(; they can pick it up)?$/.exec(raw))) return `put ${item(m[1])} down beside ${m[2]} at (${m[3]}, ${m[4]})${m[5] ? " for them to pick up" : ""}`;
   if ((m = /^gave\/used ([\s\S]*?) on ([\s\S]*?); now holding ([\s\S]*)$/.exec(raw))) return `gave ${the(m[1])} to ${m[2]}${m[3] === "nothing" ? "" : `. You now hold ${a(m[3])}`}`;
   if ((m = /^said "([\s\S]*?)"([\s\S]*)$/.exec(raw))) {
     const again = c.saidAgain ? " again" : "";
@@ -1448,7 +1487,7 @@ function recipeLifetimes(c: ViewCtx, goals: number[], recipe: ReturnType<typeof 
   for (const [name, seconds] of times) {
     if (!seconds) continue;
     const turns = turnsFor(seconds, c.clock);
-    const item = `${name} ${turns < 0.1 ? "<0.1" : Math.round(turns * 10) / 10}`;
+    const item = `${foodTitle(c.gd, name)} ${turns < 0.1 ? "<0.1" : Math.round(turns * 10) / 10}`;
     if (c.traceRecipeOnly) {
       if ([...entries, item].join(", ").length > 240) {
         partial = true;
@@ -1683,6 +1722,7 @@ indexTopic("seed|crop seed|seedling", "Wheat Seed Head", "Carrot Seed Head", "Go
 indexTopic("irrigation|watering|water crops|watering plants|watering can", "Bowl of Water", "Wet Planted Wheat", "Wet Planted Carrots");
 indexTopic("wheat seed|wheat seedhead|seed wheat", "Wheat Seed Head");
 indexTopic("carrot seed|carrot seedhead", "Carrot Seed Head", "Bowl of Carrot Seeds");
+indexTopic("bean|bean seed", "Wild Bean Plant", "Dry Bean Pod", "Dry Planted Beans", "Wet Planted Beans", "Bowl of Green Beans");
 indexTopic("berry seed|goose berry seed", "Gooseberry Seed");
 indexTopic("corn seed|maize seed", "Corn Kernel", "Bowl of Corn Seeds");
 indexTopic("wheat harvest|harvest wheat|harvesting wheat|cut wheat|wheat bundle|wheat sheaves|grain|wheat grain", "Harvested Wheat", "Wheat Sheaf", "Threshed Wheat");
@@ -1745,6 +1785,10 @@ const bookReferences = new Map<string, string[]>([
   ["Raw Potato", ["Baked Potato"]],
   ["Ripe Wheat", ["Harvested Wheat", "Bowl of Flour", "Baked Bread"]],
   ["Wheat Seed Head", ["Dry Planted Wheat"]],
+  ["Carrot Seed Head", ["Dry Planted Carrots"]],
+  ["Dry Bean Pod", ["Dry Planted Beans", "Bowl of Dry Beans", "Bowl of Green Beans"]],
+  ["Teosinte", ["Teosinte Seed Head", "Dry Planted Corn Seed"]],
+  ["Teosinte Seed Head", ["Dry Planted Corn Seed"]],
   ["Wheat Sheaf", ["Threshed Wheat", "Bowl of Flour"]],
   ["Threshed Wheat", ["Bowl of Wheat", "Bowl of Flour"]],
   ["Bowl of Flour", ["Bowl of Dough", "Baked Bread"]],
@@ -1807,6 +1851,9 @@ function wateringTitles(gd: GameData, key: string): string[] {
 
 function subjectTitles(gd: GameData, topic: string, words: string): string[] {
   const key = subjectKey(words.replace(/^how (?:can i|do i|to) /, ""));
+  // These seed names differ from the planted crop. Reuse the crop's catalog search.
+  const sow = /^(?:plant|grow|sow)(?:ing)? (bean seed|teosinte(?: seed(?: head)?)?)$/.exec(key);
+  if (sow) return verifiedTitles(gd, processTitles(gd, sow[1] === "bean seed" ? "plant beans" : "plant corn"), 4);
   if (words === "bows") return verifiedTitles(gd, ["Bow Drill Bow", "Yew Bow", "Bow and Arrow"], 3);
   const lit = /^(?:how (?:can i |do i |to ))?light(?:ing)? (?:an? |the )?(?:adobe )?(kiln|oven)$/.exec(normFull(topic));
   if (lit) return verifiedTitles(gd, lit[1] === "kiln" ? ["Firing Adobe Kiln"] : ["Burning Adobe Oven", "Hot Adobe Oven"], 2);
@@ -1829,7 +1876,7 @@ function subjectTitles(gd: GameData, topic: string, words: string): string[] {
     const title = gd.name(r.goals[0]);
     if (title !== name && (r.goals.length !== 1 || cleanName(gd.get(r.goals[0])!.name) !== name)) return [];
     return r.goals.every(id => gd.name(id) === title && (r.steps.length > 0 || gd.depth(id) === 0)) ? [title] : [];
-  }).slice(0, 4);
+  }).slice(0, key === "bean" || key === "bean seed" ? 5 : 4);
 }
 
 function shelterTopic(words: string): boolean {
@@ -2043,10 +2090,11 @@ function plantingExamples(gd: GameData, both: boolean): string {
  * "food", "warmth"), or a thing (how it is made, by the game's hint search; her notes about it; where she has seen the
  * parts). `age`: her age now, kept with a first look-up. Never a guess: a topic that fits nothing says so.
  */
-export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe?: (title: string, steps: string[]) => boolean): string {
+export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe?: (title: string, steps: string[], markedFood?: boolean) => boolean): string {
   const w = c.w, me = w.self!;
   const pos = w.posOf(me);
-  const t = topic.trim();
+  const t = foodMarksEnabled() ? topic.trim().replace(/\*$/, "").trimEnd() : topic.trim();
+  const labels = (names: string[]) => names.map(name => foodTitle(c.gd, name)).join(", ");
   const words = normFull(t).split(" ").filter((x) => x.length > 2);
   const about = (text: string) => {
     const n = ` ${normFull(text)} `;
@@ -2120,12 +2168,12 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     found.sort((x, y) => comparePlaces(pos, x, y));
     const near = found.slice(0, 6);
     if (c.traceRecipeOnly && kind === "food") {
-      L.push(near.length ? `Past sightings of food you can pick by hand: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : "You know of no remaining food you can pick by hand.");
+      L.push(near.length ? `Past sightings of food you can pick by hand: ${near.map((f) => `${shownName(foodTitle(c.gd, f.name))} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : "You know of no remaining food you can pick by hand.");
       if (!where) {
         const names = verifiedTitles(c.gd, ["Gooseberry", "Wild Onion", "Wild Carrot", "Burdock Root"], 4);
-        if (names.length) L.push(`Food recipes in the book: ${names.join(", ")}.`);
+        if (names.length) L.push(`Food recipes in the book: ${labels(names)}.`);
       }
-    } else L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(f.name)} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
+    } else L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(foodTitle(c.gd, f.name))} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
     if (!fireLocation || where) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
   }
   // a thing
@@ -2168,8 +2216,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
         const terms = catalogTerms(subject).filter(w => !["dry", "wet", "planted"].includes(w));
         const matches = processTitles(c.gd, "plant " + subject).filter(name => terms.some(w => catalogTerms(name).includes(w)));
         const names = verifiedTitles(c.gd, matches, 7);
-        if (names.length) L.push(names.length > 6 ? `Too many things match "${t}". For example: ${names.slice(0, 6).join(", ")}.`
-          : `"${t}" could be: ${names.join(", ")}. Recall one by its full name.`);
+        if (names.length) L.push(names.length > 6 ? `Too many things match "${t}". For example: ${labels(names.slice(0, 6))}.`
+          : `"${t}" could be: ${labels(names)}. Recall one by its full name.`);
       }
     }
   } else if (shelter && !place) {
@@ -2185,43 +2233,48 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       return id != null && c.gd.depth(id) === 0;
     }) ? "titles" : "recipes";
     if (suggestions.length >= (broad ? 2 : 1)) {
-      L.push(`No exact match for "${t}". Related ${label}: ${suggestions.slice(0, 4).join(", ")}${suggestions.length > 4 ? ", and more" : ""}. Recall one by its full name.`);
+      // Indexed subjects have a bounded list of verified titles. Fuzzy matches include one extra to signal truncation.
+      const visible = subjects.length ? suggestions : suggestions.slice(0, 4);
+      L.push(`No exact match for "${t}". Related ${label}: ${labels(visible)}${suggestions.length > visible.length ? ", and more" : ""}. Recall one by its full name.`);
       if (!place) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
     }
   }
   if (r.kind === "none") {
-    if (place) L.push(`${shownName(place.name)}: you have seen one ${placeWhere(pos, place.at)}${place.stale ? " (may be gone)" : ""}.`);
+    if (place) L.push(`${shownName(foodTitle(c.gd, place.name))}: you have seen one ${placeWhere(pos, place.at)}${place.stale ? " (may be gone)" : ""}.`);
     else if (!activity || !L.length) L.push(`You know nothing called "${t}": no person you have met, no kind of place, and no thing.`);
     if (notesPart) L.push(notesPart);
     return L.join("\n");
   }
-  if (r.kind === "tooMany") return [`Too many things are called something like "${t}" (${r.count}). For example: ${r.names.join(", ")}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
+  if (r.kind === "tooMany") return [`Too many things are called something like "${t}" (${r.count}). For example: ${labels(r.names)}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
   if (r.kind === "several") {
     // The normal search matches titles ending in Bow and misses the loaded bow.
     const options = canSuggest && wordsForRecipe === "bow"
       ? [...new Set([...r.names, ...verifiedTitles(c.gd, ["Bow and Arrow"], 1)])] : r.names;
-    return [`"${t}" could be: ${options.join(", ")}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
+    return [`"${t}" could be: ${labels(options)}. Recall one by its full name.`, ...(notesPart ? [notesPart] : [])].join("\n");
   }
   const names = r.kind === "unmakeable" ? r.names : [...new Set(r.goals.map((id) => c.gd.name(id)))];
   const title = names.join(", ");
+  const heading = labels(names);
   const recipe = r.kind === "steps" ? walkBack(c.gd, r.goals, "agent") : [];
   const held = names.some(n => c.held.includes(n));
   const first = c.lookups[normFull(r.query)] ??= Math.floor(age);
   const selected = r.kind === "steps" && keepRecipe && r.steps.length > 0 && names.length === 1 && !garments.length;
-  if (held || !(c.traceRecipeOnly && selected)) L.push(held ? `${title}. You have held one.` : `${title}.`);
+  if (held || !(c.traceRecipeOnly && selected)) L.push(held ? `${heading}. You have held one.` : `${heading}.`);
   if (r.kind === "unmakeable") L.push(c.traceRecipeOnly ? "The book has no complete recipe for this." : "It cannot be made from things found in the wild.");
   else {
     // Only looking up a specific, craftable thing changes the recipe she keeps open.
-    let steps = r.steps;
+    let steps = c.traceRecipeOnly && foodMarksEnabled()
+      ? renderSteps(c.gd, recipe, "agent", (id, name) => foodLabel(c.gd, id, name)).steps
+      : r.steps;
     if (selected && repeatsIngredient(c.gd, recipe))
       steps = ["- Each step is shown once. You may need to repeat steps to replace used-up parts.", ...steps];
     if (selected && c.traceRecipeOnly && recipe.some(({ t }) => t.target === -1 && c.gd.groundUse(t.actor) === t))
       steps = ['- "On the ground" means use on an empty tile. Drop sets down the whole item.', ...steps];
     if (selected) steps = ['- In "A on B", A is what you hold or bare hands. B is the target. "You get" describes your hand. "It becomes" describes the target.', ...steps];
-    const alreadyKept = selected && keepRecipe(title, steps);
+    const alreadyKept = selected && keepRecipe(title, steps, !!c.traceRecipeOnly && title !== heading);
     if (!selected && steps.length > RECALL_STEPS + 2)
       steps = [`- First, ${steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...steps.slice(-RECALL_STEPS)];
-    if (selected && c.traceRecipeOnly) L.push(`Your open recipe: ${title}.\n${steps.join("\n")}`);
+    if (selected && c.traceRecipeOnly) L.push(`Your open recipe: ${heading}.\n${steps.join("\n")}`);
     else if (alreadyKept) L.push(`You are keeping the ${title} recipe open.\n${steps.join("\n")}`);
     else if (steps.length) {
       L.push(`How it is made${first < Math.floor(age) ? ` (you looked this up at ${first})` : ""}:\n${steps.map((l) => (l.startsWith("-") ? l : `- ${l}`)).join("\n")}`);
@@ -2231,8 +2284,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       const plant = canSuggest && r.goals.length === 1 ? r.goals[0] : undefined;
       const other = plant == null ? [] : grownTitles(c.gd, plant);
       const food = plant == null ? undefined : harvestTitle(c.gd, plant);
-      L.push("It is found in the wild." + (other.length ? ` Also grown (${other.join(", ")}).` : "") +
-        (food ? ` See also ${food}.` : ""));
+      L.push("It is found in the wild." + (other.length ? ` Also grown (${labels(other)}).` : "") +
+        (food ? ` See also ${foodTitle(c.gd, food)}.` : ""));
     } else if (title === "Shot Turkey (no feathers)") {
       L.push("The arrow and all the feathers have been removed from this dead turkey.");
     } else L.push("You do not know how it is made.");
@@ -2242,10 +2295,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     }
     if (canSuggest && bookReferences.has(title)) {
       const links = verifiedTitles(c.gd, bookReferences.get(title)!, 3);
-      if (links.length) L.push(`See also ${links.join(", ")}.`);
+      if (links.length) L.push(`See also ${labels(links)}.`);
     }
     if (c.traceDecayInfo && selected) {
-      const times = recipeLifetimes(c, r.goals, recipe, steps);
+      const times = recipeLifetimes(c, r.goals, recipe, r.steps);
       if (times) L.push(times);
     }
   }
@@ -2260,7 +2313,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     const nearest = p && nearestPlace(n, p, pos, c.gameS, c);
     if (!nearest) continue;
     const { at, stale } = nearest;
-    locations.push(`${shownName(nearest.name)} at (${at[0]}, ${at[1]})${stale ? " (may be gone)" : ""}`);
+    locations.push(`${shownName(foodTitle(c.gd, nearest.name))} at (${at[0]}, ${at[1]})${stale ? " (may be gone)" : ""}`);
     if (locations.length >= 10) break;
   }
   if (locations.length) L.push(`Where you have seen ${r.kind === "steps" ? "the parts" : "one"}: ${locations.join(". ")}.`);

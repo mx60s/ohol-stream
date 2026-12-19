@@ -4,6 +4,7 @@
 // shape that guarantees one well-formed call, the reply parser, and the conversation itself (append-only, with
 // a window). What the world messages say is in traceview.ts; agent.ts runs the calls with the existing Body.
 
+import { foodMarksEnabled } from "./food-labels.ts";
 import { repeatedWorkView } from "./repeated-work.ts";
 import { readLoopRecord, type LoopRecord } from "./loop-recovery.ts";
 import { parentText } from "./recipe-memory.ts";
@@ -47,7 +48,8 @@ const HOME_BASE = "When you find a good place to live, consider making it a home
 export function traceSystem(thought: string | undefined, prepareSupplies = false, homeBase = false, timedCrafts = false, recipeOnly = false, traceCommunity = false): string {
   const system = thought === "arg" ? TRACE_SYSTEM_THOUGHT_ARG : thought === "required" ? TRACE_SYSTEM_THOUGHT_REQUIRED : TRACE_SYSTEM;
   const intro = recipeOnly ? system.replace(LOOKUP + " ", "") + "\n\n" + RECIPE_BOOK : system;
-  return [intro, prepareSupplies && PREPARE_SUPPLIES, traceCommunity && COMMUNITY, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
+  const foodKey = "In views, hands and the recipe book, * after an item means it is edible as is. Unmarked items may still yield food. Leave * out of names.";
+  return [intro, foodMarksEnabled() && foodKey, prepareSupplies && PREPARE_SUPPLIES, traceCommunity && COMMUNITY, homeBase && HOME_BASE, timedCrafts && TIMED_CRAFTS].filter(Boolean).join("\n\n");
 }
 
 export interface ToolDef {
@@ -573,6 +575,8 @@ export interface TraceTurn {
 
 export interface TraceRecipe {
   title: string;
+  /** Preserve the displayed page across history cuts while matching the unmarked title. */
+  markedFood?: true;
   steps: string[];
   /** An earlier, actually read lookup, retained across component lookups. */
   parent?: { title: string; steps: string[] };
@@ -637,14 +641,15 @@ export function finishTraceRecipe(t: TraceSaved, products: readonly string[]): v
   const turn = t.turns.at(-1);
   const title = t.recipe?.title;
   if (!title || turn?.name !== "use" || !products.includes(title)) return;
+  const item = t.recipe?.markedFood ? title + "*" : title;
   turn.recipe = null;
   delete t.recipe;
-  t.results.push(`You made ${title}. The ${title} recipe is closed. Recall ${title} to reopen it.`);
+  t.results.push(`You made ${item}. The ${title} recipe is closed. Recall ${title} to reopen it.`);
 }
 
 function isTraceRecipe(r: unknown): r is TraceRecipe {
   const page = (x: unknown): x is TraceRecipe =>
-    isObj(x) && typeof x.title === "string" && !!x.title && Array.isArray(x.steps) && x.steps.length > 0 && x.steps.every(s => typeof s === "string");
+    isObj(x) && (x.markedFood === undefined || x.markedFood === true) && typeof x.title === "string" && !!x.title && Array.isArray(x.steps) && x.steps.length > 0 && x.steps.every(s => typeof s === "string");
   return page(r) && (r.parent === undefined || (page(r.parent) && !("parent" in r.parent) && r.parent.title !== r.title));
 }
 
@@ -1045,7 +1050,7 @@ export class TokenGauge {
 }
 
 function openRecipeText(recipe: TraceRecipe): string {
-  return parentText(recipe) + `Your open recipe: ${recipe.title}.\n${recipe.steps.join("\n")}\n\n`;
+  return parentText(recipe) + `Your open recipe: ${recipe.title}${recipe.markedFood ? "*" : ""}.\n${recipe.steps.join("\n")}\n\n`;
 }
 
 /** Show just the last deliberately opened page. Only remove a generated block

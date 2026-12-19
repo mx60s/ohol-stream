@@ -88,15 +88,15 @@ function fillPath(gd: GameData, goal: number, producers: Transition[]): Transiti
   }
 }
 
-function fillLine(gd: GameData, path: Transition[]): string {
+function fillLine(path: Transition[], name: (id: number) => string): string {
   const first = path[0], last = path[path.length - 1];
-  const item = gd.name(first.actor), target = gd.name(first.target);
+  const item = name(first.actor), target = name(first.target);
   // For a pile the starter is itself an item, not an empty container.
   const start = first.actor === first.target
     ? `Put ${item} on another ${target}`
     : `Add one ${item} to the ${target} (1/${path.length} full)`;
-  const byproduct = first.newActor > 0 ? ` Each addition leaves ${gd.name(first.newActor)} in hand.` : "";
-  return `- ${start}. Add ${path.length - 1} more, one at a time, to make ${gd.name(last.newTarget)}.${byproduct}`;
+  const byproduct = first.newActor > 0 ? ` Each addition leaves ${name(first.newActor)} in hand.` : "";
+  return `- ${start}. Add ${path.length - 1} more, one at a time, to make ${name(last.newTarget)}.${byproduct}`;
 }
 
 type RecipeStep = { t: Transition; makes: number; fill?: Transition[] };
@@ -260,18 +260,23 @@ export function search(gd: GameData, words: string, mode: SearchMode = "agent"):
   const exact = hits.every((id) => cleanName(gd.get(id)!.name).toUpperCase() === query.toUpperCase());
   if (names.length > 1 && !exact) return { kind: "several", query, names };
   if (hits.every((id) => !Number.isFinite(gd.depth(id)))) return { kind: "unmakeable", query, names };
-  const chosen = walkBack(gd, hits, mode);
+  return { kind: "steps", query, goals: hits, ...renderSteps(gd, walkBack(gd, hits, mode), mode) };
+}
+
+/** Apply optional presentation labels to individual objects only after the path is fixed. */
+export function renderSteps(gd: GameData, chosen: RecipeStep[], mode: SearchMode, label?: (id: number, name: string) => string) {
+  const name = (id: number) => label ? label(id, gd.name(id)) : gd.name(id);
   const lines = new Set<string>();
   const fillLines: number[] = [];
   for (const { t, fill } of firstStepFirst(gd, chosen)) {
     if (fill && t !== fill.at(-1)) continue;
-    const line = fill ? fillLine(gd, fill) : mode === "agent" && eatingByproduct(gd, t)
-      ? `- Eating ${gd.name(t.actor)} leaves ${gd.name(t.newActor)} in your hand`
-      : stepLine(gd, t, mode);
+    const line = fill ? fillLine(fill, name) : mode === "agent" && eatingByproduct(gd, t)
+      ? `- Eating ${name(t.actor)} leaves ${name(t.newActor)} in your hand`
+      : stepLine(gd, t, mode, label);
     if (fill && !lines.has(line)) fillLines.push(lines.size);
     lines.add(line);
   }
-  return { kind: "steps", query, goals: hits, steps: [...lines], ...(fillLines.length ? { fillLines } : {}) };
+  return { steps: [...lines], ...(fillLines.length ? { fillLines } : {}) };
 }
 
 /** One line: what the history (YOUR LAST ACTIONS) says. */
@@ -328,8 +333,8 @@ export function searchSection(r: SearchResult | null | undefined): { title: stri
 }
 
 /** "- Sharp Stone on Straight Branch: it becomes Long Straight Shaft" */
-export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent"): string {
-  const n = (id: number) => displayName(gd, id);
+export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent", label?: (id: number, name: string) => string): string {
+  const n = (id: number) => label ? label(id, displayName(gd, id)) : displayName(gd, id);
   if (t.actor === -1) {
     return t.newTarget > 0 ? `- ${n(t.target)} turns into ${n(t.newTarget)} by itself` : `- ${n(t.target)} disappears by itself`;
   }

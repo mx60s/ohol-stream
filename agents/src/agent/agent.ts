@@ -2742,8 +2742,8 @@ export class Agent implements TurnAgent<TurnPlan> {
       case "recall": {
         notePlaces(c, tr.mem.places, tr.mem.people);
         const rc = this.recallCtx(c);
-        const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[]) =>
-          selectTraceRecipe(tr, this.cfg.traceWorkingMemory && !this.cfg.traceRecipeOnly ? rememberLookup(this.gd, tr.recipe, { title, steps }) : { title, steps }) : undefined;
+        const keep = this.cfg.traceCraftingHelp ? (title: string, steps: string[], markedFood?: boolean) =>
+          selectTraceRecipe(tr, this.cfg.traceWorkingMemory && !this.cfg.traceRecipeOnly ? rememberLookup(this.gd, tr.recipe, { title, steps }) : { title, steps, ...(markedFood && { markedFood: true as const }) }) : undefined;
         let text: string;
         if (keep && a.what?.trim().toLowerCase() === "clear recipe") {
           text = tr.recipe ? `You closed the ${tr.recipe.title} recipe.` : "You have no recipe open.";
@@ -3167,10 +3167,10 @@ export class Agent implements TurnAgent<TurnPlan> {
           } else {
             const now = thingsAround(vc, 0)[0];
             if (now && (this.gd.base(now.id) === this.gd.base(this.traceReachedObject) || reached === `the ${now.name}`)) {
-              reached = `the ${now.name}`; // e.g. the same bush with fewer berries
+              reached = `the ${now.label ?? now.name}`; // e.g. the same bush with fewer berries
             } else {
               reached = `where ${reached} was`;
-              reachedNow = now ? `The tile now holds ${withArticle(now.name)}.` : "There is no object there now.";
+              reachedNow = now ? `The tile now holds ${withArticle(now.label ?? now.name)}.` : "There is no object there now.";
             }
           }
         }

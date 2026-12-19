@@ -179,13 +179,13 @@ export class GameData {
   private nameCounts: Map<string, number> | null = null;
 
   /** "Basket containing 3 Gooseberry, Wild Carrot" */
-  describeStack(s: ObjStack): string {
+  describeStack(s: ObjStack, label?: (id: number) => string): string {
     if (s.id === 0) return "nothing";
-    let out = this.name(s.id);
+    let out = label ? label(s.id) : this.name(s.id);
     if (s.contained.length) {
       const counts = new Map<string, number>();
       for (const c of s.contained) {
-        let n = this.name(c.id);
+        let n = label ? label(c.id) : this.name(c.id);
         if (c.sub.length) n += ` (with ${c.sub.length} inside)`;
         counts.set(n, (counts.get(n) ?? 0) + 1);
       }
