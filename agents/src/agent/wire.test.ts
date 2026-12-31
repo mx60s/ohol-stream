@@ -19,6 +19,8 @@ type Capture = { requests: { path: string; headers: Record<string, string>; body
 // The historical wire capture stays unchanged. Record the intentional wording edits once;
 // control and mixed must send every remaining byte of the same requests, including prompt content.
 const copyChanges: [string, string][] = [
+  ["Women aged 14 to 40 give birth from time to time.", "Women aged 25 to 37 can give birth."],
+  ["Women aged 14 to 40 have babies, and nurse", "Women aged 14 to 40 nurse"],
   ["landmarks instead. Some phrases", "landmarks instead. Each family has its own language. When you spend time in peace near someone from another family, you both gradually learn to understand each other, even in silence. Some phrases"],
   ['"I AM <FIRST> <FAMILY>": an Eve names herself and her family, once, with a family name no family has used before.', 'A founding Eve chooses her first name and a new family surname once by saying "I AM <FIRST> <FAMILY>". Each family needs a different surname.'],
   ['"YOU ARE <FIRST>": names the nameless baby you hold, or a nameless baby within 3 tiles of you, or else the nearest nameless person aged 5 or older within 20 tiles; a first name already used in the family gets a number (AURORA II).', '"YOU ARE <FIRST>" gives a first name to the nameless child you hold. With empty arms it names someone without a first name within 3 tiles, preferably your own child, or else the nearest such person aged 5 or older within 20 tiles. Founders always name themselves. Babies inherit their mother\'s surname. The game numbers repeated first names automatically.'],

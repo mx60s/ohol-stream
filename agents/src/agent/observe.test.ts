@@ -50,8 +50,7 @@ test("food line uses the server's drain time and speaks in turns", () => {
   assert.doesNotMatch(line, /\d+ ?s\b|second/, "no seconds");
 });
 
-// What the patched server sends in HX: food_time = k x (4 + heat term + 18 s bonus), in WALL seconds
-// (time-scale.patch mtsWallSeconds; new-player-food-bonus.patch with newPlayerFoodDecrementSecondsBonus=18).
+// HX carries wall seconds. Keep the per-life bonus fixed at 18 game seconds for these cases.
 function hxWorld(k: number, heat: number, food = 9) {
   const g = new FakeGame(gd);
   g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: 0, female: true });
@@ -63,23 +62,25 @@ function hxWorld(k: number, heat: number, food = 9) {
 }
 
 test("food line: the server's wall-second drain is not scaled again, at k = 1, 2 and 3 (calibrated cycles)", () => {
-  // cold adult (heat 0.07): 24.8 game s per pip; warm (0.5): 42 game s
   const cases = [
-    { k: 1, cycleMs: 8000, rate: "~3 turns", warm: "~5 turns", left: "about 30 turns" }, // 24.8 s/pip = 3.1 turns; warm 42 s = 5.3; 9 pips 223 s = 28
-    { k: 2, cycleMs: 4700, rate: "~10 turns", warm: "~20 turns", left: "about 95 turns" }, // 49.6 s = 10.6 turns; warm 84 s = 17.9; 446 s = 95
-    { k: 3, cycleMs: 6000, rate: "~10 turns", warm: "~20 turns", left: "about 110 turns" }, // 74.4 s = 12.4 turns; warm 126 s = 21; 670 s = 112
+    { k: 1, cycleMs: 8000, rate: "~7 turns", warm: "~15 turns", left: "about 60 turns" },
+    { k: 2, cycleMs: 4700, rate: "~20 turns", warm: "~60 turns", left: "about 200 turns" },
+    { k: 3, cycleMs: 6000, rate: "~25 turns", warm: "~70 turns", left: "about 235 turns" },
   ];
   for (const c of cases) {
     const clock = { cycleMs: c.cycleMs, timeScale: c.k };
     const { w, foodTime } = hxWorld(c.k, 0.07);
     const line = foodLine(w, clock);
     assert.equal(line, `Food: 9/20. Drains 1 pip every ${c.rate} (faster because you are cold); it runs out in ${c.left}.`, `k=${c.k}`);
-    // the turn count is wall time / cycle, nothing else
+    assert.equal(foodTime, 52 * c.k);
+    const warm = hxWorld(c.k, 0.5);
+    assert.equal(warm.foodTime, 138 * c.k);
+    assert.ok(foodLine(warm.w, clock).includes("every " + c.warm + ";"));
     assert.ok(Math.abs(turnsForWall(foodTime, clock) - (foodTime * 1000) / c.cycleMs) < 1e-9);
   }
   // the regression: k=2 used to show 2x the turns (k x the server's already-scaled time)
   const { w } = hxWorld(2, 0.07);
-  assert.doesNotMatch(foodLine(w, { cycleMs: 4700, timeScale: 2 }), /every ~20 turns because|about 190 turns/);
+  assert.doesNotMatch(foodLine(w, { cycleMs: 4700, timeScale: 2 }), /every ~45 turns|about 400 turns/);
 });
 
 test("food line: names cold or heat as the cause without a comparison number", () => {
@@ -374,26 +375,27 @@ test("direction text", () => {
 
 test("system prompt: static per config, durations in turns, the corrected baby facts", () => {
   const stock = systemPromptFor({ promptBaseline: "playbook", foodBonusS: 0 });
-  assert.match(stock, /unheld it dies within ~3 turns/); // 3 pips x 6.8 s = 20 s
-  assert.match(stock, /1 pip per 1 turn when naked and cold/);
+  assert.match(stock, /unheld it dies within ~15 turns/);
+  assert.match(stock, /1 pip per 4 turns when naked and cold/);
   assert.match(stock, /cold makes you starve ~3\.5x faster/);
   const p = systemPromptFor({ promptBaseline: "playbook" });
   assert.equal(p, systemPromptFor({ promptBaseline: "playbook" }), "identical on every call (cacheable)");
-  // default FOOD_BONUS_S=18 (server/settings): +18 game s on every pip
-  assert.equal(newbornWindowSeconds(18), 3 * 24.8);
-  assert.match(p, /unheld it dies within ~9 turns/); // 74.4 s / 8 s
-  assert.match(p, /Food drains 1 pip per 5 turns at the ideal heat 0\.5, but 1 pip per 3 turns when naked and cold/);
-  assert.match(p, /cold makes you starve ~1\.7x faster/);
+  assert.equal(newbornWindowSeconds(18), 3 * 52);
+  assert.equal(newbornWindowSeconds(120), 3 * 154);
+  assert.match(p, /unheld it dies within ~20 turns/);
+  assert.match(p, /Women aged 25 to 37 can have babies/);
+  assert.match(p, /baby held by a woman aged 14-40 uses no food/);
+  assert.match(p, /Food drains 1 pip per 15 turns at the ideal heat 0\.5, but 1 pip per 7 turns when naked and cold/);
+  assert.match(p, /cold makes you starve ~2\.7x faster/);
   assert.match(p, /every pickup costs her 1 food/);
   assert.match(p, /Never stand idle holding a baby while you are hungry/);
   assert.doesNotMatch(p, /few minutes|\d+ ?s\b|seconds/);
   assert.match(p, /"type":"craft"/);
   assert.doesNotMatch(systemPromptFor({ promptBaseline: "playbook", craftMacro: false }), /craft/);
-  // game constants scale with k: 74.4 game s x 4 / 8 s = 37 turns; a year (60 game s) = 30 turns
   const k4 = buildSystemPrompt({ cycleMs: 8000, timeScale: 4 }, { craft: true, baseline: "playbook" });
-  assert.match(k4, /unheld it dies within ~35 turns/);
+  assert.match(k4, /unheld it dies within ~80 turns/);
   assert.match(k4, /One year of life passes every 30 turns/);
-  assert.match(buildSystemPrompt({ cycleMs: 8000, timeScale: 4 }, { craft: true, foodBonusS: 0, baseline: "playbook" }), /unheld it dies within ~10 turns/);
+  assert.match(buildSystemPrompt({ cycleMs: 8000, timeScale: 4 }, { craft: true, foodBonusS: 0, baseline: "playbook" }), /unheld it dies within ~50 turns/);
 });
 
 test("flowers: own flower after the identity line, each nearby person's inside their label; none without flowerOf", () => {
@@ -503,10 +505,10 @@ test("danger line: dangerous animals in view with distance and direction; none, 
 test("prompt facts checked against the game data: cooking, fire upkeep, regrowing bushes, food by generation", () => {
   const p = systemPromptFor({ promptBaseline: "playbook", timeScale: 1, decisionCycleMs: 8000 } as object);
   assert.doesNotMatch(p, /never regrows/);
-  // Watered Wild Gooseberry Bush -> Wild Gooseberry Bush after 600 s
+  // The colony overrides the stock 600s timer with 360s dry and 120s watered.
   assert.equal(gd.transition(-1, id("Watered Wild Gooseberry Bush"))?.autoDecaySeconds, 600);
   assert.equal(gd.transition(id("Bowl of Water"), id("Empty Wild Gooseberry Bush"))?.newTarget, id("Watered Wild Gooseberry Bush"));
-  assert.match(p, /an empty wild bush fruits again ~75 turns after you water it/);
+  assert.match(p, /an empty wild bush fruits again in ~45 turns, or ~15 turns if you water it/);
   // Fire 60 s -> Hot Coals 120 s -> Ashes; kindling refeeds fire and coals, not ashes
   assert.equal(gd.transition(-1, id("Fire"))?.autoDecaySeconds, 60);
   assert.equal(gd.transition(-1, id("Hot Coals"))?.autoDecaySeconds, 120);

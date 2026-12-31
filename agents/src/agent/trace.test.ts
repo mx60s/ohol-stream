@@ -344,11 +344,10 @@ test("results read as plain sentences: the walk, what changed, and refusals as '
   // a result with no wording of its own is passed on as a sentence, never dropped
   assert.equal(resultText("use", "something the body has never said before"), "Something the body has never said before.");
   for (const n of Object.values(NOTICE)) assert.doesNotMatch(typeof n === "string" ? n : "", /—/);
-  // birthdays: the plain line, and the ages at which something changes (40 for a woman: server.cpp isFertileAge)
   assert.equal(NOTICE.birthday(7, true), "You are now 7.");
-  assert.equal(NOTICE.birthday(14, true), "You are now 14, and can give birth to children.");
+  assert.equal(NOTICE.birthday(14, true), "You are now 14. You can nurse a baby you carry. You can have children from age 25 until your 37th birthday.");
   assert.equal(NOTICE.birthday(14, false), "You are now 14.");
-  assert.equal(NOTICE.birthday(40, true), "You are now 40. After this birthday you can no longer give birth or nurse a baby.");
+  assert.equal(NOTICE.birthday(40, true), "You are now 40. After this birthday you can no longer nurse a baby.");
   assert.equal(NOTICE.birthday(40, false), "You are now 40.");
 });
 
@@ -542,7 +541,7 @@ test("a scripted life: the opening, each result, the closing line on every messa
   }
   assert.equal(R.calls[1].messages[2].content, 'The Stone is right there. I will pick it up.\n<tool_call>\n{"name": "use", "arguments": {"target": "Stone"}}\n</tool_call>');
   assert.match(body(R, 2), /^You walked 3 tiles to \(3, [23]\) and ate a Wild Onion\. You set the Stone down to eat and picked it back up\.\n\nHands: Stone\. Food: 17 of 20\. Weather: cold\.$/);
-  assert.match(body(R, 3), /^You walked \d+ tiles to \(\d+, -\d+\) and used the Stone on the Big Hard Rock\. It became a Sharp Stone\.\n(Now in view: Milkweed \d+ [a-z-]+\.\n)?\nHands: Sharp Stone\. Food: 17 of 20\. Weather: cold\.$/);
+  assert.match(body(R, 3), /^You walked \d+ tiles to \(\d+, -\d+\) and used the Stone on the Big Hard Rock\. It became a Sharp Stone\.\n(Now in view: Milkweed \d+ [a-z-]+\.\n)?The woman with the white poppy left your eyeline\.\n\nHands: Sharp Stone\. Food: 17 of 20\. Weather: cold\.$/);
   assert.match(body(R, 4), /^You put the Sharp Stone down at \(\d+, -\d+\)\.\n\nHands: empty\./);
   assert.doesNotMatch(body(R, 4), /Now in view/, "a thing she put down herself is not new in view");
   // the baby: picked up by her own name (LENA II's name begins the same way), the carrying notice once, then set down
@@ -617,9 +616,7 @@ test("a baby's look shows the scene at her next decision, even after ten idle tu
   await R.until(() => R.calls.length >= 2, 12_000);
   assert.deepEqual(R.calls.map(r => r.turn), [1, 11], "looking did not wake her early or add another model call");
   assert.match(body(R, 0), /HARUKA .*12 tiles south/);
-  assert.match(body(R, 1), /People: nobody in view\.\nClose by: Stone 2 east\./);
-  assert.match(body(R, 1), /Hands: empty\. Food: 3 of/);
-  assert.doesNotMatch(body(R, 1), /HARUKA|Now in view|You looked around/);
+  assert.equal(body(R, 1), "You are at (0, 0) on grassland.\nPeople: nobody in view.\nClose by: Stone 2 east.\nWater: none in view.\nHARUKA left your eyeline.\n\nHands: empty. Food: 3 of 20. Weather: comfortable.");
   const go = { type: "go", target: "HARUKA" };
   assert.equal(R.A.traceTarget(go, "go"), null);
   assert.deepEqual(go, { type: "go", target: "HARUKA", x: -2, y: -12 }, "only her last visible position is known");
@@ -677,8 +674,8 @@ test("what is new in view is told once: what she walks to, what arrives, what ot
   assert.doesNotMatch(body(R, 1), /Now in view|Meanwhile/, "nothing new, nothing happened");
   assert.match(body(R, 2), /^You waited 1 turn\.\nNow in view: Basket 3 west\.\nMeanwhile: LENA II said "MAMA", 8 tiles east\.\n\nHands: empty\./);
   // walking: what comes into view is listed; what she already had in view is not
-  assert.match(body(R, 3), /^You walked 12 tiles to \(12, -5\)\.\nNow in view: Milkweed 1 east\.\n\nHands/);
-  assert.doesNotMatch(body(R, 4), /Now in view/, "told once");
+  assert.match(body(R, 3), /^You walked 12 tiles to \(12, -5\)\.\nNow in view: Milkweed 1 east\.\nThe woman with the white poppy left your eyeline\.\n\nHands/);
+  assert.doesNotMatch(body(R, 4), /Now in view|left your eyeline/, "told once");
   assert.doesNotMatch(R.calls.at(-1)!.messages.map((m) => m.content).join("\n"), /Basket 3 west[\s\S]*Basket 3 west/);
   // go by name to a thing in view, then to a thing out of view that she has seen ("pond": the Canada Goose Pond)
   assert.equal(body(R, 5).split("\n")[0], "You walked 1 tile to the Milkweed at (13, -5).", "a go by name says what it reached");

@@ -11,7 +11,7 @@ import type { EventLog } from "../events.ts";
 import { buildObservation } from "./observe.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { parseReply, checkActions, parseRemember } from "./reply.ts";
-import { blocksShown, yearBlockInput, yearBlockSystem, YEAR_BLOCK_CHARS, YearMemory, trimSummary, summaryInput, summaryMaxTokens, looksLikeReasoning, SUMMARY_SYSTEM, SUMMARY_REPLY_TOKENS, NOTE_HEADINGS, REMEMBER_MAX, YEAR_LINE_SYSTEM, YEAR_LINE_REPLY_TOKENS, YEAR_LINE_TRIES, trimYearLine, yearLineInput, yearLabel, yearLinesPath } from "./memory.ts";
+import { blocksShown, periodSystem, yearBlockInput, yearBlockSystem, YEAR_BLOCK_CHARS, YearMemory, trimSummary, summaryInput, summaryMaxTokens, looksLikeReasoning, SUMMARY_SYSTEM, SUMMARY_REPLY_TOKENS, NOTE_HEADINGS, REMEMBER_MAX, YEAR_LINE_SYSTEM, YEAR_LINE_REPLY_TOKENS, YEAR_LINE_TRIES, trimYearLine, yearLineInput, yearLabel, yearLinesPath } from "./memory.ts";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -151,12 +151,15 @@ test("YearMemory: every N decisions, never more than one in flight; the result b
   assert.deepEqual(m.memory, ["fire at camp"]);
 });
 
-test("YearMemory: turn clock counts turns as game-paced time (N * cycleMs), not decisions", () => {
-  const { m } = memWith(() => new Promise(() => {}), { lockstep: true, everyTurns: 25, cycleMs: 2400 });
+test("YearMemory: turn clock counts turns as game-paced time (N * cycleMs), not decisions", async () => {
+  const { m } = memWith(async () => res("A memory."), { lockstep: true, everyTurns: 25, cycleMs: 2400 });
   m.add("x");
   assert.equal(m.tick(1000), null);
   assert.equal(m.tick(1000 + 24 * 2400), null, "24 turns in");
-  assert.ok(m.tick(1000 + 25 * 2400), "a year (25 turns) in");
+  const written = m.tick(1000 + 25 * 2400);
+  assert.ok(written, "a year (25 turns) in");
+  await written;
+  assert.deepEqual(m.memory, ["A memory."]);
 });
 
 test("YearMemory: an error, an empty reply or a timeout keeps the old memory; the entries are retried", async () => {
@@ -516,10 +519,12 @@ function yearsWith(call: (m: ChatMessage[]) => Promise<LlmResult>, o: Partial<Co
   return { m, done };
 }
 
-test("year-line writer: one line, second person, facts of that year (goals at a high level, with outcome); no advice or how-to", () => {
+const evidenceRules = "Keep who did what and whether it worked, failed or remained unfinished. Only report success when the record shows it. Attribute speech and preserve uncertainty. Keep offers, promises and attempts distinct from completed actions. Omit details you cannot fit. No guesses, advice or instructions. Reply with the line only.";
+
+test("the annual writer distinguishes outcomes, claims and goals", () => {
   assert.equal(
     YEAR_LINE_SYSTEM,
-    `You write one line of a player's life record in a survival game. From the transcript of one year of their life, write ONE line in second person ("you"), at most 240 characters: what they did and made, where, who they were with, and notable events (births, deaths, injuries). You may say at a high level what they were trying to do ("goal:" lines: "you tried to...", "you wanted to...") and whether it worked, failed or was left unfinished. Otherwise only what the transcript shows happened: no advice, guesses, how-to or plans for later. Say what people said as said, not as fact. Reply with the line only.`,
+    `You write one line of a player's life record in a survival game. Use only this year's transcript. Write in second person ("you") in one or two complete sentences, about 150 characters total (limit 240). Prioritize lasting outcomes, births, deaths and injuries. Keep relevant names and places. Treat claims and goals as such. ${evidenceRules}`,
   );
   {
     const { m } = yearsWith(async () => ({ text: "x" }) as LlmResult);
@@ -538,7 +543,10 @@ test("trimYearLine: the first line with words, bullets, quotes and an echoed age
   assert.equal(trimYearLine("```\nAge 30-31: you ate berries\n```"), "you ate berries");
   assert.equal(trimYearLine('**Age 30**: "you buried your mother"'), "you buried your mother");
   assert.equal(trimYearLine("<think>hm</think>\n\nyou slept"), "you slept");
-  assert.equal(trimYearLine("x".repeat(300)).length, 240);
+  assert.equal(trimYearLine("x".repeat(240)), "x".repeat(240));
+  assert.equal(trimYearLine("x".repeat(241)), "");
+  assert.equal(trimYearLine("You nearly finished…"), "");
+  assert.equal(trimYearLine('You heard "I saw..."'), "");
   assert.equal(trimYearLine(" \n)\n"), "");
 });
 
@@ -567,6 +575,43 @@ test("YearMemory years mode: exactly one line per completed year, labelled with 
   m.tick(0, 32.5);
   assert.equal(m.tick(0, 33.0), null);
   assert.equal(calls.length, 2);
+});
+
+test("direct memories use the selected number of years and retain only their own evidence", async () => {
+  for (const blockYears of [undefined, 1, 3, 5]) {
+    const period = (blockYears ?? 5) * 25;
+    const calls: ChatMessage[][] = [];
+    const { m } = yearsWith(async messages => {
+      calls.push(messages);
+      return res("You planted a crop.");
+    }, { directPeriods: true, blockYears, lockstep: true, cycleMs: 2400, everyTurns: 25 });
+    assert.equal(m.tick(0, 14), null);
+    for (const [index, item] of ["carrot", "wheat"].entries()) {
+      const turn = (index + 1) * period;
+      m.add(`plant ${item}`);
+      assert.equal(m.tick((turn - 1) * 2400, 14 + (turn - 1) / 25), null);
+      await m.tick(turn * 2400, 14 + turn / 25);
+      assert.equal(calls.length, index + 1);
+      assert.equal(calls[index][0].content, periodSystem());
+      assert.ok(calls[index][1].content.endsWith(`- you: plant ${item}`));
+    }
+    assert.doesNotMatch(calls[1][1].content, /carrot|planted a crop/);
+    assert.deepEqual(m.years.map(y => [y.from, y.to]), [[14, 14 + period / 25], [14 + period / 25, 14 + 2 * period / 25]]);
+    if (blockYears) assert.deepEqual(m.openingBlocks().map(b => b.text), m.years.map(y => y.text));
+  }
+});
+
+test("an unfinished annual line is rewritten from its source before salvaging a complete sentence", async () => {
+  const calls: ChatMessage[][] = [];
+  const { m, done } = yearsWith(async messages => {
+    calls.push(messages);
+    return res("You planted a crop. You were going to…");
+  }, { everyTurns: 1 });
+  m.add("plant carrot");
+  for (let i = 0; i < YEAR_LINE_TRIES; i++) await m.tick(0, 15);
+  assert.deepEqual(done.map(d => d.ok), [false, false, true]);
+  assert.equal(new Set(calls.map(c => c[1].content)).size, 1);
+  assert.equal(m.years[0].text, "You planted a crop.");
 });
 
 test("YearMemory years mode: a failed year is retried on its own (never merged into the next) and dropped after the tries", async () => {
@@ -751,11 +796,12 @@ test("YearMemory years mode: a year line that begins with { (JSON where text was
 
 /** a YearMemory on the turn clock (a year = 2000 ms) whose writer answers "year N" for a year and "block of K: a-b" for a block */
 function blocksWith(o: Partial<ConstructorParameters<typeof YearMemory>[0]> = {}, failBlocks = () => false) {
-  const calls: { block: boolean; user: string }[] = [];
+  const calls: { block: boolean; user: string; system: string }[] = [];
   let n = 0, now = 0;
   const { m, done } = yearsWith(async (msgs) => {
-    const block = msgs[0].content === yearBlockSystem();
-    calls.push({ block, user: msgs[1].content });
+    const system = msgs[0].content;
+    const block = system.startsWith(yearBlockSystem());
+    calls.push({ block, user: msgs[1].content, system });
     if (block && failBlocks()) throw new Error("down");
     const lines = msgs[1].content.split("\n").filter((l) => l.startsWith("- Age "));
     return res(block ? `block of ${lines.length}: ${/ages in these years: ([\d to]+)\./.exec(msgs[1].content)![1]}` : `year ${++n}`);
@@ -772,7 +818,7 @@ function blocksWith(o: Partial<ConstructorParameters<typeof YearMemory>[0]> = {}
 test("year blocks: the writer's prompt and input", () => {
   assert.equal(
     yearBlockSystem(),
-    `You shorten a player's life record in a survival game. Below is one line for each of several years of their life, oldest first. Write ONE line in second person ("you"), at most ${YEAR_BLOCK_CHARS} characters, that covers these years together: what they did and made, where, who they were with, notable events (births, deaths, injuries), and what they were trying to do and whether it worked. Keep names and places. Only what the lines say: no advice, guesses or plans for later. Reply with the line only.`,
+    `You shorten a player's life record in a survival game. Use only the annual records below, oldest first. Write one line in second person ("you") using short complete sentences, about 250 characters total (limit 400). Focus on lasting events, outcomes, names and places. Preserve reported claims and goals as such. ${evidenceRules}`,
   );
   assert.equal(yearBlockInput([{ from: 3, to: 4, text: "you ate berries" }, { from: 4, to: 5, text: "you made a basket" }]), "The player's ages in these years: 3 to 5.\n\n- Age 3-4: you ate berries\n- Age 4-5: you made a basket");
 });
@@ -822,7 +868,10 @@ test("year blocks: a block whose line can't be written keeps its old line and is
   m.add("x");
   await m.tick(100_000, 17);
   for (let i = 0; i < 5; i++) await m.tick(100_000, 17);
-  assert.equal(calls.filter((c) => c.block).length, 1 + 3, "three tries, then it rests");
+  const attempts = calls.filter(c => c.block).slice(1);
+  const retry = yearBlockSystem() + " Write just one short complete sentence about the best-supported outcome. Use at most 20 words.";
+  assert.deepEqual(attempts.map(c => c.system), [yearBlockSystem(), retry, retry]);
+  assert.equal(new Set(attempts.map(c => c.user)).size, 1, "each retry uses the original evidence");
   assert.deepEqual(m.blocks, [{ from: 14, to: 16, text: "block of 2: 14 to 16", years: 2 }], "the label still matches the line");
   fail = false;
   m.add("y");

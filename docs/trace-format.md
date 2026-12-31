@@ -2,8 +2,13 @@
 
 With `TRACE_FORMAT=1`, each agent sees a running conversation. The harness supplies a short system prompt and
 the tools available on that turn. Each tool call is followed by a world message describing the result and nearby
-events. With `LIFE_STAGES=1`, turning three starts a fresh conversation in the same life. Both settings are off
-by default (`shared.env`) and on in the pilot (`pilot.env`). `TRACE_FORMAT=0` continues to use the page format.
+events. With `LIFE_STAGES=1`, turning three starts a fresh conversation in the same life. The experiment launcher enables both
+settings in `experiments/runtime.json`. Set `TRACE_FORMAT=0` to use the older page format outside the launcher.
+
+This document describes the base conversation and the original six-turn reflection example. See
+`experiments/defaults.json` for active player settings, including one-turn background reflection.
+The provider relay adapts the base conversation in `deploy/relay/prompts.py`. Each run records its
+effective prompts in `resolved.json`.
 
 Why: replaying 457 recorded turns showed that plain Qwen3-32B drops with empty hands and repeats itself far less when
 its recent history arrives as real conversation turns instead of a summary on a page (empty-handed drops 11% to 3-4%,
@@ -47,10 +52,10 @@ no coordinates.
 | --- | --- | --- |
 | `look` | none | See the people and things around you, and where you are. |
 | `recall` | `topic` (optional) | Look up how a thing is made, and bring back what you know: give the name of a thing as the topic for how it is made and where you have seen one, or a person, or a kind of place such as "water". With no topic, bring to mind all of your memories: what you saved, what you have learned about yourself and the world, your goal and your earlier years. |
-| `remember` | `text` | In your own words, save one thing you have found out for the rest of your life, such as a lesson, a location or a promise. Use up to 200 characters. Some symbols count as two. Saving something close to a note you already have replaces that note. Plans belong in your goal. |
+| `remember` | `text` | Save a private memory for the rest of your life. Other players cannot read it, and it dies with you. To pass knowledge on, tell someone. Use up to 200 characters. Some symbols count as two. Saving something close to a note you already have replaces that note. Plans belong in your goal. |
 | `set_goal` | `text` | Set a goal in your own words. It can hold one goal or several, why they matter to you, and what success would look like. Set one when you have none, reach it, or decide it no longer fits. |
 | `think` | none | Spend this turn thinking, when you need a new goal or face a complicated situation. Your body stands still for 6 turns while the world goes on, and you can think far longer than usual. Urgent things pull you out at once. End by setting a goal; you can keep your current one if it still fits. |
-| `go` | `target`, or `x`, `y` | Walk toward a named thing or person, or absolute coordinates x,y. A direction alone like "west" aims one tile away. To explore new ground, try "12 tiles north-west". Each call walks up to 20 steps along the path and may stop early at an obstacle. |
+| `go` | `target`, or `x`, `y` | Walk toward a named thing or person, or absolute coordinates x,y. Moving east increases x, west decreases x, north increases y and south decreases y. A direction alone like "west" aims one tile away. To explore new ground, try "12 tiles north-west". Each call walks up to 20 steps along the path and may stop early at an obstacle. |
 | `use` | `target`, or `x`, `y` | Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk closer if needed. Empty hands pick up a small thing, or take the top item out of a container. |
 | `drop` | `target`, or `x`, `y` (all optional) | Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it. |
 | `eat` | `target` (optional) | Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that. |
@@ -236,8 +241,8 @@ eaten since it fell (her own eat, or the reflex's meal), the line of the band sh
 | Turning 1 | You are now 1. You can wriggle out of someone's arms. |
 | Turning 3 | You are now 3. You can feed yourself. You will walk slowly until you are 10. |
 | Turning 10 | You are now 10. You walk at full speed, and you can carry a baby. |
-| Turning 14 (women) | You are now 14, and can give birth to children. |
-| Turning 40 (women) | You are now 40. You can no longer give birth or nurse a baby. (added after the mock-up, at the owner's request; the server's rule is 14 to 40) |
+| Turning 14 (women) | You are now 14. You can nurse a baby you carry. You can have children from age 25 until your 37th birthday. |
+| Turning 40 (women) | You are now 40. After this birthday you can no longer nurse a baby. |
 | Turning 55 | You are now 55. You will die of old age at 60. |
 | First birth | You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. Her food stops draining in your arms while you can nurse. Once fed she can lie beside you while you work; on the ground her food drains again, and she cries F when hungry. |
 | A later birth (not saved) | You gave birth to a baby girl. Name her by saying "YOU ARE" and one word while you hold her. |
@@ -432,7 +437,7 @@ the closing line.
   hunger lines, a later birth, a baby that died at once and "You are no longer cold.")
   ends with one more sentence, so she knows it was saved for her: "You are now 7. You will remember this." If several
   kept lines come in one message the sentence is said once, after the last of them, as "You will remember these.":
-  "You are now 14, and can give birth to children." then "You can now hold 20 food, up from 19. You will remember
+  "You are now 14. You can nurse a baby you carry. You can have children from age 25 until your 37th birthday." then "You can now hold 20 food, up from 19. You will remember
   these." A kept line that replaces an earlier one (her age, her food capacity, the length of her speech) is treated
   the same. The length of her speech is kept from the result of a say that was cut. That result says what was said
   and the limit every time, but carries the sentence, and counts among the kept lines of its message, only when the
@@ -451,6 +456,8 @@ the closing line.
   ("3 Wild Onion, nearest 4 north-east."), then how many more kinds there are. A thing she put down herself is said
   when she comes back in sight of it ("Sharp Stone 4 north-east, where you left it."), not when she has just put it
   down. After a look nothing is new.
+- **Departures** use the last name or description the player saw. The next message reports a departure once
+  ("HARUKA left your eyeline.") and may include the last visible direction of travel. A look can include this notice.
 - **Meanwhile** has the lines about hungry babies (below), the words she heard (with who and where), what her own
   children did, anything done to her, and the other alerts the page shows under JUST HAPPENED (a dangerous animal, a
   death nearby). A dangerous animal is told from where she stands when the message is built ("A wolf is 5 tiles away,

@@ -1,7 +1,4 @@
-// OBS_LEGACY=1 restores the observation and system prompt of the commit before the human-parity work
-// (branch integrate at 39c621d). The expected text in fixtures/legacy-obs.json was rendered by that
-// commit (tools/legacy-fixtures.ts write, run in a checkout of it); here the same scenarios are rendered
-// by this code in a child process with OBS_LEGACY=1 (the switch is read at startup) and compared byte for byte.
+// Keep the original camp fixtures from 39c621d. Only birth and nursing ages have changed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -23,13 +20,16 @@ function renderWith(env: Record<string, string>) {
   return JSON.parse(r.stdout) as { name: string; observation: string; systemPrompt: string }[];
 }
 
-test("OBS_LEGACY=1: observations and the system prompt are byte-identical to the pre-parity commit on the stored camps", () => {
+test("OBS_LEGACY=1: the stored camps and system prompt still match after updating birth and nursing ages", () => {
   const expected = JSON.parse(readFileSync(fixture, "utf8")) as { name: string; expected: { observation: string; systemPrompt: string } }[];
   const got = renderWith({ OBS_LEGACY: "1" });
   assert.equal(got.length, expected.length);
   expected.forEach((e, i) => {
     assert.equal(got[i].observation, e.expected.observation, e.name);
-    assert.equal(got[i].systemPrompt, e.expected.systemPrompt, e.name);
+    const prompt = e.expected.systemPrompt
+      .replace("Women aged 14 to 40 give birth from time to time.", "Women aged 25 to 37 can give birth.")
+      .replace("Women aged 14 to 40 have babies, and nurse", "Women aged 14 to 40 nurse");
+    assert.equal(got[i].systemPrompt, prompt, e.name);
   });
   // and the switch matters: without it the same camps render differently
   const now = renderWith({ OBS_LEGACY: "0" });
