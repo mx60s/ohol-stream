@@ -1,13 +1,14 @@
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-from config import BASE, HERE, ROOT, BUILD, PYTHON, merge, read, resolve, source
+from config import BASE, HERE, ROOT, BUILD, PYTHON, merge, read, resolve, sha, source
 from launch import play
-from records import archive, compare, folder, histories, record, write
+from records import archive, compare, flatten, folder, histories, record, write
 
 
 def parser():
@@ -16,6 +17,13 @@ def parser():
     actions.add_parser("setup", help="install locked dependencies, build the server and prepare viewer art")
     actions.add_parser("build", help="build the pinned loopback-only native server")
     actions.add_parser("list", help="list local run records")
+    sub = actions.add_parser("settings", help="browse available settings and defaults or a saved run")
+    sub.add_argument("prefix", nargs="?", help="a group or field such as game.wildFoodSeconds")
+    sub.add_argument("--run", metavar="NAME", help="read the requested settings from this run")
+    sub.add_argument("--json", action="store_true", help="export nested JSON suitable for --config")
+    sub = actions.add_parser("show", help="print a verified manifest or its recorded launch arguments")
+    sub.add_argument("name")
+    sub.add_argument("--args", action="store_true", help="show the original run arguments and config overlay")
     actions.add_parser("verify-west", help="verify the archived West 89 release offline")
     for cmd, help in {"plan":"compare a proposed run without starting it", "run":"start a fresh game (offline by default)"}.items():
         sub = actions.add_parser(cmd, help=help)
@@ -35,9 +43,31 @@ def parser():
     sub.add_argument("after")
     sub.add_argument("--full", action="store_true")
     for cmd, help in {"stream":"view an existing game on loopback", "archive":"bundle closed logs and checkpoints",
-                      "stop":"request a graceful stop for a local run", "show":"print a verified manifest"}.items():
+                      "stop":"request a graceful stop for a local run"}.items():
         actions.add_parser(cmd, help=help).add_argument("name")
     return cli
+
+
+def settings(args):
+    values = record(args.run)["settings"] if args.run else read(HERE / "defaults.json")
+    if args.prefix:
+        parts = args.prefix.split(".")
+        value = values
+        for part in parts:
+            if not isinstance(value, dict) or part not in value:
+                raise ValueError(f"Unknown setting {args.prefix}")
+            value = value[part]
+        for part in reversed(parts):
+            value = {part: value}
+        values = value
+    if args.json:
+        print(json.dumps(values, indent=2, ensure_ascii=False))
+        return
+    notes = read(HERE / "fields.json")
+    for key, value in flatten(values):
+        print(f"{key} = {json.dumps(value, ensure_ascii=False)}")
+        if key in notes:
+            print("  " + notes[key])
 
 
 def completed(plan):
@@ -55,8 +85,12 @@ def configure(args):
     c = read(HERE / "defaults.json")
     if args.prior:
         merge(c, prior["settings"])
+    args.overlay = None
     if args.config:
-        merge(c, read(args.config))
+        raw = args.config.read_bytes()
+        patch = json.loads(raw)
+        merge(c, patch)
+        args.overlay = dict(path=str(args.config), sha256=sha(raw), values=patch)
     if args.model:
         c["model"] = args.model
     for override in args.overrides:
@@ -109,8 +143,11 @@ def start(args):
     path = folder(args.name)
     path.mkdir(mode=0o700, parents=True)
     write(path/"resolved.json", plan)
-    if prior:
-        write(path/"previous.json", {"name":prior["name"], "sha256":prior["sha256"]})
+    previous = dict(name=prior["name"], sha256=prior["sha256"], inherited=bool(args.prior)) if prior else None
+    write(path/"launch.json", dict(schema=1, createdUtc=datetime.now(timezone.utc).isoformat(),
+                                  planSha256=plan["sha256"], argv=args.argv, config=args.overlay, previous=previous))
+    if previous:
+        write(path/"previous.json", previous)
     print(f"Recording {path}", file=sys.stderr, flush=True)
     try:
         play(path, plan)
@@ -140,17 +177,31 @@ def execute(args):
         verify_west()
     elif cmd in ("plan", "run"):
         start(args)
+    elif cmd == "settings":
+        settings(args)
     elif cmd == "list":
         for p in histories():
             final = folder(p["name"]) / "final.json"
-            state = read(final)["stopReason"] if final.exists() else "open"
-            print(p["name"], "mock" if p["mock"] else "provider", p["source"]["commit"][:12], p["settings"]["model"], state)
+            status = final.with_name("status.json")
+            info = read(final) if final.exists() else read(status) if status.exists() else {}
+            print(p["name"], "mock" if p["mock"] else "provider", "git", p["source"]["commit"][:12],
+                  "plan", p["sha256"][:12], p["settings"]["model"], info.get("stopReason") or "open",
+                  "checkpoint", info.get("lastCheckpoint") or "—")
     elif cmd == "diff":
         compare(record(args.before), record(args.after), args.full)
     elif cmd == "archive":
         archive(args.name)
     elif cmd == "show":
-        print(json.dumps(record(args.name), indent=2, ensure_ascii=False))
+        result = record(args.name)
+        if args.args:
+            path = folder(args.name) / "launch.json"
+            if not path.is_file():
+                raise ValueError("No launch arguments saved. Use ./ohol settings --run " + args.name)
+            launch = read(path)
+            if launch["planSha256"] != result["sha256"]:
+                raise ValueError("Launch record points to another plan")
+            result = launch
+        print(json.dumps(result, indent=2, ensure_ascii=False))
     elif cmd == "stop":
         path = folder(args.name)
         record(args.name)
@@ -177,6 +228,8 @@ def execute(args):
 def main():
     os.umask(0o077)
     try:
-        execute(parser().parse_args())
+        args = parser().parse_args()
+        args.argv = sys.argv[1:]
+        execute(args)
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as err:
         sys.exit(f"ohol: {err}")

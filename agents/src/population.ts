@@ -42,7 +42,7 @@ import { GameplayRandomRecorder } from "./gameplayrandom.ts";
 import { ThinkGate } from "./agent/thinkturn.ts";
 import { turnClock } from "./agent/turns.ts";
 import { makeTimedGoalReminder, GOAL_REMINDER_TEXT } from "./tools/goal-reminder.ts";
-import { captureRound } from "./rewind/capture.ts";
+import { captureRound, type Capture } from "./rewind/capture.ts";
 import { readBackupStatus } from "./backup/backup.ts";
 import { readPlayerSaves } from "./playersaves.ts";
 import { addReason, checkMissedTurns, GAME_S_PER_YEAR, HOLD_RECORD_MS, HUNGER_AFTER_TURNS, MISSED_TURNS_FLAG, type LifeCore } from "./lives.ts";
@@ -309,6 +309,7 @@ export class Population implements SpeechSink {
   turns: TurnCoordinator | null = null;
   readyForTurns?: () => boolean;
   onDecisionFrame?: (agents: Agent[], turn: number, gameTime: number | null) => void;
+  launchRecords?: Capture["launchRecords"];
   onRoundSaved?: (round: number) => void;
   onCheckpointError?: (round: number) => void;
   /** thinking turns (THINK_TURN=1 with the turn clock): the world's thinkers and their counts (agent/thinkturn.ts) */
@@ -497,7 +498,7 @@ export class Population implements SpeechSink {
               captureRound({
                 root: c.checkpointDir, logDir: c.logDir, world: c.clockDir, runId: c.runId, round: n, gameTime,
                 eventsDir: this.log.dir, agents: this.agents, lives: this.extras.lives.book.lives.values(),
-                turn: this.turnState("idle"),
+                turn: this.turnState("idle"), launchRecords: this.launchRecords,
               });
               this.onRoundSaved?.(n);
             } catch (e) {

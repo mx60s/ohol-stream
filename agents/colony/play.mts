@@ -19,7 +19,14 @@ const save = (file: string, data: unknown) => {
   writeFileSync(join(dir, file + ".tmp"), JSON.stringify(data) + "\n");
   renameSync(join(dir, file + ".tmp"), join(dir, file));
 };
-const plan = JSON.parse(read("resolved.json"));
+const launchRecords = {
+  resolved: readFileSync(join(dir, "resolved.json")),
+  launch: readFileSync(join(dir, "launch.json")),
+} as const;
+const plan = JSON.parse(launchRecords.resolved.toString());
+const launch = JSON.parse(launchRecords.launch.toString());
+assert.match(plan.sha256, /^[a-f0-9]{64}$/);
+assert.equal(launch.planSha256, plan.sha256, "Launch record does not match the resolved plan");
 const { game, personality } = plan.settings;
 const founders: string[] = game.founders;
 const world = join(dir, "world");
@@ -89,6 +96,7 @@ async function play(gd: GameData) {
   if (plan.settings.player.roles) Object.assign(config, { rolePrompt: roles.prompt });
   run = new RunController(config, gd);
   const {pop, lives, log} = run;
+  pop.launchRecords = launchRecords;
   lives.book.founding = {identitySeed: game.identitySeed, tiles: founders, profiles: personality.profiles,
     noiseSeeds: personality.noiseSeeds, namespace: personality.namespace};
   pop.succession = {firstId: 2, newCohort: false};

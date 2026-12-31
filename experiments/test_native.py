@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from config import BASE, BUILD, ROOT, read
+from config import BASE, BUILD, ROOT, read, sha
 
 
 def inputs(folder):
@@ -34,14 +34,29 @@ class NativeTests(unittest.TestCase):
                 return result.stdout
 
             plan = json.loads(run("plan", "first", "--json"))
-            run("run", "first", "--expect", plan["sha256"])
+            overlay = root / "settings.json"
+            overlay.write_text('{"game":{"population":24}}')
+            argv = ["run", "first", "--config", str(overlay), "--expect", plan["sha256"]]
+            run(*argv)
+            launch = json.loads(run("show", "first", "--args"))
+            self.assertEqual(launch["argv"], argv)
+            self.assertEqual(launch["config"]["sha256"], sha(overlay.read_bytes()))
+            self.assertEqual(launch["config"]["values"], read(overlay))
             run("run", "second", "--from", "first")
             self.assertIn("No differences", run("diff", "first", "second"))
+            previous = json.loads(run("show", "second", "--args"))["previous"]
+            self.assertEqual(previous, {"name": "first", "inherited": True, "sha256": plan["sha256"]})
+            self.assertEqual(json.loads(run("settings", "--run", "first", "--json")), plan["settings"])
             for name in ("first", "second"):
                 final = read(root / name / "final.json")
                 self.assertEqual(final["stopReason"], "mock-complete")
                 self.assertEqual(final["lastCheckpoint"], 10)
                 self.assertEqual(final["costUsd"], 0)
+                folder = root / name
+                checkpoint = folder / "checkpoints" / final["runId"] / "round-00000010" / "manifest.json"
+                entries = {e["name"]: e["sha256"] for e in read(checkpoint)["entries"]}
+                for f in ("launch.json", "resolved.json"):
+                    self.assertEqual(entries["checkpoint/" + f], sha((folder / f).read_bytes()))
             a, b = inputs(root / "first"), inputs(root / "second")
             self.assertEqual((len(a[0]), len(a[1]), len(a[2])), (3, 3, 31))
             self.assertEqual(a, b)

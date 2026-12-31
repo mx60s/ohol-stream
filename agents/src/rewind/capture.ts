@@ -24,6 +24,7 @@ function read(p: string) {
 export interface Capture {
   root: string; logDir: string; world: string; runId: string; round: number; gameTime: number;
   eventsDir: string;
+  launchRecords?: { readonly resolved: Readonly<Buffer>; readonly launch: Readonly<Buffer> };
   agents: readonly Pick<Agent, "id" | "email" | "status" | "resumeSnapshot">[];
   lives: Iterable<Pick<LifeCore, "runId" | "playerId" | "agentId" | "lostAt" | "diedAt" | "logPath">>;
   turn: { phase: string; n: number; admissions?: { runId: string } };
@@ -110,5 +111,9 @@ export function captureRound(input: Capture): string {
     readWorld("mtsClockNow.txt").equals(files.get("world/mtsClockNow.txt")!), "native state changed during copy");
   // Store the proof outside the world. A new server must produce its own.
   files.set("checkpoint/receipt.txt", proof);
+  if (input.launchRecords) {
+    files.set("checkpoint/resolved.json", input.launchRecords.resolved);
+    files.set("checkpoint/launch.json", input.launchRecords.launch);
+  }
   return storeRound(root, runId, round, gameTime, files);
 }

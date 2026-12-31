@@ -56,7 +56,26 @@ test("round restoration keeps the old memory, body, book and map together withou
   assert.deepEqual([s.goal, s.body.held, s.trace.recipe.name], ["Make a basket", 6, "Basket"]);
   assert.equal(JSON.parse(get("logs/research/turn-state.json")).n, 10);
   assert(!existsSync(path.join(dest, "world/mtsCheckpointReady.txt")));
+  assert(!existsSync(path.join(dest, "checkpoint/launch.json")));
+  assert(!existsSync(path.join(dest, "checkpoint/resolved.json")));
 });
+
+test("checkpoints preserve the exact launch records captured at startup", t => {
+  const { input, put } = mock(t);
+  const hash = "a".repeat(64);
+  const resolved = Buffer.from(`{ "sha256": "${hash}" }\n`);
+  const launch = Buffer.from(`{ "planSha256": "${hash}" }\n`);
+  input.launchRecords = { resolved, launch };
+  for (const round of [10, 20]) {
+    input.round = input.turn.n = round;
+    const { files } = loadRound(captureRound(input));
+    assert.deepEqual(files.get("checkpoint/resolved.json"), resolved);
+    assert.deepEqual(files.get("checkpoint/launch.json"), launch);
+    put("resolved.json", "{}");
+    put("launch.json", "{}");
+  }
+});
+
 for (const [file, value] of [
   ["mtsCheckpointReady", "MTSROLLBACK 1 118 5 1 1"],
   ["mtsClockNow", "120.4 1 1"], ["mtsClockNow", "120.4 0"],

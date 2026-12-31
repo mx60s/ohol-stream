@@ -120,7 +120,7 @@ def archive(name):
         for item in sorted(root.iterdir()):
             if item.is_symlink() or item.name.startswith("."):
                 continue
-            if item.name in {"logs", "checkpoints", "catalog.json", "final.json", "game.log", "previous.json",
+            if item.name in {"logs", "checkpoints", "catalog.json", "final.json", "game.log", "launch.json", "previous.json",
                               "receipts.jsonl", "resolved.json", "server.log", "status.json", "relay-stop.json"}:
                 tar.add(item, arcname=f"{name}/{item.name}", filter=lambda m: m if m.isdir() or m.isfile() else None)
     with partial.open("rb") as data, checksum.open("x") as out:

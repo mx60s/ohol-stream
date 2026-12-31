@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import cli
 import records
-from config import HERE, digest, merge, read, sha, validate
+from config import HERE, digest, environment, merge, read, sha, validate
 
 
 def defaults():
@@ -30,6 +30,18 @@ class ExperimentTests(unittest.TestCase):
         with contextlib.redirect_stdout(log):
             result, _ = cli.configure(cli.parser().parse_args(["plan", *args]))
         return result, log.getvalue()
+
+    def test_every_setting_is_documented_and_exportable(self):
+        self.assertEqual(set(dict(records.flatten(defaults()))), set(read(HERE / "fields.json")))
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.execute(cli.parser().parse_args(["settings", "game.wildFoodSeconds", "--json"]))
+        self.assertEqual(json.loads(output.getvalue()), {"game": {"wildFoodSeconds": defaults()["game"]["wildFoodSeconds"]}})
+        with self.assertRaisesRegex(ValueError, "Unknown setting"):
+            cli.execute(cli.parser().parse_args(["settings", "player.typo"]))
+        self.assertNotIn("OHOL_SETTING_maxPlayers", environment(defaults(), "test"))
+        cfg = merge(defaults(), {"game": {"population": 70}})
+        self.assertEqual(environment(cfg, "test")["OHOL_SETTING_maxPlayers"], "70")
 
     def test_pin_west_defaults_and_ignore_shell_settings(self):
         with patch.dict(os.environ, LLM_MODEL="wrong", AGENT_COUNT="99", OPENROUTER_API_KEY="dummy-credential"):
@@ -89,6 +101,7 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             records.archive("one")
         records.write(where / "final.json", {"failed": False})
+        records.write(where / "launch.json", {"planSha256": digest(p)})
         records.write(where / "private.json", {"private": True})
         (where / "logs").mkdir()
         (where / "logs" / "link").symlink_to(where / "private.json")
@@ -98,7 +111,7 @@ class ExperimentTests(unittest.TestCase):
         bundle = self.root / "one.tar.gz"
         self.assertEqual(hashlib.sha256(bundle.read_bytes()).hexdigest(), (self.root / "one.tar.gz.sha256").read_text().split()[0])
         with tarfile.open(bundle) as archive:
-            self.assertEqual(set(archive.getnames()), {"one/final.json", "one/resolved.json", "one/logs", "one/logs/events.jsonl"})
+            self.assertEqual(set(archive.getnames()), {"one/final.json", "one/launch.json", "one/resolved.json", "one/logs", "one/logs/events.jsonl"})
         with self.assertRaises(FileExistsError):
             records.archive("one")
         (where / "resolved.json").write_text('{"schema":1,"sha256":"bad"}')
@@ -106,9 +119,12 @@ class ExperimentTests(unittest.TestCase):
             records.record("one")
 
     def test_handshake_failure_closes_record(self):
-        plan = {"name": "test", "native": {"binary": "sample"}}
+        plan = {"name": "test", "native": {"binary": "sample"}, "sha256": "example"}
+        args = cli.parser().parse_args(["run", "test"])
+        args.argv, args.overlay = ["run", "test"], None
         with patch.object(cli, "configure", return_value=(plan, None)), patch.object(cli, "play", side_effect=ValueError), \
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(ValueError):
-            cli.start(cli.parser().parse_args(["run", "test"]))
+            cli.start(args)
+        self.assertEqual(read(self.root / "test/launch.json")["argv"], args.argv)
         self.assertEqual(read(self.root / "test/final.json")["stopReason"], "launch-failed")
         self.assertFalse(cli.completed(plan))

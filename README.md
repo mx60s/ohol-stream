@@ -8,6 +8,7 @@ Use Node 24, Python 3.12, uv, Git, Make and a C++ compiler on macOS or Linux. Th
 
 ```sh
 ./ohol setup
+./ohol settings game
 ./ohol plan trial
 ./ohol run trial
 ./ohol stream trial
@@ -22,6 +23,7 @@ The rehearsal uses scripted replies, a free camera and no credentials. It checks
 ./ohol run variant --from trial --set player.roles=false
 ./ohol diff trial variant --full
 ./ohol list
+./ohol show variant --args
 ./ohol archive variant
 ```
 
