@@ -13,6 +13,7 @@ from records import archive, compare, folder, histories, record, write
 def parser():
     cli = argparse.ArgumentParser(prog="./ohol", description="Plan, rehearse and run one isolated OHOL colony.")
     actions = cli.add_subparsers(dest="command", required=True)
+    actions.add_parser("setup", help="install locked dependencies, build the server and prepare viewer art")
     actions.add_parser("build", help="build the pinned loopback-only native server")
     actions.add_parser("list", help="list local run records")
     actions.add_parser("verify-west", help="verify the archived West 89 release offline")
@@ -122,7 +123,16 @@ def start(args):
 
 def execute(args):
     cmd = args.command
-    if cmd == "build":
+    if cmd in ("setup", "build"):
+        if cmd == "setup":
+            for package in ("agents", "viewer"):
+                subprocess.run(["npm", "--prefix", package, "ci", "--no-audit"], cwd=ROOT, check=True)
+            python = ROOT / ".venv/bin/python"
+            if not python.exists():
+                subprocess.run(["uv", "venv", ".venv", "--python", "3.12"], cwd=ROOT, check=True)
+            subprocess.run(["uv", "pip", "install", "--python", str(python), "-r", "experiments/requirements.lock"],
+                           cwd=ROOT, check=True)
+            subprocess.run(["npm", "--prefix", "viewer", "run", "assets"], cwd=ROOT, check=True, env=BASE | {"HOME": os.environ["HOME"]})
         subprocess.run(["bash", "server/build.sh", str(BUILD)], cwd=ROOT, check=True,
                        env=dict(os.environ, OHOL_LOCAL_ONLY="1", LC_ALL="C"))
     elif cmd == "verify-west":

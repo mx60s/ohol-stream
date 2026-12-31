@@ -93,7 +93,7 @@ def validate(c):
                               g["logLimitMiB"], p["thinkTurns"], p["historyMax"], p["historyKeep"]]):
         raise ValueError("Game timers, log limits and history lengths must be positive")
     if (p["thinkNudgeRounds"] <= 0 or p["thinkRepeatCount"] < 0 or p["historyKeep"] > p["historyMax"]
-            or g["emberSeconds"] <= 0 or g["objectTimerMultiplier"] <= 0):
+            or g["emberSeconds"] not in (10, 16) or g["objectTimerMultiplier"] not in (1, 2)):
         raise ValueError("Invalid nudge interval, history length or object timer")
     if not 1 <= p["memoryYears"] <= 5 or not 0 <= g["foodBonusSeconds"] or g["founderGraceYears"] < 0:
         raise ValueError("Use a 1–5 year memory period and nonnegative bonus and grace values")
@@ -173,6 +173,14 @@ def build_id():
     return dict(patches=expected, binary=actual)
 
 
+def python_runtime():
+    names = [line.split("==")[0] for line in (HERE / "requirements.lock").read_text().splitlines()]
+    script = ("import json,sys,platform,importlib.metadata as m;"
+              "installed={d.name.lower().replace('_','-'):d.version for d in m.distributions()};"
+              "print(json.dumps(dict(version=platform.python_version(),packages={k:installed.get(k) for k in sys.argv[1:]})))")
+    return json.loads(output(PYTHON, "-B", "-c", script, *names, env=BASE))
+
+
 def resolve(c, name, mock, rounds=None):
     validate(c)
     route = c["route"]
@@ -192,7 +200,7 @@ def resolve(c, name, mock, rounds=None):
     prompts["roles"] = read(HERE / "roles.json") if c["player"]["roles"] else {}
     src = source(ROOT, RUNTIME)
     plan = dict(schema=1, name=name, mock=mock, settings=c, source=src, native=build_id(),
-                node=output("node", "-v"), durationSeconds=c["durationSeconds"], route=route,
+                node=output("node", "-v"), python=python_runtime(), durationSeconds=c["durationSeconds"], route=route,
                 stream=c["stream"] | (dict(director="heuristic", narratorIntervalMs=0) if mock else {}),
                 env=env, effective=effective, prompts=prompts)
     if route["kind"] == "vllm":

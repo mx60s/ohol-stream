@@ -33,13 +33,14 @@ config.llmApiKey = key;
 let run: RunController | undefined;
 let server: ReturnType<typeof spawn> | undefined;
 let startedAt = 0, stopReason = "", failed = false, admitted = false;
+let lastCheckpoint = 0;
 const born = new Set<number>(), dead = new Set<number>();
 const stop = (why: string, error = false) => { stopReason ||= why; failed ||= error; };
 function status(phase: string) {
   const turns = run?.pop.turns;
   return {id: plan.name, mock: plan.mock, runId: run?.runId, eventsDir: run?.log.dir,
     model: config.llmModel, phase, startedAt, now: Date.now(), stopReason, failed,
-    turn: turns?.n ?? 0, gameTime: turns?.gameTimeNow(), births: born.size, deaths: dead.size,
+    turn: turns?.n ?? 0, lastCheckpoint, gameTime: turns?.gameTimeNow(), births: born.size, deaths: dead.size,
     alive: born.size - dead.size, costUsd: run?.pop.llm.totalCost ?? 0};
 }
 
@@ -128,7 +129,9 @@ async function play(gd: GameData) {
   });
   pop.readyForTurns = () => !stopReason;
   pop.onDecisionFrame = recorder(log);
+  pop.onCheckpointError = n => stop("checkpoint-failed-" + n, true);
   pop.onRoundSaved = n => {
+    lastCheckpoint = n;
     if (plan.mock && n >= plan.mockRounds) {
       void pop.turns!.stop();
       stop("mock-complete");
@@ -151,7 +154,7 @@ async function play(gd: GameData) {
     if (pop.halted || pop.turns?.saveFailures()) stop("population-halted", true);
     if (!admitted && elapsed > 30) stop("founder-timeout", true);
     const fs = statfsSync(dir);
-    if (fs.bavail * fs.bsize < 1024 ** 3) stop("disk-reserve");
+    if (fs.bavail * fs.bsize < 2 * 1024 ** 3) stop("disk-reserve");
     await sleep(250);
   }
 }
@@ -166,12 +169,18 @@ try {
 } finally {
   save("status.json", status("stopping"));
   try {
+    // Let the server finish an open act and publish its save before freezing the clock.
+    const until = performance.now() + 3500;
+    while (!failed && run?.pop.turns?.phase === "act" && performance.now() < until) await sleep(25);
     if (run) await Promise.race([run.shutdown(), sleep(10000).then(() => {throw Error("Shutdown timeout")})]);
-    if (stopReason === "mock-complete") {
-      const folder = join(config.checkpointDir, run!.runId!, "round-" + String(run!.pop.turns!.n).padStart(8, "0"));
+    if (lastCheckpoint) {
+      const folder = join(config.checkpointDir, run!.runId!, "round-" + String(lastCheckpoint).padStart(8, "0"));
       const saved = loadRound(folder);
       assert.equal(saved.runId, run!.runId);
-      assert.equal(saved.round, run!.pop.turns!.n);
+      assert.equal(saved.round, lastCheckpoint);
+    }
+    if (stopReason === "mock-complete") {
+      assert.equal(lastCheckpoint, plan.mockRounds);
       assert.equal(run!.pop.llm.totalCost, 0);
     }
   } catch (error) { console.error(error); failed = true; }

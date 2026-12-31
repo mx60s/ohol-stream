@@ -310,6 +310,7 @@ export class Population implements SpeechSink {
   readyForTurns?: () => boolean;
   onDecisionFrame?: (agents: Agent[], turn: number, gameTime: number | null) => void;
   onRoundSaved?: (round: number) => void;
+  onCheckpointError?: (round: number) => void;
   /** thinking turns (THINK_TURN=1 with the turn clock): the world's thinkers and their counts (agent/thinkturn.ts) */
   thinkGate: ThinkGate | null = null;
   /** per-life model routing for the study arm (agent/router.ts); null without a life store */
@@ -501,6 +502,7 @@ export class Population implements SpeechSink {
               this.onRoundSaved?.(n);
             } catch (e) {
               console.warn("Round checkpoint skipped", n, (e as Error).message);
+              this.onCheckpointError?.(n);
             }
           }
         },

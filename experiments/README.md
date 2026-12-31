@@ -25,7 +25,7 @@ Configuration applies in order from defaults, optional `--from`, `--config`, `--
 | Player | Community, home base, founder/parent roles, edible labels and loop recovery are on. Memory uses five-year periods and reflection runs in the background. Set `player.clothing=true` for the [successor menu and searches](../deploy/west89/clothing-release.json). Session 009 used the original menu. |
 | Personality | Seed, founder profile order, noise, inheritance and mutation are recorded. Hosted play uses gain 0. [qwen.json](qwen.json) selects a self-hosted model with gain 0.5. |
 | Stream | Jev every 10 seconds, 30-second minimum shot, four-minute maximum and eight-second death hold. Set `stream.director=heuristic` for a free camera. Set `stream.narratorIntervalMs=90000` to enable occasional captions. |
-| Run length | Rehearsals use one checkpoint by default. `--rounds 100` runs ten at the default interval. The duration is a wall-clock limit. The 384 GiB log setting is a ceiling, not a reservation. The launcher also stops near 1 GiB of free disk. |
+| Run length | Rehearsals use one checkpoint by default. `--rounds 100` runs ten at the default interval. The duration is a wall-clock limit. The 384 GiB log setting is a ceiling, not a reservation. The launcher also stops near 2 GiB of free disk. |
 
 ## Paired Qwen runs
 
@@ -50,7 +50,7 @@ Mocks exercise the game and request shape with scripted replies. The real worker
 | `catalog.json`, `logs/*/settings.json` | Verified food changes and runtime settings. |
 | `logs/*/` | Life histories, actions, prompts, model replies, traits, positions and observed terrain. `logs/stream.jsonl` records camera sessions. |
 | `receipts.jsonl` | Player request digests and accounting. An unconfirmed charge retains its reservation. |
-| `status.json`, `final.json`, `relay-stop.json` | Current progress, final state and any relay failure. |
+| `status.json`, `final.json`, `relay-stop.json` | Current progress, last verified checkpoint, final state and any relay failure. |
 | `checkpoints/` | Round snapshots. Archives include these and the logs. The disposable `catalog/` and mutable `world/` are excluded. |
 
 Run `shasum -a 256 -c NAME.tar.gz.sha256` in the storage directory after copying an archive. A log archive supports analysis. It does not contain a running host or provide automatic world continuation. Keep a separate private backup of the full folder for world recovery.

@@ -65,7 +65,7 @@ def changes(a, b):
 
 def conditions(plan):
     return {k: plan.get(k) for k in ["settings", "effective", "prompts", "stream", "mock",
-                                      "mockRounds", "native", "steering", "node"]} | {
+                                      "mockRounds", "native", "steering", "node", "python"]} | {
         "env": {k: v for k, v in plan["env"].items() if k != "RUN_ID"}}
 
 

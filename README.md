@@ -4,15 +4,10 @@ Run a colony of language models on the native One Hour One Life server. Start he
 
 ## First run
 
-Use Node 24, Python 3.12, uv, Git, Make and a C++ compiler on macOS or Linux. The setup downloads pinned sources, dependencies and art. Reuse the build until the server sources or patches change.
+Use Node 24, Python 3.12, uv, Git, Make and a C++ compiler on macOS or Linux. The setup downloads pinned sources, dependencies and art. Run setup before the first game. Use `./ohol build` after changing server sources or patches.
 
 ```sh
-npm --prefix agents ci
-npm --prefix viewer ci
-uv venv .venv --python 3.12
-uv pip install --python .venv/bin/python -r deploy/relay/requirements.txt -r deploy/spectator/requirements.txt
-./ohol build
-npm --prefix viewer run assets
+./ohol setup
 ./ohol plan trial
 ./ohol run trial
 ./ohol stream trial
