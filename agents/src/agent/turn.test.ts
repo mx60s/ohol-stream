@@ -2,10 +2,15 @@
 // what reaches the model's next observation, action lists, stale targets.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { GameData } from "../game/gameData.ts";
 import { FakeGame } from "../game/fakeGame.ts";
 import { Body } from "../game/body.ts";
 import { Agent, type AgentHooks } from "./agent.ts";
+import { emptyTrace } from "./trace.ts";
+import { resultText } from "./traceview.ts";
 import type { Config } from "../config.ts";
 import type { Llm, LlmResult, ChatMessage } from "./llm.ts";
 import type { EventLog } from "../events.ts";
@@ -56,6 +61,117 @@ function camp() {
   return g;
 }
 
+test("an empty map leaves a starving player their decision and preserves the next chance to eat", async () => {
+  const g = camp();
+  g.world.food = g.food = 1;
+  const turns = { now: () => 0, gameTime: () => 1000, n: () => 1, acts: () => 1, actWindow: async () => {}, turns: async (n: number) => n };
+  const { a, A, seen } = agentFor(g, [], { turnClock: true, turnGameS: 2.4, timeScale: 1 }, { turns });
+  const first = await a.decideTurn();
+  assert.ok(first && first.kind !== "reflex");
+  assert.equal(seen.length, 1);
+  assert.equal(A.lastReflexGameS, null);
+  g.world.self!.held.id = id("Gooseberry");
+  assert.equal((await a.decideTurn())?.kind, "reflex", "held food needs no source on the map");
+  g.world.self!.held.id = 0;
+  g.world.handle({ type: "MX", changes: [{ x: 1, y: 0, floor: 0, obj: { id: id("Wild Gooseberry Bush"), contained: [] }, responsibleId: -1 }] });
+  assert.equal((await a.decideTurn())?.kind, "reflex");
+  assert.equal(seen.length, 1);
+});
+
+test("the starvation reflex uses server game seconds across retries, time-scale changes and process restarts", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ohol-reflex-"));
+  try {
+    let gameTime = 1000, attempts = 1, wall = 1_000_000;
+    const setup = (k: number) => {
+      const now = () => wall + (gameTime - 1000) * k * 1000;
+      const g = new FakeGame(gd, 1, 0, now);
+      g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: 0, female: true });
+      g.food = 2;
+      g.setTile(1, 0, id("Wild Gooseberry Bush"));
+      g.start();
+      const turns = { now, gameTime: () => gameTime, n: () => attempts, acts: () => Math.floor((gameTime - 1000) / 2.4),
+        actWindow: async () => {}, turns: async (n: number) => n };
+      return { g, ...agentFor(g, [], { logDir: dir, turnClock: true, turnGameS: 2.4, timeScale: k }, { turns }) };
+    };
+    const first = setup(1);
+    const plan = await first.a.decideTurn();
+    assert.equal(plan?.kind, "reflex");
+    await first.a.actTurn(plan!);
+    assert.ok(first.g.world.food > 2);
+    first.g.world.food = 2; // hungry again before the cooldown expires
+    // Frozen for a wall day, retried many times; the same body then reconnects at a different time scale.
+    wall += 86_400_000;
+    attempts += 123;
+    assert.equal(first.A.reflexDue(), false);
+    const next = setup(0.33);
+    assert.ok(next.A.restoreState(next.g.world, 1).st);
+    for (const [elapsed, due] of [[0, false], [8 * 2.4, false], [20, true], [9 * 2.4, true]] as const) {
+      gameTime = 1000 + elapsed;
+      assert.equal(first.A.reflexDue(), due);
+      assert.equal(next.A.reflexDue(), due);
+    }
+    gameTime = 999;
+    assert.equal(next.A.reflexDue(), true, "a server rolled back past this reflex has not run it");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("goals, reminders, history, thoughts and kept notes keep their turn ages across a scale change, including legacy saves", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ohol-scale-resume-"));
+  try {
+    const savedNow = Date.now(), newNow = savedNow + 86_400_000;
+    for (const legacy of [false, true]) {
+      const runId = legacy ? "old-pilot" : "new-pilot";
+      const rig = (timeScale: number, now: number, game: number) => {
+        const g = new FakeGame(gd, 1, 0, () => now);
+        g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: 0, female: true });
+        g.start();
+        const turns = { now: () => now, gameTime: () => game, actWindow: async () => {}, turns: async (n: number) => n };
+        return { g, ...agentFor(g, [], { runId, logDir: dir, turnClock: true, turnGameS: 2.4, timeScale }, { turns }) };
+      };
+      const first = rig(1, savedNow, 1000);
+      const at = savedNow - 12_000; // five completed windows before the save
+      first.A.goal = "find the pond";
+      first.A.goalSetAt = at;
+      first.A.lastGoalReminderAt = savedNow - 2400;
+      first.A.history = [{ t: at, action: "go", result: "arrived" }];
+      first.A.recentThoughts = [{ t: at, text: "try east" }];
+      first.A.lifeTurn0 = savedNow - 600_000;
+      first.a.kept.reset(1);
+      first.a.kept.remember("the pond is east", at);
+      first.a.saveState();
+      if (legacy) {
+        // Old files have no scale. A matching settings.json exists for each process that played this run.
+        for (const [start, k] of [[savedNow - 10_000, 1], [newNow - 10_000, 0.33]]) {
+          const session = path.join(dir, `${runId}-${new Date(start).toISOString().replace(/[:.]/g, "-")}`);
+          mkdirSync(session, { recursive: true });
+          writeFileSync(path.join(session, "settings.json"), JSON.stringify({ effective: { config: { timeScale: k } } }));
+        }
+        const state = JSON.parse(readFileSync(first.A.stateFile, "utf8"));
+        delete state.timeScale;
+        writeFileSync(first.A.stateFile, JSON.stringify(state));
+        const file = first.a.kept.file!;
+        const notes = JSON.parse(readFileSync(file, "utf8"));
+        delete notes.frame.timeScale;
+        writeFileSync(file, JSON.stringify(notes));
+      }
+      const next = rig(0.33, newNow, 1012); // five more windows passed in the game, one wall day passed outside it
+      const restored = next.A.restoreState(next.g.world, 1).st;
+      next.A.restoreKept(next.g.world, 1);
+      const tenTurnsAgo = newNow - 10 * 792;
+      assert.equal(next.A.goalSetAt, tenTurnsAgo);
+      assert.equal(next.A.history[0].t, tenTurnsAgo);
+      assert.equal(next.A.recentThoughts[0].t, tenTurnsAgo);
+      assert.deepEqual(next.a.kept.entries, [{ t: tenTurnsAgo, text: "the pond is east" }]);
+      assert.equal(next.A.lastGoalReminderAt, newNow - 6 * 792);
+      assert.equal(restored.lifeTurn0, newNow - 255 * 792);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("provider errors never reach the model: logged only, nothing in the next observation", async () => {
   const g = camp();
   const { A, seen, logged } = agentFor(g, [new Error('LLM HTTP 402: {"error":{"message":"Insufficient credits"}}'), '{"action":{"type":"wait"}}']);
@@ -68,6 +184,14 @@ test("provider errors never reach the model: logged only, nothing in the next ob
 });
 
 const results = (A: Record<string, any>) => A.history.map((h: { action: string; result: string }) => `${h.action} -> ${h.result}`);
+
+test("a turn-clock wait cut short at shutdown reports the actual wait and skips remaining steps", async () => {
+  const turns = { now: Date.now, actWindow: async () => {}, turns: async () => 1 };
+  const { A } = agentFor(camp(), [], {}, { turns });
+  await A.runSteps([{ type: "wait", turns: 4 }, { type: "go", x: 1, y: 0 }]);
+  assert.match(A.history[0].result, /waited 1 of 4 turns before play was interrupted/);
+  assert.match(A.history[1].result, /skipped because step 1/);
+});
 
 test("actions list: steps run back to back in order, each result reported", async () => {
   const g = camp();
@@ -89,7 +213,7 @@ test("actions list: a failed step stops the rest, and the skip says why", async 
   const r = results(A);
   assert.equal(r.length, 2, r.join("\n"));
   assert.match(r[0], /nothing happened/);
-  assert.match(r[1], /^\(not done: use \(4, 0\), drop\) -> skipped because step 1 didn't work/);
+  assert.equal(r[1], "(not done: use (4, 0), drop) -> skipped because step 1 (use (9, 9)) didn't work: use at (9,9): nothing happened (the tile at (9,9) is empty); ran step 1 of 3");
 });
 
 test("actions list: a salient event stops the rest", async () => {
@@ -104,7 +228,7 @@ test("actions list: a salient event stops the rest", async () => {
   await A.turn();
   const r = results(A);
   assert.equal(r.length, 2, r.join("\n"));
-  assert.match(r[1], /skipped because something happened: your baby #2 says "F"/);
+  assert.equal(r[1], '(not done: use (4, 0)) -> skipped because something happened: your baby #2 says "F" (hungry); ran step 1 of 2');
 });
 
 test("actions list: capped at ACTION_LIST_MAX; invalid later steps are not run and the model is told", async () => {
@@ -128,6 +252,197 @@ function changeTile(g: FakeGame, x: number, y: number, objId: number, by = -1) {
   g.setTile(x, y, objId);
   g.world.handle({ type: "MX", changes: [{ x, y, floor: 0, obj: { id: objId, contained: [] }, responsibleId: by }] });
 }
+
+function namedUse(held: string, target: string, distance = 4, others: number[] = []) {
+  const g = new FakeGame(gd);
+  g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: held ? id(held) : 0, female: true });
+  for (const id of others) g.addPlayer({ id, x: 1, y: 1, age: 20, held: 0, female: true });
+  g.setTile(distance, 0, id(target));
+  g.start();
+  const { A, seen } = agentFor(g, [], { traceFormat: true });
+  A.trace = emptyTrace();
+  const body: Body = A.body;
+  return { g, body, seen, A, use: () => A.execute({ type: "use", target }) as Promise<string> };
+}
+
+test("named use cannot act on the replacement after walking, or redirect to another copy", async () => {
+  // Baseline r859: a second sharp stone aimed at a long shaft turned the replacement short shaft into stakes.
+  for (const held of ["Sharp Stone", "Fire Bow Drill"]) {
+    const { g, body, seen, use } = namedUse(held, "Long Straight Shaft");
+    changeTile(g, 6, 0, id("Long Straight Shaft"));
+    body.onWalk = () => changeTile(g, 4, 0, id("Short Shaft"), 7);
+    const result = await use();
+    assert.match(resultText("use", result, {}), /Long Straight Shaft .*changed by the time you acted: it is now Short Shaft/);
+    assert.equal(g.tile(4, 0), id("Short Shaft"));
+    assert.equal(g.tile(6, 0), id("Long Straight Shaft"));
+    assert.equal(g.sent.some(c => c.startsWith("USE ")), false);
+    assert.equal(body.lastNoop, null);
+    assert.equal(seen.length, 0);
+  }
+});
+
+test("named use attributes one witnessed edit only by a name this life knows unambiguously", async () => {
+  for (const knows of ["unique", "unknown", "ambiguous"]) {
+    const { g, body, A, use } = namedUse("Sharp Stone", "Long Straight Shaft", 1, [7, 8]);
+    g.world.names.set(7, "LIRA DAWN"); // server metadata alone does not introduce a stranger
+    if (knows !== "unknown") A.acq.learn(7, "LIRA DAWN");
+    if (knows === "ambiguous") A.acq.learn(8, "LIRA DAWN");
+    body.actionWindow = async () => changeTile(g, 1, 0, id("Short Shaft"), -7);
+    const raw = await use();
+    const text = resultText("use", raw, {});
+    assert.match(text, /^Nothing happened: .*it is now Short Shaft\./);
+    assert.match(text, knows === "unique" ? /LIRA DAWN last changed the tile\.$/ : /Someone last changed the tile\.$/);
+    if (knows !== "unique") assert.doesNotMatch(raw + text, /LIRA/);
+  }
+});
+
+test("a swap can put down an item without picking anything up", () => {
+  const raw = "swap: tile (-302,474) nothing -> Straight Branch; holding Straight Branch -> nothing";
+  const text = resultText('drop "Sharp Stone"', raw, { from: [-309, 479], to: [-303, 474] });
+  assert.equal(text, "You walked 6 tiles to (-303, 474) and put the Straight Branch down at (-302, 474).");
+  assert.equal(resultText("drop", raw + " (your path passed within 2 tiles of a Bear at (-301,474); no safer way around)"),
+    "You put the Straight Branch down at (-302, 474).");
+  assert.equal(resultText("drop", "swap: tile (1,0) Sharp Stone -> Stone; holding Stone -> Sharp Stone"),
+    "You put the Stone down at (1, 0) and picked up the Sharp Stone that was lying there.");
+  assert.equal(resultText("swap", "swap: tile (1,0) Stone -> nothing; holding nothing -> Stone"),
+    "You picked up the Stone at (1, 0).");
+});
+
+test("swap reports only a recent witnessed editor before a one-sided placement", async () => {
+  for (const why of ["known", "unknown", "ambiguous", "hidden", "stale", "unattributed"]) {
+    const { g, A } = namedUse("Straight Branch", "Sharp Stone", 1, [7, 8]);
+    g.world.names.set(7, "DYLANNE");
+    if (why !== "unknown") A.acq.learn(7, "DYLANNE");
+    if (why === "ambiguous") A.acq.learn(8, "DYLANNE");
+    const sent: string[] = [];
+    const body = new Body({ send(cmd) {
+      sent.push(cmd);
+      changeTile(g, 1, 0, id("Straight Branch"), 1);
+      g.world.self!.held = { id: 0, contained: [] };
+    } }, g.world, gd);
+    body.editorName = actor => A.people().uniqueKnownName(actor);
+    body.actionWindow = async () => {
+      if (why === "hidden") g.world.players.get(7)!.x = 80;
+      changeTile(g, 1, 0, 0, why === "unattributed" ? -1 : 7);
+      if (why === "stale") g.world.cell(1, 0)!.t -= 7000;
+    };
+    const text = resultText("drop", await body.swap(1, 0));
+    assert.deepEqual(sent, ["SWAP 1 0"]);
+    const who = why === "known" ? "DYLANNE" : why === "unknown" || why === "ambiguous" ? "Someone" : "";
+    assert.equal(text, "You put the Straight Branch down at (1, 0)." + (who ? ` ${who} last changed the tile before you acted.` : ""), why);
+  }
+});
+
+test("a different editor during SWAP is not credited as our swap", async () => {
+  const { g, A } = namedUse("Straight Branch", "Sharp Stone", 1, [7]);
+  A.acq.learn(7, "DYLANNE");
+  const body = new Body({ send() { changeTile(g, 1, 0, 0, 7); } }, g.world, gd);
+  body.editorName = actor => A.people().uniqueKnownName(actor);
+  assert.equal(resultText("drop", await body.swap(1, 0)),
+    "DYLANNE last changed the tile at (1, 0) during your attempt. It is now empty. You still hold Straight Branch.");
+});
+
+test("named use credits just the last witnessed edit during a walk, including two changes to wall stakes", async () => {
+  // Pilot 7 rounds 154–155: the floor stakes changed twice before Elara arrived with adobe.
+  for (const last of [7, 8, 9]) {
+    const { g, body, A, use } = namedUse("Adobe", "Floor Stakes", 4, [7, 8, 9]);
+    A.acq.learn(7, "LIORA");
+    A.acq.learn(8, "HARUKA");
+    g.world.names.set(9, "UNINTRODUCED");
+    body.onWalk = () => {
+      changeTile(g, 4, 0, id("Auto-Orienting Wall Stakes"), 7);
+      changeTile(g, 4, 0, id("Free-standing North-South Wall Stakes"), -last);
+    };
+    const text = resultText("use", await use());
+    const who = last === 7 ? "LIORA" : last === 8 ? "HARUKA" : "Someone";
+    assert.ok(text.endsWith(`it is now Free-standing North-South Wall Stakes. ${who} last changed the tile.`), text);
+    assert.equal(g.sent.some(c => c.startsWith("USE ")), false);
+  }
+});
+
+test("a stale, hidden or missing first edit or a map refresh breaks the witness chain", async () => {
+  for (const why of ["stale", "hidden", "missing", "refresh"]) {
+    const { g, body, A, use } = namedUse("Adobe", "Floor Stakes", 1, [7, 8]);
+    A.acq.learn(8, "LIORA");
+    body.actionWindow = async () => {
+      if (why === "hidden") g.world.players.get(7)!.x = 80;
+      changeTile(g, 1, 0, id("Auto-Orienting Wall Stakes"), why === "missing" ? -1 : 7);
+      const first = g.world.cell(1, 0)!;
+      if (why === "stale") first.t -= 7000;
+      if (why === "refresh") g.world.handle({ type: "MC", chunk: { x: 1, y: 0, w: 1, h: 1,
+        cells: [{ biome: 0, floor: 0, obj: first.obj }] } });
+      changeTile(g, 1, 0, id("Free-standing North-South Wall Stakes"), 8);
+    };
+    assert.match(await use(), /Free-standing North-South Wall Stakes; you did nothing$/, why);
+  }
+});
+
+test("a post-send USE conflict names only a witnessed editor known unambiguously", async () => {
+  for (const why of ["known", "unknown", "ambiguous", "hidden"]) {
+    const { g, A } = namedUse("Stone", "Free-standing North-South Wall Stakes", 1, [7, 8]);
+    g.world.names.set(7, "ELARA");
+    if (why !== "unknown") A.acq.learn(7, "ELARA");
+    if (why === "ambiguous") A.acq.learn(8, "ELARA");
+    if (why === "hidden") g.world.players.get(7)!.x = 80;
+    const body = new Body({ send(cmd) {
+      assert.match(cmd, /^USE /);
+      changeTile(g, 1, 0, id("Partial Adobe Wall"), 7);
+    } }, g.world, gd);
+    body.editorName = actor => A.people().uniqueKnownName(actor);
+    const text = resultText("use", await body.use(1, 0));
+    const who = why === "known" ? "ELARA last" : "Someone else";
+    assert.equal(text, `${who} changed the tile at (1, 0) during your attempt. It now holds a Partial Adobe Wall. You still hold Stone.`);
+  }
+});
+
+test("named use omits attribution for unseen, stale or intervening changes", async () => {
+  for (const why of ["hidden at edit", "left before action", "old", "multiple", "other tile"]) {
+    const { g, body, A, use } = namedUse("", "Stone", 1, [7]);
+    A.acq.learn(7, "LIRA DAWN");
+    const actor = g.world.players.get(7)!;
+    body.actionWindow = async () => {
+      if (why === "hidden at edit") actor.x = 80;
+      if (why === "multiple") {
+        changeTile(g, 1, 0, 0);
+        changeTile(g, 1, 0, id("Stone"));
+      }
+      if (why === "other tile") changeTile(g, 2, 0, id("Stone"), 7);
+      changeTile(g, 1, 0, 0, why === "other tile" ? -1 : 7);
+      if (why === "old") g.world.cell(1, 0)!.t -= 7000;
+      actor.x = why === "left before action" ? 80 : 1;
+    };
+    const raw = await use();
+    assert.match(raw, /is gone since you looked; you did nothing$/, why);
+    assert.doesNotMatch(resultText("use", raw, {}), /LIRA|Someone/, why);
+  }
+});
+
+test("named use checks at the write window, including a container that disappeared", async () => {
+  for (const target of ["Stone", "Basket"]) {
+    const { g, body, use } = namedUse("", target, 1);
+    if (target === "Basket") g.world.handle({ type: "MX", changes: [
+      { x: 1, y: 0, floor: 0, obj: { id: id(target), contained: [{id: id("Stone"), sub: []}] }, responsibleId: 7 },
+    ] });
+    body.actionWindow = async () => changeTile(g, 1, 0, 0, 7);
+    assert.match(await use(), /is gone since you looked/);
+    assert.equal(g.sent.some(c => /^(USE|REMV) /.test(c)), false);
+  }
+});
+
+test("named use permits the same target, another use count and a natural next stage", async () => {
+  const bush = id("Wild Gooseberry Bush");
+  for (const [held, target, next] of [
+    ["Sharp Stone", "Straight Branch", id("Straight Branch")],
+    ["", "Wild Gooseberry Bush", gd.transition(0, bush)!.newTarget],
+    ["Kindling", "Smoldering Tinder", id("Burning Tinder")],
+  ] as const) {
+    const { g, body, use } = namedUse(held, target, 1);
+    body.actionWindow = async () => changeTile(g, 1, 0, next, 7);
+    const result = await use();
+    assert.equal(g.sent.filter(c => c === `USE 1 0 ${next}`).length, 1, result);
+    assert.match(result, /^use: /);
+  }
+});
 
 test("staleness: a target that changed while the model was thinking is not acted on, and the model is told", async () => {
   const g = camp();
@@ -297,6 +612,17 @@ function family(motherName: string | null, daughterName: string | null) {
 
 const says = (g: FakeGame) => g.sent.filter((c) => c.startsWith("SAY ")).map((c) => c.slice("SAY 0 0 ".length));
 
+test("a pending founder can use a taken surname as her first name and no legacy list reaches the prompt", async () => {
+  const g = family(null, null);
+  g.world.handle({ type: "NM", names: [{ id: 1, first: "?", last: "HALL" }] });
+  const { A, seen } = agentFor(g, ['{"say":"I AM LUNA","action":{"type":"wait"}}'], {}, { takenSurnames: () => ["LUNA"] });
+  A.sleepInterruptible = async () => {};
+  await A.turn();
+  assert.deepEqual(says(g), ["I AM LUNA"]);
+  assert.match(seen[0], /Your surname is HALL\. Choose your first name/);
+  assert.doesNotMatch(seen[0], /<FAMILY NAME>|Family names already taken/);
+});
+
 test("naming: an unnamed Eve can't found a family with a surname any family has used; she is told which are taken", async () => {
   const g = family(null, null);
   const taken = ["DAWN", "SOL"];
@@ -421,4 +747,48 @@ test("search: a lookup with no game action; its steps stay in every observation 
   assert.match(results(A).at(-1), /^search "" -> search cleared$/);
   await A.turn();
   assert.doesNotMatch(seen[5], /== SEARCH/);
+});
+
+test("wiring: the new action forms reach Body (take_out item, drop/take_out worn, use item, emote, command) and their results are recorded", async () => {
+  const g = new FakeGame(gd);
+  g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: 0, female: true, clothing: [0, 0, 0, 0, 0, id("Backpack")] });
+  g.setTile(1, 0, id("Basket"));
+  g.contents.set("1,0", [id("Stone"), id("Gooseberry"), id("Stone")]);
+  g.food = 15;
+  g.start();
+  const { A } = agentFor(g, [
+    '{"actions":[{"type":"take_out","x":1,"y":0,"item":"Gooseberry"},{"type":"drop","worn":"backpack"},{"type":"take_out","worn":5,"item":"Gooseberry"},{"type":"emote","name":"wave"},{"type":"command","name":"/LEADER"}]}',
+    '{"action":{"type":"use","x":1,"y":0,"item":"Stone"}}',
+  ], { actionListMax: 5 });
+  await A.turn();
+  const r = results(A);
+  assert.equal(r.length, 5, r.join("\n"));
+  assert.match(r[0], /^take_out \(1, 0\) "Gooseberry" \[step 1\/5\] -> take out: .*holding nothing -> Gooseberry/);
+  assert.match(r[1], /^drop worn 5 \[step 2\/5\] -> put the Gooseberry into the Backpack you wear/);
+  assert.match(r[2], /^take_out worn 5 "Gooseberry" \[step 3\/5\] -> took Gooseberry out of the Backpack you wear/);
+  assert.match(r[3], /^emote wave \[step 4\/5\] -> you made the "wave" emote/);
+  assert.match(r[4], /^command LEADER \[step 5\/5\] -> \/LEADER: NO LEADER/);
+  await A.turn();
+  assert.match(results(A).at(-1), /^use \(1, 0\) "Stone" -> use at \(1,0\): not done: things inside the Basket can't be used on/);
+  assert.deepEqual(g.sent.filter((c) => /^(REMV|SELF|SREMV|EMOT|LEAD)/.test(c)), ["REMV 1 0 1", "SELF 0 0 5", "SREMV 0 0 5 0", "EMOT 0 0 36", "LEAD 0 0"]);
+});
+
+test("wiring: our own reading aloud is not our speech (no lastSaid); graves in view are asked about on map and position updates only", async () => {
+  const { askGraves } = await import("./agent.ts");
+  const g = new FakeGame(gd);
+  g.addPlayer({ id: 1, x: 0, y: 0, age: 20, held: id("Written Paper"), female: true });
+  g.setTile(3, 0, id("Grave"));
+  g.food = 15;
+  g.start();
+  const { A } = agentFor(g, []);
+  A.heardLine(g.world, { t: 0, speakerId: 1, x: 0, y: 0, text: "BERRIES HERE", read: true });
+  assert.equal(A.lastSaid, null);
+  A.heardLine(g.world, { t: 0, speakerId: 1, x: 0, y: 0, text: "HELLO" });
+  assert.equal(A.lastSaid, "HELLO");
+  const sent: string[] = [];
+  askGraves(g.world, "PS", (c) => sent.push(c));
+  assert.equal(sent.length, 0);
+  askGraves(g.world, "MX", (c) => sent.push(c));
+  askGraves(g.world, "PU", (c) => sent.push(c));
+  assert.deepEqual(sent, ["GRAVE 3 0"], "once");
 });

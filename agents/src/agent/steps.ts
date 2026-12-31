@@ -6,6 +6,7 @@
 import type { World } from "../game/world.ts";
 import type { GameData } from "../game/gameData.ts";
 import type { Action } from "./reply.ts";
+import { peopleShown } from "./observe.ts";
 
 /**
  * True if a step's result text (from Body / Agent.execute) means it didn't
@@ -29,6 +30,7 @@ const FAIL: RegExp[] = [
   /hands are full/i,
   /^need /i,
   /^nobody at /i,
+  /is not in view/i,
   /^unknown action/i,
   /^error/i,
   /isn't nearby|person #\d+ left/i,
@@ -37,7 +39,7 @@ const FAIL: RegExp[] = [
   /no empty spot/i,
   /\bnot found\b/i,
   /changed since you looked|is gone since you looked/i,
-  /didn't wait/i,
+  /didn't wait|before play was interrupted/i,
   /did nothing/i,
   /: not done:/i,
   /wounded you/i,
@@ -51,6 +53,8 @@ export interface Seen {
   t: number;
   tiles: Map<string, number>;
   people: Map<number, [number, number]>;
+  /** the people the observation showed (observe.ts peopleShown): PERSON_NAMES resolves names among these only */
+  shown?: number[];
   /** what we held */
   held: number;
 }
@@ -70,7 +74,7 @@ export function seenSnapshot(w: World, now = Date.now()): Seen {
       }
     for (const p of w.players.values()) people.set(p.id, w.posOf(p));
   }
-  return { t: now, tiles, people, held: me?.held.id ?? 0 };
+  return { t: now, tiles, people, shown: peopleShown(w, now).map((p) => p.id), held: me?.held.id ?? 0 };
 }
 
 const TILE_ACTIONS = new Set(["use", "swap", "take_out", "forage"]);
@@ -110,20 +114,25 @@ function heldChange(w: World, gd: GameData, seen: Seen): string {
   return `(your ${gd.name(seen.held)} had become ${gd.name(now)}) `;
 }
 
+/** Check the tile originally resolved, even if another copy is now closer. */
+export function tileStaleness(w: World, gd: GameData, x: number, y: number, was: number): { skip: boolean; text: string } | null {
+  const cell = w.cell(x, y);
+  const now = cell?.obj.id ?? 0;
+  if (gd.base(was) === gd.base(now) || (cell?.by != null && cell.by === w.selfId)) return null;
+  if (!was) return null; // was empty: nothing the model could have meant there changed
+  if (now && decaysInto(gd, was, now)) return { skip: false, text: `(the ${gd.name(was)} at (${x},${y}) had become ${gd.name(now)}) ` };
+  const text = now
+    ? `the ${gd.name(was)} at (${x},${y}) changed since you looked: it is now ${gd.name(now)}; you did nothing`
+    : `the ${gd.name(was)} at (${x},${y}) is gone since you looked; you did nothing`;
+  return { skip: true, text };
+}
+
 function targetStaleness(w: World, gd: GameData, seen: Seen, a: Action): { skip: boolean; text: string } | null {
   if (TILE_ACTIONS.has(a.type) && Number.isFinite(a.x) && Number.isFinite(a.y)) {
     const x = Math.round(a.x!), y = Math.round(a.y!);
     const was = seen.tiles.get(`${x},${y}`);
     if (was === undefined) return null;
-    const cell = w.cell(x, y);
-    const now = cell?.obj.id ?? 0;
-    if (gd.base(was) === gd.base(now) || (cell?.by != null && cell.by === w.selfId)) return null;
-    if (!was) return null; // was empty: nothing the model could have meant there changed
-    if (now && decaysInto(gd, was, now)) return { skip: false, text: `(the ${gd.name(was)} at (${x},${y}) had become ${gd.name(now)}) ` };
-    const text = now
-      ? `the ${gd.name(was)} at (${x},${y}) changed since you looked: it is now ${gd.name(now)}; you did nothing`
-      : `the ${gd.name(was)} at (${x},${y}) is gone since you looked; you did nothing`;
-    return { skip: true, text };
+    return tileStaleness(w, gd, x, y, was);
   }
   if ((a.type === "pick_up_baby" || a.type === "feed") && a.person) {
     const was = seen.people.get(a.person);

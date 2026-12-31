@@ -18,6 +18,7 @@ import type {
   Emote,
   Follow,
   Grave,
+  OldGrave,
 } from "./types.ts";
 
 /** Parses an integer, rejecting junk. */
@@ -212,6 +213,18 @@ function parseGrave(line: string): Grave {
   return { x: int(f[0]), y: int(f[1]), id: int(f[2]) };
 }
 
+// x y p_id po_id death_age underscored_name mother_id grandmother_id ... eve_id eve=eve_id
+// (server.cpp GRAVE: "~" for no name, lineage "0" when nobody is known, death_age -1 when unknown)
+function parseOldGrave(line: string): OldGrave {
+  const f = line.trim().split(/\s+/);
+  if (f.length < 6) throw new Error(`bad GO line: "${line}"`);
+  let eveId: number | null = null;
+  const rest = f.slice(6);
+  if (rest.length && rest[rest.length - 1].startsWith("eve=")) eveId = int(rest.pop()!.slice(4));
+  const name = f[5] === "~" ? null : f[5].replace(/_/g, " ");
+  return { x: int(f[0]), y: int(f[1]), id: int(f[2]), displayId: int(f[3]), yearsDead: num(f[4]), name, ancestors: rest.map(int).filter((n) => n !== 0), eveId: eveId && eveId > 0 ? eveId : null };
+}
+
 /** All whitespace-separated tokens across the message's lines. */
 function tokens(lines: string[]): string[] {
   return lines
@@ -265,8 +278,10 @@ function parseInner(raw: RawMessage): ServerMessage {
       return { type: "LN", lineages: lines.map(parseLineage) };
     case "NM":
       return { type: "NM", names: lines.map(parsePlayerName) };
-    case "DY": // "p_id [isSick]" per line; we only keep the id
-      return { type: "DY", ids: lines.map((l) => int(l.trim().split(/\s+/)[0])) };
+    case "DY": { // "p_id [isSick]" per line: dying from a wound, or (isSick 1) from a sickness
+      const rows = lines.map((l) => l.trim().split(/\s+/)).filter((f) => f[0]);
+      return { type: "DY", ids: rows.map((f) => int(f[0])), sick: rows.filter((f) => f[1] === "1").map((f) => int(f[0])) };
+    }
     case "HE":
       return { type: "HE", ids: lines.map((l) => int(l.trim())) };
     case "BW":
@@ -281,8 +296,49 @@ function parseInner(raw: RawMessage): ServerMessage {
     }
     case "FW":
       return { type: "FW", follows: lines.map(parseFollow) };
+    case "EX":
+      return {
+        type: "EX",
+        exiles: lines.map((l) => l.trim().split(/\s+/)).filter((f) => f.length >= 2).map((f) => ({ id: int(f[0]), by: int(f[1]) })),
+      };
     case "GV":
       return { type: "GV", graves: lines.map(parseGrave) };
+    case "WR": {
+      // eve_id_a eve_id_b war|peace, one pair per line
+      const pairs: { a: number; b: number; status: "war" | "peace" }[] = [];
+      for (const l of lines) {
+        const f = l.trim().split(/\s+/);
+        if (f.length < 3 || (f[2] !== "war" && f[2] !== "peace")) continue;
+        pairs.push({ a: int(f[0]), b: int(f[1]), status: f[2] });
+      }
+      return { type: "WR", pairs };
+    }
+    case "OW": {
+      // x y p_id p_id ... (no ids: nobody owns it any more)
+      const f = tokens(lines);
+      if (f.length < 2) throw new Error(`OW has ${f.length} fields, need 2+`);
+      return { type: "OW", x: int(f[0]), y: int(f[1]), owners: f.slice(2).map(int) };
+    }
+    case "MN": {
+      // x y o_id (protocol.txt MONUMENT_CALL)
+      const f = tokens(lines);
+      if (f.length < 3) throw new Error(`MN has ${f.length} fields, need 3`);
+      return { type: "MN", x: int(f[0]), y: int(f[1]), id: int(f[2]) };
+    }
+    case "RR": {
+      // p_id rocket_object_id (server.cpp startAHAPGrant)
+      const f = tokens(lines);
+      if (f.length < 2) throw new Error(`RR has ${f.length} fields, need 2`);
+      return { type: "RR", playerId: int(f[0]), objectId: int(f[1]) };
+    }
+    case "FD": {
+      // p_id x y (protocol.txt FLIGHT_DEST)
+      const f = tokens(lines);
+      if (f.length < 3) throw new Error(`FD has ${f.length} fields, need 3`);
+      return { type: "FD", playerId: int(f[0]), x: int(f[1]), y: int(f[2]) };
+    }
+    case "GO":
+      return { type: "GO", graves: lines.filter((l) => l.trim()).map(parseOldGrave) };
     case "LR": {
       const f = tokens(lines);
       if (f.length === 0) throw new Error("LR with no tool ids");
@@ -300,6 +356,12 @@ function parseInner(raw: RawMessage): ServerMessage {
       const text = lines.join(" ").replace(/\*\*/g, " / ").replace(/_/g, " ").replace(/\s+/g, " ").trim();
       if (!text) throw new Error("empty MS");
       return { type: "MS", text };
+    }
+    case "PJ": {
+      // "killer target" (server.cpp: when someone with a weapon starts an attack; target 0 = they stopped)
+      const f = tokens(lines);
+      if (f.length < 2) throw new Error(`PJ has ${f.length} fields, need 2`);
+      return { type: "PJ", killerId: int(f[0]), targetId: int(f[1]) };
     }
     case "PONG": {
       const id = (lines[0] ?? "").trim();

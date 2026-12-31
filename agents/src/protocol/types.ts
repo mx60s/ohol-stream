@@ -137,6 +137,21 @@ export interface Grave {
   id: number;
 }
 
+/** GO: who lies in a grave (answer to GRAVE x y; protocol.txt GRAVE_OLD) */
+export interface OldGrave {
+  x: number;
+  y: number;
+  /** the dead player's id; 0 = nobody known (a "forgotten person") */
+  id: number;
+  displayId: number;
+  /** game years since they died; -1 = unknown */
+  yearsDead: number;
+  name: string | null;
+  /** mother first, as LN */
+  ancestors: number[];
+  eveId: number | null;
+}
+
 export type ServerMessage =
   | { type: "PU"; updates: PlayerUpdate[] }
   | { type: "PM"; moves: PlayerMove[] }
@@ -149,16 +164,32 @@ export type ServerMessage =
   | { type: "HX"; heat: HeatChange }
   | { type: "LN"; lineages: Lineage[] }
   | { type: "NM"; names: PlayerName[] }
-  | { type: "DY"; ids: number[] }
+  /** dying players; `sick`: those of them dying of a sickness, not a wound (the server's isSick flag) */
+  | { type: "DY"; ids: number[]; sick?: number[] }
   | { type: "HE"; ids: number[] }
   | { type: "BW"; ids: number[] }
   | { type: "PE"; emotes: Emote[] }
   | { type: "CR"; craving: Craving }
   | { type: "FW"; follows: Follow[] }
+  /** exiles (protocol.txt EX): "<id> -1" clears id's list, then one "<id> <exilerId>" per person who exiled id */
+  | { type: "EX"; exiles: { id: number; by: number }[] }
   | { type: "GV"; graves: Grave[] }
+  | { type: "GO"; graves: OldGrave[] }
+  /** war and peace between families (protocol.txt WR): the full list; unlisted pairs are neutral */
+  | { type: "WR"; pairs: { a: number; b: number; status: "war" | "peace" }[] }
+  /** who owns the thing at x,y (protocol.txt OW; answer to OWNER x y, or sent on a change) */
+  | { type: "OW"; x: number; y: number; owners: number[] }
+  /** a monument call (Bell Tower rung, launch site placed, rocket countdown): the client's labelled arrow */
+  | { type: "MN"; x: number; y: number; id: number }
+  /** someone rides a rocket (the client plays the launch) */
+  | { type: "RR"; playerId: number; objectId: number }
+  /** someone's flight landed at x,y */
+  | { type: "FD"; playerId: number; x: number; y: number }
   | { type: "LR"; toolIds: number[] }
   /** a server notice to this player (tool slots, inheritance, property...); "_" = space, "**" = line break */
   | { type: "MS"; text: string }
+  /** POSSE_JOIN, sent only to the target: `killerId` started an attack on `targetId` (us), or gave up (targetId 0) */
+  | { type: "PJ"; killerId: number; targetId: number }
   | { type: "TS"; used: number; total: number }
   | { type: "FM" }
   | { type: "PONG"; id: string }

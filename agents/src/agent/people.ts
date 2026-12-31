@@ -2,7 +2,7 @@
 //
 // Per agent and per life, a character knows by name: itself; its own family
 // (same Eve); anyone whose naming it heard ("YOU ARE X" or an Eve's "I AM X Y",
-// marked "[this named #N]" by World.markNaming); anyone it heard introduce
+// linked to its target by World.markNamings); anyone it heard introduce
 // themself ("I AM X", "MY NAME IS X"); and anyone it recorded a name for in a
 // "remember" note (its own name for them, not checked, replaced by the real
 // one if it later hears it). A line heard in another family's language only
@@ -14,9 +14,12 @@
 // stand when two would read alike. The stream and the site still show
 // everyone's true names (viewers see everything).
 
+import { GRAVE_NAMES, OBS_LEGACY } from "../config.ts";
+import { BABY_NAMING_PHRASES, FAMILY_NAMING_PHRASES } from "./naming.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { withArticle, type GameData } from "../game/gameData.ts";
+import { FLOWER_COLORS } from "../flowers.ts";
 import type { World, Player, Heard, DeadPerson } from "../game/world.ts";
 
 /**
@@ -36,13 +39,24 @@ export function sexWord(female: boolean | null, age: number): string {
   return female ? "woman" : "man";
 }
 
-/** "#7 AURORA BREEZE (woman, 30, red rose)", "#8 (no name, baby boy, 0.4)": someone known (or everyone, without name rules) */
-export function playerLabel(w: World, _gd: GameData, p: Player, flower?: string | null): string {
+/**
+ * "#7 AURORA BREEZE (woman, 30, red rose)", "#8 (no name, baby boy, 0.4)": someone known (or everyone, without name rules).
+ * PERSON_NAMES (noIds): "AURORA BREEZE (woman, 30, red rose)", "a baby boy, 0.4, with a red rose (no name)".
+ */
+export function playerLabel(w: World, _gd: GameData, p: Player, flower?: string | null, noIds = false): string {
   const age = w.currentAge(p);
   const sex = sexWord(p.female, age);
+  if (noIds) {
+    if (p.name) return `${p.name} (${sex}, ${ageText(age)}${flower ? `, ${flower}` : ""})`;
+    const family = !OBS_LEGACY && w.familySurname(p);
+    const why = family ? `no first name${p.id === w.selfId ? "" : `, ${family} family`}` : "no name";
+    return `${withArticle(sex)}, ${ageText(age)}${flower ? `, with ${withArticle(flower)}` : ""} (${why})`;
+  }
   // no name: say so inside the parentheses; a bare "unnamed" in name position got copied as a name ("I AM UNNAMED THORN")
   const name = p.name ? `${p.name} ` : "";
-  return `#${p.id} ${name}(${p.name ? "" : "no name, "}${sex}, ${ageText(age)}${flower ? `, ${flower}` : ""})`;
+  const family = !OBS_LEGACY && !p.name && w.familySurname(p);
+  const pending = family ? `no first name, ${p.id === w.selfId ? "" : `${family} family, `}` : "no name, ";
+  return `#${p.id} ${name}(${p.name ? "" : pending}${sex}, ${ageText(age)}${flower ? `, ${flower}` : ""})`;
 }
 
 /** a name the character knows; own = its own name for them (from a "remember" note), not the real one */
@@ -57,18 +71,32 @@ export interface KnownNamesFile {
   names: [number, KnownName][];
 }
 
-/**
- * "I AM LIRA", "HELLO, I AM LIRA", "MY NAME IS LIRA": an introduction anywhere in a line. It teaches the
- * speaker's full name only when the word after it is their real first name ("I AM HUNGRY" teaches nothing).
- */
-const INTRO = /(?:^|[^A-Z'])(?:I AM|I'M|IM|MY NAME IS|CALL ME|THIS IS|IT'S|ITS)\s+([A-Z][A-Z'-]*)/gi;
-
-function hasWord(text: string, word: string): boolean {
-  const w = word.replace(/[^A-Z0-9'-]/gi, "");
-  return !!w && new RegExp(`(^|[^A-Z0-9'])${w}([^A-Z0-9']|$)`, "i").test(text);
-}
+/** A first-person introduction can appear anywhere in a line. */
+const INTRO = /(?:^|[^A-Z'])(?:I AM|I'M|IM|MY NAME IS|CALL ME|THIS IS|IT'S|ITS)\s+/gi;
 
 const realName = (w: World, id: number): string | null => w.players.get(id)?.name ?? w.names.get(id) ?? null;
+
+/** The consecutive name words that actually came through at the start of the uttered name. */
+function audibleName(registered: string | null, said: string): string | null {
+  if (!registered) return null;
+  const words = said.toUpperCase().match(/^[A-Z0-9'-]+(?:\s+[A-Z0-9'-]+)*/)?.[0].split(/\s+/) ?? [];
+  const name = registered.toUpperCase().split(/\s+/);
+  let i = 0;
+  while (i < name.length && words[i] === name[i]) i++;
+  return i ? name.slice(0, i).join(" ") : null;
+}
+
+function heardNamingName(w: World, h: Heard): string | null {
+  if (h.notice || h.read || h.named == null || h.speakerId == null) return null;
+  const words = (h.spoken ?? h.text).toUpperCase();
+  const phrases = h.speakerId === h.named ? FAMILY_NAMING_PHRASES : BABY_NAMING_PHRASES;
+  for (const phrase of phrases) {
+    if (!words.startsWith(phrase + " ")) continue;
+    const name = audibleName(realName(w, h.named), words.slice(phrase.length + 1));
+    if (name) return name;
+  }
+  return null;
+}
 
 /** Who one character knows by name (see the top of this file). Saved to `file` on every change when given. */
 export class Acquaintances {
@@ -94,7 +122,10 @@ export class Acquaintances {
     try {
       const d = JSON.parse(readFileSync(this.file, "utf8")) as KnownNamesFile;
       if (d?.playerId !== playerId || !Array.isArray(d.names)) return false;
-      for (const [id, k] of d.names) if (Number.isFinite(id) && typeof k?.name === "string" && k.name) this.names.set(id, k.own ? { name: k.name, own: true } : { name: k.name });
+      for (const [id, k] of d.names) {
+        if (!Number.isFinite(id) || typeof k?.name !== "string" || !k.name) continue;
+        this.names.set(id, k.own ? { name: k.name, own: true } : { name: k.name });
+      }
       return true;
     } catch {
       return false;
@@ -120,7 +151,7 @@ export class Acquaintances {
   /** Learn a name. A real name replaces the character's own name for someone; its own never replaces a real one. */
   learn(id: number, name: string, own = false): boolean {
     const cur = this.names.get(id);
-    if (own && cur && !cur.own) return false;
+    if (cur && !cur.own && (own || cur.name.startsWith(name + " "))) return false;
     if (cur && cur.name === name && !!cur.own === own) return false;
     this.names.set(id, own ? { name, own: true } : { name });
     this.save();
@@ -165,18 +196,20 @@ export class Acquaintances {
   }
 
   private hear(w: World, h: Heard) {
-    if (h.notice || h.speakerId == null) return;
+    // reading aloud is someone else's words: no naming or introduction
+    if (h.notice || h.read || h.speakerId == null) return;
     // the words as they reached us (another family's language scrambles them): a name counts only if it came through
     const words = h.spoken ?? h.text;
     if (h.named != null) {
-      const n = realName(w, h.named);
-      if (n && hasWord(words, n.split(" ")[0])) this.learn(h.named, n);
+      const named = heardNamingName(w, h);
+      if (named) this.learn(h.named, named);
     }
     if (h.speakerId !== w.selfId) {
-      const n = realName(w, h.speakerId);
-      const first = n?.split(" ")[0].toUpperCase();
-      // offering a first name teaches the full name (the family name is visible to anyone who knows the first)
-      if (n && [...words.matchAll(INTRO)].some((m) => m[1].toUpperCase() === first)) this.learn(h.speakerId, n);
+      const registered = realName(w, h.speakerId);
+      for (const intro of words.matchAll(INTRO)) {
+        const name = audibleName(registered, words.slice(intro.index! + intro[0].length));
+        if (name) this.learn(h.speakerId, name);
+      }
     }
   }
 }
@@ -195,7 +228,18 @@ export class PeopleView {
   /** strangers told apart by where they stand (their extra is ", at (x, y)") */
   private byPos = new Set<number>();
 
-  constructor(readonly w: World, readonly gd: GameData, readonly acq: Acquaintances | null = null, readonly flowerOf?: (id: number) => string | null) {
+  /** how graves name the dead (config.ts GRAVE_NAMES): "shown" = always by name, "as-heard" = by the rules above */
+  graveNames: "shown" | "as-heard" = GRAVE_NAMES;
+
+  /**
+   * PERSON_NAMES=1: no "#N" anywhere. People are named as this character knows them, the unnamed and strangers by
+   * sex, age and flower (flowers are unique among the living, lives.ts), and actions find them by those words
+   * (resolvePerson).
+   */
+  noIds = false;
+
+  constructor(readonly w: World, readonly gd: GameData, readonly acq: Acquaintances | null = null, readonly flowerOf?: (id: number) => string | null, readonly hideOtherFamily = false, noIds = false) {
+    this.noIds = noIds;
     if (!acq) return;
     const groups = new Map<string, Player[]>();
     for (const p of w.players.values()) {
@@ -230,6 +274,11 @@ export class PeopleView {
 
   private nameOf(p: { id: number; name?: string | null }): string | null {
     return p.name ?? this.w.names.get(p.id) ?? null;
+  }
+
+  /** Living and remembered relatives know their family name. For others, use only what this life learned. */
+  visibleName(id: number, registered: string | null, lineage?: { ancestors: number[]; eveId: number | null }): string | null {
+    return !this.acq || this.acq.isFamily(this.w, id, lineage) ? registered : this.acq.names.get(id)?.name ?? null;
   }
 
   /** "a woman, 30, with a red rose" */
@@ -268,15 +317,20 @@ export class PeopleView {
    */
   label(p: Player, withFlower = false, posShown = false): string {
     const name = this.nameOf(p);
-    const q = name !== p.name ? { ...p, name } : p;
-    if (!this.acq || this.acq.knowsTruly(this.w, p.id)) return playerLabel(this.w, this.gd, q, withFlower ? this.flower(p.id) : null);
+    if (!this.acq || this.acq.knowsTruly(this.w, p.id)) {
+      const shown = this.visibleName(p.id, name, p);
+      // without ids an unnamed person is told apart by the flower, so it is always shown
+      const f = withFlower || (this.noIds && !shown) ? this.flower(p.id) : null;
+      return playerLabel(this.w, this.gd, shown === p.name ? p : { ...p, name: shown }, f, this.noIds);
+    }
     const own = this.acq.names.get(p.id);
     if (own) {
       const age = this.w.currentAge(p);
       const f = this.flower(p.id);
-      return `#${p.id} ${own.name} (as you know ${pronoun(p.female)}), ${sexWord(p.female, age)}, ${ageText(age)}${f ? `, with ${withArticle(f)}` : ""}`;
+      return `${this.noIds ? "" : `#${p.id} `}${own.name} (as you know ${pronoun(p.female)}), ${sexWord(p.female, age)}, ${ageText(age)}${f ? `, with ${withArticle(f)}` : ""}`;
     }
-    return `${this.describe(p, posShown)} (${name ? "you don't know their name yet" : "no name"})`;
+    if (!name && this.w.founderSurnames.has(p.id)) return `${this.describe(p, posShown)} (has yet to choose her first name)`;
+    return `${this.describe(p, posShown)} (${name ? "you don't know their name yet" : !OBS_LEGACY && this.w.familySurname(p) ? "no first name" : "no name"})`;
   }
 
   /**
@@ -286,12 +340,77 @@ export class PeopleView {
   ref(id: number, fallback = "someone"): string {
     const p = this.w.players.get(id);
     if (!this.acq || this.acq.knowsTruly(this.w, id)) {
-      const n = this.nameOf(p ?? { id });
-      return `#${id}${n ? ` ${n}` : ""}`;
+      const n = this.visibleName(id, this.nameOf(p ?? { id }), p);
+      if (!this.noIds) return `#${id}${n ? ` ${n}` : ""}`;
+      if (n) return n;
+      if (p) return this.shortDescribe(p);
+      const f = this.flower(id);
+      return f ? `the one with the ${f}` : fallback;
     }
     const own = this.acq.names.get(id);
-    if (own) return `#${id} ${own.name} (as you know ${pronoun(p?.female ?? null)})`;
+    if (own) return `${this.noIds ? "" : `#${id} `}${own.name} (as you know ${pronoun(p?.female ?? null)})`;
     return p ? this.describe(p) : fallback;
+  }
+
+  /** PERSON_NAMES: what an action's "person" may say for someone in view: the name this character knows, else the flower */
+  handle(p: Player): string {
+    const n = this.knownName(p);
+    if (n) return n;
+    const f = this.flower(p.id);
+    if (f) return `the ${sexWord(p.female, this.w.currentAge(p))} with the ${f}`;
+    // no flower yet (a newborn whose life record isn't there yet): the mother's own baby, or where they are
+    if (this.w.selfId != null && p.ancestors[0] === this.w.selfId && this.w.currentAge(p) < 3) return "your newborn baby";
+    const [x, y] = this.w.posOf(p);
+    return `the ${sexWord(p.female, this.w.currentAge(p))} at (${x}, ${y})`;
+  }
+
+  /**
+   * PERSON_NAMES: a handle for each of `people` that is unique among them (resolvePerson matches a handle exactly before
+   * anything else, so each resolves to its own person): handle(), then for look-alikes the flower after a shared name,
+   * then an ordinal by age, oldest first ("the second woman at (4, 4)", "your first newborn baby").
+   */
+  handles(people: readonly Player[]): Map<number, string> {
+    const out = new Map(people.map((p) => [p.id, this.handle(p)] as const));
+    const dups = () => {
+      const groups = new Map<string, Player[]>();
+      for (const p of people) {
+        const k = handleKey(out.get(p.id)!);
+        groups.set(k, [...(groups.get(k) ?? []), p]);
+      }
+      return [...groups.values()].filter((g) => g.length > 1);
+    };
+    for (const g of dups()) {
+      for (const p of g) {
+        const h = out.get(p.id)!;
+        const f = this.flower(p.id);
+        if (f && !/^(the|your) /.test(h)) out.set(p.id, `${h} with the ${f}`);
+      }
+    }
+    for (const g of dups()) {
+      // by the age as shown (ageText), so the order can be read back from the page (tools/retrofit-turn.ts)
+      const shown = (p: Player) => Number(ageText(this.w.currentAge(p)));
+      g.sort((a, b) => shown(b) - shown(a) || a.id - b.id);
+      g.forEach((p, i) => {
+        const h = out.get(p.id)!;
+        const nth = ORDINALS[i] ?? `number ${i + 1}`;
+        const m = /^(the|your) (.*)$/.exec(h);
+        out.set(p.id, m ? `${m[1]} ${nth} ${m[2]}` : `the ${nth} ${h}`);
+      });
+    }
+    return out;
+  }
+
+  /** the name this character knows for someone (their real one, or its own for them), or null */
+  knownName(p: Player): string | null {
+    const known = !this.acq || this.acq.knowsTruly(this.w, p.id);
+    return (known ? this.visibleName(p.id, this.nameOf(p), p) : this.acq!.names.get(p.id)?.name) ?? null;
+  }
+
+  /** Only a name this life knows and can attribute to exactly one other person. */
+  uniqueKnownName(p: Player): string | null {
+    const name = this.knownName(p);
+    const me = this.w.self;
+    return me && name && name !== this.knownName(me) && knownByName(this, name)?.id === p.id ? name : null;
   }
 
   /**
@@ -300,12 +419,13 @@ export class PeopleView {
    * `rel` as the observation words relations ("your mother", "other family"), or null.
    */
   deadLabel(d: DeadPerson, rel: string | null): string {
+    if (this.hideOtherFamily && rel === "other family") rel = null;
     const before = rel?.startsWith("your ") ? `${rel} ` : "";
     const after = rel && !before ? ` [${rel}]` : "";
     const sex = sexWord(d.female, Math.max(0, d.age));
     const age = d.age >= 0 ? `, ${ageText(d.age)}` : "";
     if (!this.acq || this.acq.knowsTruly(this.w, d.id, d)) {
-      const name = d.name ?? this.w.names.get(d.id) ?? null;
+      const name = this.visibleName(d.id, d.name ?? this.w.names.get(d.id) ?? null, d);
       return `${before}${name ?? `someone with no name (${sex}${age})`}${after}`;
     }
     const own = this.acq.names.get(d.id);
@@ -314,9 +434,13 @@ export class PeopleView {
     return `${withArticle(sex)}${age}${f ? `, with ${withArticle(f)}` : ""}${after}`;
   }
 
-  /** "[this named #7]" in a heard line: the id only for someone this character knows */
-  tags(text: string): string {
-    return text.replace(/\[this named #(\d+)\]/g, (m, n: string) => (this.known(Number(n)) ? m : `[this named ${this.ref(Number(n))}]`));
+  /** Quote exactly the words the server delivered. Show a verified naming result separately. */
+  quotedSpeech(h: Heard): string {
+    const words = `"${h.spoken ?? h.text}"`;
+    if (h.named == null || (this.acq && !heardNamingName(this.w, h))) return words;
+    const target = h.named === this.w.selfId ? "you" : this.known(h.named) && !this.noIds ? `#${h.named}` : this.ref(h.named);
+    if (OBS_LEGACY) return `"${h.spoken ?? h.text} [this named ${target}]"`;
+    return `${words} [game: this named ${target}]`;
   }
 
   /** visible people this character doesn't know truly (strangers, and those it named itself) */
@@ -324,6 +448,136 @@ export class PeopleView {
     if (!this.acq) return [];
     return [...this.w.players.values()].filter((p) => p.id !== this.w.selfId && !this.acq!.knowsTruly(this.w, p.id));
   }
+}
+
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+
+/** a handle or a "person" text compared as a whole: lower case, single spaces, "my" read as "your", "(4,4)" as "(4, 4)" */
+function handleKey(s: string): string {
+  return cleanQuote(s).toLowerCase().replace(/\s*,\s*/g, ", ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").replace(/^my /, "your ").replace(/[.!]+$/, "").trim();
+}
+
+/** lower case, letters/digits/hyphens/apostrophes as words, single spaces, padded for whole-word search */
+const normWords = (s: string) => ` ${s.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9'-]+/g, " ").trim()} `;
+
+/**
+ * PERSON_NAMES: the person an action's "person" text means, among `people` (those in view, not the agent itself).
+ * Case-insensitive and tolerant of extra words ("the woman with the red poppy", "LIRA (as you know her)"). In order:
+ * 1. the whole text is someone's name or flower label (colour + flower): that person;
+ * 2. names and flower labels found inside the text: the longest match wins ("ANNA STONE II" over "ANNA STONE", "red
+ *    rose" over a person named ROSE, "pink wild rose" over "rose");
+ * 3. looser: a first name, a flower without its colour (the whole flower name: "wild rose" is not "rose"), coordinates
+ *    within a tile, "newborn" / "my baby" for the speaker's own baby that has no flower yet; again the longest wins.
+ * Sex and age words ("woman", "baby") narrow a tie. Names the character has not learned never match. Returns the player
+ * id, or a message listing each candidate, or everyone in view, by a reference that resolves.
+ */
+export function resolvePerson(view: PeopleView, text: string, people: readonly Player[]): { id: number } | { error: string } {
+  let t = normWords(text);
+  const said = cleanQuote(text);
+  const handles = view.handles(people);
+  const list = (ps: readonly Player[]) => ps.slice(0, 8).map((p) => `"${handles.get(p.id)}"`).join(", ") + (ps.length > 8 ? ` and ${ps.length - 8} more` : "");
+  const choices = () => (people.length ? `people in view: ${list(people)}` : "nobody is in view");
+  if (!t.trim()) return { error: `"person" is empty; ${choices()}` };
+  // 0. a handle as listed (unique among the people in view)
+  const key = handleKey(text);
+  const listed = people.filter((p) => handleKey(handles.get(p.id)!) === key);
+  if (listed.length === 1) return { id: listed[0].id };
+  const bare = t.trim().replace(/^(the|a|an|my|your) /, "");
+  // the speaker's own full name is not someone else's shorter name inside it (a stranger it calls STONE)
+  const me = view.w.self;
+  const myName = me ? me.name ?? view.w.names.get(me.id) ?? null : null;
+  const mine = myName && myName.trim().includes(" ") ? normWords(myName) : null;
+  const isMe = !!mine && bare === mine.trim();
+  const has = (phrase: string) => !!phrase.trim() && t.includes(normWords(phrase));
+  const flowerOf = (p: Player) => view.flowerOf?.(p.id) ?? null;
+  const shapeOf = (f: string) => {
+    const c = FLOWER_COLORS.find((x) => f.startsWith(`${x.name} `));
+    return c ? f.slice(c.name.length + 1) : null;
+  };
+  /** the person(s) with the longest phrase found; [] when none */
+  const longest = (phrases: (p: Player) => (string | null | undefined)[]) => {
+    let best = 0;
+    let out: Player[] = [];
+    for (const p of people) {
+      const len = Math.max(0, ...phrases(p).filter((x): x is string => !!x && has(x)).map((x) => normWords(x).trim().length));
+      if (len > best) [best, out] = [len, [p]];
+      else if (len && len === best) out.push(p);
+    }
+    return out;
+  };
+  const narrow = (found: Player[], strict = false) => {
+    if (found.length < 2 && !strict) return found;
+    const female = /\b(woman|lady|girl|she|her)\b/.test(t);
+    const male = /\b(man|boy|he|him)\b/.test(t);
+    let n = female !== male ? found.filter((p) => p.female === female) : found;
+    const stage = /\bbab(y|ies)\b|\bnewborn\b/.test(t) ? "baby" : /\b(girl|boy|child|kid)\b/.test(t) ? "child" : /\b(woman|man|lady)\b/.test(t) ? "adult" : null;
+    if (stage) {
+      n = n.filter((p) => {
+        const a = view.w.currentAge(p);
+        return stage === "baby" ? a < 3 : stage === "child" ? a >= 3 && a < 14 : a >= 14;
+      });
+    }
+    return n.length || strict ? n : found;
+  };
+  // 1. the whole text
+  let found = people.filter((p) => [view.knownName(p), flowerOf(p)].some((x) => x && normWords(x).trim() === bare));
+  if (!found.length && isMe) return { error: `"${said}" is you; ${choices()}` };
+  if (mine) t = t.split(mine).join(" ");
+  // 2. full names and flower labels inside it
+  if (!found.length) found = longest((p) => [view.knownName(p), flowerOf(p)]);
+  // 3. looser
+  if (!found.length) {
+    const coords = [...text.matchAll(/(-?\d{1,6})\s*,\s*(-?\d{1,6})/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+    found = longest((p) => {
+      const f = flowerOf(p);
+      return [view.knownName(p)?.split(/\s+/)[0], f ? shapeOf(f) : null];
+    });
+    // coordinates: exactly there first, else within a tile
+    for (const within of [0, 1]) {
+      if (found.length || !coords.length) break;
+      found = people.filter((p) => {
+        const [x, y] = view.w.posOf(p);
+        return coords.some(([cx, cy]) => Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= within);
+      });
+      // exactly there, but not of the sex or age the text says: look within a tile
+      if (within === 0) found = narrow(found, true);
+    }
+    if (!found.length && /\bnewborn\b|\b(my|your) baby\b/.test(t)) {
+      found = people.filter((p) => view.w.selfId != null && p.ancestors[0] === view.w.selfId && view.w.currentAge(p) < 3 && !flowerOf(p) && !view.knownName(p));
+    }
+  }
+  found = narrow(found);
+  if (found.length === 1) return { id: found[0].id };
+  if (found.length > 1) return { error: `"${said}" fits more than one person: ${list(found)}; use one of these` };
+  return { error: `nobody in view is "${said}"; ${choices()}` };
+}
+
+/**
+ * PERSON_NAMES: someone this character knows by name (family, a name it heard or gave) whom `text` names, by the full
+ * name or a first name only one such person has, in view or not; `skip`: ids not to consider. For a result that says
+ * "X is not in view" where the name is known, and for a search that asks for a person.
+ */
+export function knownByName(view: PeopleView, text: string, skip: ReadonlySet<number> = new Set()): { id: number; name: string } | null {
+  const w = view.w;
+  const said = normWords(text).trim().replace(/^(the|a|an|my|your) /, "");
+  if (!said) return null;
+  const known = new Map<number, string>();
+  for (const [id, registered] of w.names) {
+    const name = view.acq ? view.visibleName(id, registered, w.players.get(id) ?? w.lineage.get(id)) : registered;
+    if (name) known.set(id, name);
+  }
+  for (const [id, k] of view.acq?.names ?? []) if (!known.has(id)) known.set(id, k.name);
+  const people = [...known].filter(([id]) => id !== w.selfId && !skip.has(id)).map(([id, name]) => ({ id, name, key: normWords(name).trim() }));
+  const full = people.filter((p) => p.key === said);
+  if (full.length === 1) return full[0];
+  if (full.length > 1) return null;
+  const first = people.filter((p) => p.key.split(" ")[0] === said);
+  return first.length === 1 ? first[0] : null;
+}
+
+/** a person text as quoted back in an error: short, no quotes or control characters */
+function cleanQuote(s: string): string {
+  return s.replace(/["\\\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 
 /** words that read as a name in "... is X" but are not names (kept conservative: no match = nothing recorded) */

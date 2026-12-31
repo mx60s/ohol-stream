@@ -1,0 +1,9 @@
+# Reuse the prior pilot's native server, viewer and Node packages. Their
+# tracked inputs match this checkout. Fail if the previous image has another commit.
+FROM registry.fly.io/artificial-selection-pilot@sha256:734322dcffbed4c0491b20de837186946845f5797ddbbb894b4dea9865d160c2
+RUN test "$(cat /app/STUDY_COMMIT)" = 72550080c3a71cc72d4f7b31cb5f4129d13d1e90
+COPY agents/src /app/agents/src
+COPY deploy/study /app/deploy/study
+ARG STUDY_COMMIT
+RUN test -n "$STUDY_COMMIT" && printf '%s\n' "$STUDY_COMMIT" > /app/STUDY_COMMIT \
+ && chmod +x /app/deploy/study/repeat-pilot.mjs

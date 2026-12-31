@@ -122,7 +122,9 @@ function TurnSteps({ spec }: { spec: AgentSpecResponse }) {
       body: (
         <>
           {prettyModel(st.model)}
-          {st.selfHosted ? " (on our own GPU server)" : null} reads the system prompt and that page{st.reasoningCap ? <>, with up to about {st.reasoningMaxTokens.toLocaleString("en-US")} tokens of reasoning</> : null}.
+          {st.selfHosted ? " (on our own GPU server)" : null} reads the system prompt and that page
+          {st.ordinaryThinking === "off" ? <> and answers directly, without reasoning</> : st.reasoningCap ? <>, with up to about {st.reasoningMaxTokens.toLocaleString("en-US")} tokens of reasoning</> : null}.
+          {st.thinkTurns ? <> An agent may instead spend a turn thinking at length: it stands still for {st.thinkTurns} turns with up to about {(st.thinkTokens ?? 0).toLocaleString("en-US")} tokens of reasoning while the world goes on.</> : null}
           {st.turnClock ? " The world is paused meanwhile." : null}
         </>
       ),
@@ -402,6 +404,7 @@ const CAT: { key: InterventionCategory; title: string; sub: string }[] = [
   { key: "human-ui", title: "Like the game's own screen", sub: "what a human player sees, given as text" },
   { key: "wiki", title: "Like experience or the wiki", sub: "knowledge a human could look up" },
   { key: "beyond-human", title: "Beyond a human player", sub: "help a human doesn't get" },
+  { key: "less-than-human", title: "Less than a human player", sub: "deliberate restrictions: what a human gets and agents don't" },
   { key: "game-setting", title: "Changes to the game", sub: "the same for every player" },
 ];
 

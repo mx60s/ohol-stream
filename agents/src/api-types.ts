@@ -48,12 +48,21 @@ export interface RunInfo {
    * why the run is paused (status "paused"), else null:
    * - "daily-cap": rolling 24h spend cap; LLM calls resume when the window has room.
    * - "llm-outage": provider failing (401/402/403, 5xx, timeouts) for longer than
-   *   LLM_OUTAGE_PAUSE_S. Every agent is disconnected and no one logs in; lives
+   *   LLM_OUTAGE_PAUSE_S. With the turn clock the world is frozen (no act windows,
+   *   connections kept) and no one logs in; lives are flagged only by the validity
+   *   rule (docs/data-format.md). Without it every agent is disconnected and lives
    *   alive during the outage get outage: true / validForStudy: false. The run
-   *   resumes by itself once a probe call succeeds (resumesAt = next probe);
-   *   agents log back in with the same emails, so living characters are resumed.
+   *   resumes by itself once a probe call succeeds (resumesAt = next probe).
+   * - "owner": the owner paused the run (LOG_DIR/research/pause.flag, or POST
+   *   /api/pause). Same as an outage pause (world frozen or agents disconnected, logins
+   *   held) until the file is removed (POST /api/resume); lives stay
+   *   valid; the pause is in research/interventions.jsonl. resumesAt is null.
+   * - "held": turn clock only: the world has been held for LLM_OUTAGE_PAUSE_S by a cause with no bound (a transport
+   *   failure, the game server unreachable, or every life left failing for its own cause: docs/turn-clock.md
+   *   "Failures"). The world is frozen; the agents without a decision are asked again and the world resumes by itself
+   *   once every agent has one. resumesAt is null.
    */
-  pauseKind?: "daily-cap" | "llm-outage" | null;
+  pauseKind?: "daily-cap" | "llm-outage" | "owner" | "held" | null;
   haltReason: string | null;
   /** maxCostUsd 0 = no per-run cap. In continuous mode the generation/lives/runtime limits are ignored. */
   limits: { maxGeneration: number; maxLives: number; maxRuntimeMin: number; maxCostUsd: number };
@@ -97,6 +106,21 @@ export interface TurnInfo {
   /** agents still running an earlier action list (long walk, wait) */
   busy: number;
   turnGameS: number;
+  /** turns whose act window was withheld (held turns), in this process */
+  held?: number;
+  /** act windows opened, in this process */
+  acts?: number;
+  /**
+   * wall ms the world spent held (no act window) in this run (continued across restarts), in all and per cause
+   * (failed, adapter, timeout, away, model; a held turn with several causes counts for each). Compare arms per game time:
+   * docs/turn-clock.md "Failures"
+   */
+  heldMs?: number;
+  heldMsBy?: Record<string, number>;
+  /** act windows that ran without the decision of an agent in the world, in this run (each a missed turn for its life) */
+  missedTurns?: number;
+  /** agents the world is going on without now (held the world past the bound): why, since when, windows missed */
+  without?: { id: string; why: string; since: number; missed: number }[];
 }
 
 /**
@@ -145,6 +169,10 @@ export interface AgentView {
   lastThought: string | null;
   lastAction: string | null;
   lastSaid: string | null;
+  /** stream only, never shown to an agent: in a thinking turn now (THINK_TURN=1); absent when not */
+  thinking?: boolean;
+  /** stream only: the latest emote the game showed on this character (its own emote action or one the server put on it), its word and the server's wall ms; absent when none is shown */
+  emote?: { word: string; at: number } | null;
   /** current life (see LifeRecord); null between lives. Always sent by the agents service. */
   lifeId?: string | null;
   lineageId?: string | null;
@@ -166,6 +194,8 @@ export interface PlayerView {
   held: string | null;
   agentId: string | null; // null if not one of ours (e.g. a human)
   dying: boolean;
+  /** dying of a sickness (the server's DY isSick), not bleeding from a wound */
+  dyingSick?: boolean;
   /** a wound or sickness this person carries (shown on their body in the game), e.g. { kind: "wound", name: "Bite Wound" }; null if none */
   condition?: { kind: "wound" | "sickness"; name: string } | null;
   /** outside their family's homeland (their own agent got the server's homesick cue) */
@@ -189,6 +219,58 @@ export interface Stats {
   families: number; // distinct living eve lineages
   llmCalls: number;
   llmCostUsd: number;
+  /** agent model calls aborted by their hard deadline (LLM_CALL_DEADLINE_S: the reply never came), this run */
+  llmDeadlineAborts?: number;
+  /** model call attempts that timed out (LLM_ATTEMPT_TIMEOUT_S), retried or not, this run */
+  llmAttemptTimeouts?: number;
+  /** streamed calls aborted because no data came (the thinking cut's LLM_THINK_CUT_IDLE_S) */
+  llmStreamStalls?: number;
+  /** streamed calls whose stream ended without a finish reason */
+  llmStreamEndedEarly?: number;
+  /**
+   * the ordinary replies' alarm (LLM_REPLY_ALARM_*): replies counted, unreadable or cut off, the recent window, failing;
+   * and, watched only (agent/replyquality.ts), replies read but without a valid action: the count and share, those in the
+   * window, the window's share of lost turns (unreadable + invalid), and per agent
+   */
+  replies?: {
+    step2Calls: number; step2Failures: number; streamFailures: number; singleCalls: number; recentCalls: number; recentFailures: number;
+    failing: { since: number; firstFailureAt: number; reason: string; calls: number; failures: number } | null; lastError: string | null;
+    invalidActions?: number; invalidShare?: number; recentInvalid?: number; recentLostShare?: number;
+    byAgent?: Record<string, { replies: number; unreadable: number; cutOff: number; invalid: number; invalidShare: number }>;
+  };
+  /**
+   * Thinking turns (THINK_TURN=1; agent/thinkturn.ts), this process: started, how they ended (kept, interrupted,
+   * deadline, unreadable, error, dropped), refused for the cap, running now, returns that waited for an unfinished
+   * call and the total wait, and the thinking calls that came back / failed (not in llmCalls). Absent when off.
+   */
+  thinkTurns?: {
+    started: number; kept: number; interrupted: number; "interrupted-kept": number; deadline: number; unreadable: number; error: number; dropped: number;
+    refusedFull: number; refusedAdapter: number; running: number; returnWaits: number; returnWaitMs: number; calls: number; callFailures: number;
+    /** the thinking nudge (THINK_NUDGE=1): nudges shown, thinking turns started on a nudge's decision, nudges skipped */
+    nudgesShown: number; nudgesFollowed: number; nudgesSkipped: number;
+  };
+  /**
+   * The off-site backup (BACKUP=hf; docs/backup.md): the uploader's status (backup/backup.ts BackupStatus): last success,
+   * files and bytes backed up, bytes not yet backed up, consecutive failures, the last verification. null before its first
+   * cycle; absent with BACKUP=off.
+   */
+  backup?: {
+    lastSuccessAt: number | null; lastAttemptAt: number | null; lastError: string | null; consecutiveFailures: number; filesBackedUp: number;
+    bytesBackedUp: number; remoteBytes: number; unbackedBytes: number; unbackedFiles: number; lastVerify: { at: number; checked: number; missing: number } | null;
+    lastWorldAt: number | null; repo: string; runId: string | null;
+  } | null;
+  /**
+   * Life summaries (year lines), counted outside the shared provider health (agent/llm.ts SummaryHealth): calls,
+   * failures, failures in a row, the last error, the last success, since when they fail
+   */
+  /** BABY_CRY_WHEN_NURSED=0: nursed babies' hunger cries not uttered (this process) */
+  cryHeld?: number;
+  summaries?: { calls: number; failures: number; consecutiveFailures: number; lastError: string | null; lastOkAt: number | null; failingSince: number | null };
+  /** the thinking cut's own steps (sentence/paragraph modes; null in mode hard): totals, the recent window, failing */
+  thinkCut?: {
+    step2Calls: number; step2Failures: number; streamFailures: number; recentCalls: number; recentFailures: number;
+    failing: { since: number; reason: string } | null; lastError: string | null;
+  } | null;
 }
 
 export interface StateResponse {
@@ -197,8 +279,16 @@ export interface StateResponse {
   control?: { open: boolean; totalCostUsd: number; maxTotalCostUsd: number };
   /** trait dimension names, in order (config TRAIT_DIMS) */
   traitDims?: string[];
-  /** "mock" = traits are assigned and inherited but do NOT affect behaviour or prompts */
+  /** "mock" = traits are recorded but do NOT affect behaviour or prompts; "adapter" = the mixed arm's personality adapters */
   traitSource?: TraitSource;
+  /** STUDY_ARM routing (agent/router.ts): the arm, lives being routed, and lives still waiting for their adapter. Absent without an arm. */
+  study?: {
+    arm: "mixed" | "control" | null; open: number; pending: { lifeId: string; attempts: number; lastError: string | null }[];
+    /** lives whose adapter failed permanently (400 / 422 / a pole set changed in the run): never played (the turn clock waits TURN_STUCK_HOLD_S, then goes on without them), will starve; alerted at once */
+    failed: { lifeId: string; error: string | null }[];
+    /** genome checks (population.ts checkGenomes) */
+    genomeProblems: { lifeId: string; problem: string }[];
+  };
   now: number;
   agents: AgentView[];
   players: PlayerView[];
@@ -373,6 +463,7 @@ export type RunEventKind =
   | "narration" // text = omniscient narrator's summary of recent plot (every ~30s); not seen by agents
   | "focus" // stream camera moved. agentId/playerId/name = new focus (all null if no one is alive); text = "camera follows <name>" (or "no one is alive"); data: { lifeId, previous: agentId | null, cause: "initial" | "switch" | "death" | "disconnect" | "empty" | "cutaway" | "cutaway-end", cutaway?: Cutaway (cause "cutaway"; agentId stays the main subject) }
   | "system" // run start/stop, errors
+  | "phrase" // a special phrase and who it applied to (agent/phrases.ts): text = '"I EXILE YOU" -> NAME' (or "nobody"); data: { phrase: { kind: "follow" | "exile" | "redeem" | "order" | "naming" | "self-naming", said, targets: { playerId, agentId, name }[], none, followers? (ORDER: the count the server reported, null if none) } }
   | "issue"; // tester mode (TESTER_GOALS): text = a problem the model reported with the game or its controls (the reply's "issue"); data: { lifeId, lineageId, turn?, x, y, held, goal }. Also in issues.jsonl
 
 export interface RunEvent {
@@ -389,18 +480,85 @@ export interface RunEvent {
 // ---------------------------------------------------------------------------
 // Research data: lives, lineages, traits.
 //
-// TRAITS ARE MOCK DATA while traitSource is "mock": they are sampled and
-// inherited exactly as the study design says, but nothing steers the agents
-// with them. They have no effect on agent behaviour or prompts.
-//
-// Sampling: an Eve (or a child whose mother isn't one of our agents) gets each
-// dimension ~ N(0, 1), clipped to +-2.5. A child of one of our agents gets its
-// mother's vector + N(0, TRAIT_MUTATION_SD) per dimension, clipped to +-2.5.
+// Every life gets a trait genome (traits.ts; study design §6.4-6.5): a genotype g, a per-life noise term
+// e and a trait setting p = clip(g + e), drawn at birth and logged in LifeRecord.genome. LifeRecord.traits
+// is p by trait name. Whether p reaches the model is LifeRecord.traitSource:
+//   "adapter"  STUDY_ARM=mixed: the agent's model calls go to a personality adapter built from p
+//   "mock"     anything else (STUDY_ARM=control, or no arm): p is recorded only; prompts and the model
+//              are the same for every agent
+// TRAIT_MODEL=legacy restores the older mock mechanism (an Eve ~ N(0, 1) per dimension, clipped to
+// +-2.5; a child = mother + N(0, TRAIT_MUTATION_SD)).
 // ---------------------------------------------------------------------------
 
-export type TraitSource = "mock" | "steered";
-/** dimension name -> value (roughly N(0,1), clipped to +-2.5). Names come from StateResponse.traitDims. */
+export type TraitSource = "mock" | "adapter" | "steered";
+/** dimension name -> value (the trait setting p). Names come from StateResponse.traitDims. */
 export type Traits = Record<string, number>;
+
+/** One life's genome (traits.ts drawGenome). Arrays follow `traits`. */
+export interface LifeGenome {
+  /** TRAIT_MODEL preset the settings came from ("study" | "legacy") */
+  model: string;
+  traits: string[];
+  /** founder = an Eve of the run; child = born to one of our lives; no-mother = born to someone we don't know */
+  kind: "founder" | "child" | "no-mother";
+  g: number[];
+  e: number[];
+  p: number[];
+  /** numpy.random.default_rng(seed) gives this life's draws: d standard normals (mutation), then d (noise) */
+  seed: number[];
+  /** founders: position in the run's founding order, and the simplex vertex / rotation block used */
+  founderIndex: number | null;
+  founderVertex: number | null;
+  founderBlock: number | null;
+  motherLifeId: string | null;
+  /** the mother's genotype used (children) */
+  motherG: number[] | null;
+  /** the civ mean used (children): mean g of the run's living adults at the birth, who they were, and where ages came from */
+  civ: { n: number; mean: number[]; lifeIds: string[]; source: "game" | "records" } | null;
+  /** the settings of the draw */
+  params: { founders: string; founderSd: number; wMother: number; wCiv: number; mutationSd: number; noiseSd: number; clip: number; clipGenotype: boolean; adultAge: number; runSeed: number };
+  /** ms epoch */
+  drawnAt: number;
+  /** kind "no-mother" only: why ("mother-unknown": no record of her; "mother-without-genotype": her record has none). Announced as a system event */
+  fallback?: "mother-unknown" | "mother-without-genotype" | null;
+}
+
+/** A life's personality adapter (STUDY_ARM; agent/router.ts). */
+export interface LifeAdapter {
+  arm: "mixed" | "control";
+  /** pole coefficients sent to the mixer, exactly ({} = base model: control arm or an all-zero genome) */
+  coefficients: Record<string, number>;
+  /** the mixer's pole set ("cleaned" | "raw") */
+  set: string;
+  /** serving pod the life is pinned to (LLM_PODS name), null = the single LLM_BASE_URL */
+  pod: string | null;
+  /** model name every call of this life uses; null while not registered */
+  model: string | null;
+  /** base = no adapter (control, all-zero); pending = waiting for the mixer (retrying); ready = registered; failed = refused permanently (400 / 422: no retry, the life is held); released = deregistered */
+  status: "base" | "pending" | "ready" | "failed" | "released";
+  registeredAt: number | null;
+  releasedAt: number | null;
+  /** registration attempts so far, and the last error */
+  attempts: number;
+  lastError: string | null;
+  /** model calls held back because the adapter was not ready */
+  heldTurns: number;
+  /** control arm with CONTROL_ADAPTER: the fixed adapter `model` names (served name, manifest key, source B sha256, baked scale) */
+  controlAdapter?: { name: string; source: string; bSha256: string; scale: number };
+  /**
+   * which route the life's calls took: "mixer" (its own adapter, registered with its pod's mixer), "base-zero-genome" (an
+   * exactly all-zero genome: the base model, the mixer not asked), "control" (the control arm). Absent in older records
+   */
+  routeKind?: "mixer" | "base-zero-genome" | "control";
+  /** mixed arm: the weights the mixer applies to each pole's B (from its reply; {} for a zero genome) */
+  weights?: Record<string, number>;
+  /** mixed arm: the scaling spec that produced `weights` and what it did (null: no spec, or a zero genome) */
+  scaling?: { version: string; sha256: string; capBound: boolean; scale: number; floorFallback?: boolean; floorScale?: number; totalCost: number; totalCostApplied: number; clipped: string[] } | null;
+  /** mixed arm: the pole set, the A0 sha256 and the B sha256 of each pole used, as the mixer reported them */
+  identity?: { set: string; a0Sha256: string | null; bSha256: Record<string, string> };
+  /** registrations made again after the pod lost one (a 404 on a call, or missing after a pause) */
+  reregistrations?: number;
+}
 
 /**
  * Per-life behaviour tally, counted from the life's events, for "roles by
@@ -412,6 +570,32 @@ export type Traits = Record<string, number>;
  * - socialising: says, saysHeard
  * - overall:     thoughts (about one per LLM decision), actions, failedActions
  */
+/** What failures did to one life (LifeRecord.interruptions). */
+export interface LifeInterruptions {
+  /** pauses and held stretches (>= HOLD_RECORD_MS) lived through with the world frozen, and their total wall time */
+  pauses: number;
+  pausedMs: number;
+  /** its connection dropped while alive (a dropped socket, a game-server restart; an agents-service restart counts as one) */
+  disconnects: number;
+  /** ... and the same body came back */
+  restored: number;
+  /** turns that ran (game time passed) without its decision, for a failure */
+  missedTurns: number;
+  /**
+   * the server's game time (s, continuous across restarts of either process) and the wall time of its last missed turn
+   * (records before 2026-12-06 have lastMissedAct, an act count that restarted at 0 with each agents process: ignored)
+   */
+  lastMissedGameS?: number;
+  lastMissedAct?: number;
+  lastMissedAt?: number;
+  /** action-list steps dropped by a failure (told to the agent) */
+  stepsCut: number;
+  /** wall ms its own failures (a refused request, its adapter: life causes) held the world, over its life (the hold budget) */
+  heldWorldMs?: number;
+  /** why it is flagged outage / validForStudy false under the rule ([] = not flagged by it) */
+  reasons: string[];
+}
+
 export interface LifeActivity {
   /** thought events, about one per LLM decision */
   thoughts: number;
@@ -465,6 +649,8 @@ export interface LifeRecord {
   agentId: string;
   /** that slot's life count within the run (1-based) */
   lifeIndex: number | null;
+  /** decisions this life made on the context guard's shorter observation (its prompt was over the model's context); absent = none */
+  contextTrimmed?: number;
   /** in-game player id (unique per game server process, not globally) */
   playerId: number;
   /** in-game name, updated when named; null if never named */
@@ -480,11 +666,20 @@ export interface LifeRecord {
   motherPlayerId: number | null;
   /** in-game generation (1 = Eve), as counted by the game */
   generation: number;
-  /** MOCK while traitSource is "mock" */
+  /** the trait setting p by trait name (genome.p); null until the genome is drawn */
   traits: Traits | null;
-  /** true = inherited from motherLifeId with mutation; false = sampled fresh (Eve or unknown mother) */
+  /** true = inherited from motherLifeId with mutation; false = a founder, or a child whose mother is not one of our lives */
   inherited: boolean;
   traitSource: TraitSource;
+  /** the life's genome: how it was drawn, enough to recompute it (docs/data-format.md "Genomes"); null until drawn */
+  genome?: LifeGenome | null;
+  /** the personality adapter of this life (STUDY_ARM set); null/absent without an arm */
+  adapter?: LifeAdapter | null;
+  /**
+   * THINK_NUDGE=1 (agent/thinknudge.ts): this life's nudge group ("nudged" | "control", by a hash of the run id and the
+   * life's id at the share THINK_NUDGE_SHARE), its phase offset in rounds and the period; absent when the nudge is off
+   */
+  thinkNudge?: { group: "nudged" | "control"; offset: number; every: number; share: number };
   /** ms epoch */
   bornAt: number;
   /**
@@ -495,6 +690,12 @@ export interface LifeRecord {
   timeScale?: number;
   /** in-game age at birth (0 for babies, ~14 for Eves); null if unknown */
   ageAtBirth: number | null;
+  /**
+   * TURN_CLOCK=1: the server's game time (s) at which this body was age 0 (its game time at the birth record minus its
+   * age): continuous across restarts of either process, so a recycled player id is told apart from the same body
+   * (lives.ts sameBirth). Absent without the turn clock and in older records.
+   */
+  bornGame?: number;
   birthX: number | null;
   birthY: number | null;
   /** observed death; null while alive or lost */
@@ -515,9 +716,9 @@ export interface LifeRecord {
   childLifeIds: string[];
   activity: LifeActivity;
   /**
-   * true = this character was alive while the LLM provider was down long enough
-   * to pause the run (LLM_OUTAGE_PAUSE_S): for part of its life it couldn't
-   * think, so it isn't comparable. Always sent by the agents service (false if not).
+   * true = a failure changed something for this life (turn clock: interruptions.reasons, docs/data-format.md
+   * "Validity"; without it: alive while an LLM outage paused the run), so it isn't comparable. Always sent by the
+   * agents service (false if not).
    */
   outage?: boolean;
   /**
@@ -525,6 +726,11 @@ export interface LifeRecord {
    * agents service; older records without it are valid.
    */
   validForStudy?: boolean;
+  /**
+   * Failures this life lived through (docs/data-format.md "interruptions" and the validity rule). Absent = none
+   * recorded (or a record from before 2026-12-06).
+   */
+  interruptions?: LifeInterruptions;
   /**
    * The flower this character wears in its hair (a declared intervention, to tell family members
    * apart). Always sent by the agents service: assigned at birth, unique among the living members
@@ -710,6 +916,11 @@ export interface AgentSpecSettings {
   turnsPerYear: number;
   reasoningCap: boolean;
   reasoningMaxTokens: number;
+  /** LLM_ORDINARY_THINKING: "off" = ordinary turns answer directly, without reasoning (absent = "on") */
+  ordinaryThinking?: "on" | "off";
+  /** thinking turns (THINK_TURN=1): turns an agent stands still while thinking at length, and the reasoning budget; null = off */
+  thinkTurns?: number | null;
+  thinkTokens?: number | null;
   decisionMaxTokens: number;
   /** the full token budget (uncapped calls and retries) */
   maxTokens: number;
@@ -730,6 +941,8 @@ export interface AgentSpecSettings {
   foodBonus: ServerSetting;
   foodBonusSecondsPerPip: ServerSetting;
   freeNames: ServerSetting;
+  assignedFounderSurnames: ServerSetting;
+  followLanguageFraction: ServerSetting;
   playerSaves: ServerSetting;
   /** early birth cap: at most earlyMaxBabies per woman in generations 1..earlyMaxGenerations (0 = off) */
   earlyMaxBabies: ServerSetting;
@@ -777,7 +990,8 @@ export interface AgentSpecLimits {
   reflexFood: number;
 }
 
-export type InterventionCategory = "human-ui" | "wiki" | "beyond-human" | "game-setting";
+/** "less-than-human": a deliberate restriction, something a human player gets that agents do not */
+export type InterventionCategory = "human-ui" | "wiki" | "beyond-human" | "less-than-human" | "game-setting";
 
 export interface AgentSpecIntervention {
   id: string;

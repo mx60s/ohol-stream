@@ -8,7 +8,7 @@ import { getClient, useInventions, useLives, useMap, useMinimap, useNow, useObje
 import { ageStage, cueLabel, cueOfSay, deathReasonText, displayName, FlowerIcon, formatAge, formatRelative, LOST_IN_THOUGHT, lostInThought, ObjectIcon, PersonPortrait, PersonalityTag, personalityByLineage, withFamilyNames } from "../shared/index.ts";
 import { flowersForLives } from "../ohol/flower.ts";
 import { Sticker, Wordmark } from "../theme/index.ts";
-import { backHome, biomeName, cutawayShot, headlineNumbers, latestNarrations, objectIdsByName, recentOf, runTimeParts, selectTicker, shortAgo, speechBubbles, describeAction, traitTags, warmthLabel, type TickerItem } from "../stream/logic.ts";
+import { backHome, biomeName, cutawayShot, headlineNumbers, latestNarrations, objectIdsByName, goalSetTime, recentOf, runTimeParts, selectTicker, shortAgo, speechBubbles, stateMarks, describeAction, traitTags, warmthLabel, type TickerItem } from "../stream/logic.ts";
 import { CELL, FOCUS_DROP, WorldCamera } from "../stream/WorldCamera.tsx";
 import { MiniMap } from "../stream/MiniMap.tsx";
 import { ChatBox } from "../stream/ChatBox.tsx";
@@ -157,7 +157,9 @@ function Stream() {
   // speech bubbles: newest line per speaker in the last few seconds ("+HOMESICK+" is an emote)
   const bubbleSecond = Math.floor(serverNow / 1000);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const bubbles = useMemo(() => speechBubbles(w.events, serverNow), [w.events, bubbleSecond]);
+  const speech = useMemo(() => speechBubbles(w.events, serverNow), [w.events, bubbleSecond]);
+  // viewer only: a thinking mark over agents in a thinking turn, and in-game emotes (from /api/state)
+  const bubbles = useMemo(() => [...speech, ...stateMarks(state?.agents ?? [], serverNow, new Set(speech.map((b) => b.playerId)))], [speech, state?.agents, bubbleSecond]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // who is on screen (reported by the camera), for the chat box
   const [inView, setInView] = useState<ReadonlySet<number>>(() => new Set());
@@ -486,6 +488,9 @@ function Following(p: FollowingProps) {
     }
     return null;
   })();
+  // their own current goal (the live agent's; a dead or past life shows none), and when it was set if the feed shows it
+  const goal = !dead && agent && (agent.lifeId === life?.lifeId || !life) ? agent.goal : null;
+  const goalT = goalSetTime(p.events, agent?.agentId, goal, since);
   const agentName = (id: string) => displayName(p.agents.find((a) => a.agentId === id)?.name, "someone");
   const thought = agent?.lifeId === life?.lifeId || !life ? (agent?.lastThought ?? thoughtEv?.text ?? null) : (thoughtEv?.text ?? null);
 
@@ -551,8 +556,8 @@ function Following(p: FollowingProps) {
             </div>
             {!dead && (player?.condition || player?.dying) && (
               <div className="condition ugc">
-                ⚠ {player?.condition ? `${player.condition.kind === "sickness" ? "Sick" : "Wounded"}: ${player.condition.name}` : "Wounded"}
-                {player?.dying ? " · bleeding" : ""}
+                ⚠ {player?.condition ? `${player.condition.kind === "sickness" ? "Sick" : "Wounded"}: ${player.condition.name}` : player?.dyingSick ? "Sick" : "Wounded"}
+                {player?.dying && !player?.dyingSick ? " · bleeding" : ""}
               </div>
             )}
             {!dead && player?.homesick && <div className="condition homesick">🏠 Homesick: outside their family's homeland</div>}
@@ -581,6 +586,15 @@ function Following(p: FollowingProps) {
             <span className="tx ugc">{thought ?? "Nothing on their mind yet."}</span>
           </div>
         </div>
+        {goal && (
+          <div className="sec goal-sec">
+            <div className="label">
+              Goal
+              {goalT != null && <span className="t">set {formatRelative(goalT, p.now)}</span>}
+            </div>
+            <div className="goal-tx ugc">{goal}</div>
+          </div>
+        )}
         {doing && (
           <div className="sec doing-sec">
             <div className="label">Doing</div>

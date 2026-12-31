@@ -2,18 +2,23 @@
 // in range, its own body state. Built purely from server messages that agent's
 // connection received, so it's exactly what that character could perceive.
 
-import type { ServerMessage, ObjStack, PlayerUpdate } from "../protocol/types.ts";
+import type { ServerMessage, ObjStack, OldGrave, PlayerUpdate } from "../protocol/types.ts";
 import { withArticle, type Condition, type GameData } from "./gameData.ts";
 import { cleanText } from "../safety.ts";
-import { config } from "../config.ts";
+import { config, FULL_SPEECH, OBS_LEGACY, VIEW_RADIUS, PEOPLE_RADIUS } from "../config.ts";
 import { turnClock } from "../agent/turns.ts";
+import { BABY_NAMING_PHRASES, FAMILY_NAMING_PHRASES, firstNameKey, surnameOf } from "../agent/naming.ts";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /** names come from in-game speech; they reach the public API, the stream and prompts */
 const NAME_MAX = 60;
 /** heard speech, as stored (the server limits speech length by age anyway) */
-const SPEECH_MAX = 200;
+// Leave room for the server’s trust mark and the client’s order annotation.
+const SPEECH_MAX = FULL_SPEECH ? 260 : 200;
+// Views live in the same process. Reports delivered at the same frozen game instant
+// still have an arrival order when the public map or leadership graph merges them.
+let sightingSequence = 0;
 
 export interface Cell {
   biome: number;
@@ -30,14 +35,25 @@ export interface Cell {
   sinceExact?: boolean;
 }
 
+/** A hand-pickable food tile actually named in this player's observation and its map timestamp, when known. */
+export interface FoodSighting {
+  x: number;
+  y: number;
+  id: number;
+  seenAt?: number;
+}
+
 /** When an object came to be, as far as this client knows: wall ms, and whether we saw it happen. */
 export interface Since {
   t: number;
   exact: boolean;
 }
 
-/** an object that left a cell or our hands within this many ms is the same one turning up elsewhere */
+/** Maximum gap between the PU and MX halves of a pickup, drop or swap. */
 const HANDOFF_MS = 3000;
+
+/** a tile change by someone else this recent (game ms, about two turns) is reported as "just now" */
+export const TILE_JUST_CHANGED_MS = 6_000;
 
 export interface Player {
   id: number;
@@ -61,9 +77,14 @@ export interface Player {
   name: string | null;
   female: boolean | null;
   dying: boolean;
+  /** dying of a sickness (DY isSick), not bleeding from a wound */
+  dyingSick?: boolean;
+  /** Arrival order of the latest PU/PM across World views; used only to choose the newest sighting. */
   lastSeen: number;
   ancestors: number[]; // mother first
   eveId: number | null;
+  /** a dead person as their grave names them (seen lines about a grave; GRAVE_NAMES decides the name) */
+  onGrave?: true;
 }
 
 export interface Heard {
@@ -74,10 +95,16 @@ export interface Heard {
   text: string;
   /** a server notice (MS), not speech */
   notice?: boolean;
-  /** this line named that player (see markNaming) */
+  /** this line named that player (see markNamings) */
   named?: number;
-  /** the words as spoken, when `text` has a tag added (markNaming) */
+  /** Original server speech in records made by clients that appended naming marks to the text. */
   spoken?: string;
+  /** read aloud from a written thing (a ":TEXT" line), not said; `text` is without the ":" */
+  read?: boolean;
+  /** our own reading: the written thing it came from, as named in the game ("Written Paper"), if known */
+  readFrom?: string;
+  /** our own reading of a map: the place it marks */
+  map?: MapMark;
 }
 
 /** Our own child (we are the mother), as last seen: kept while they're out of range. */
@@ -210,10 +237,8 @@ export class GraveBook {
   }
 }
 
-/** tiles: things (and animals) this close are in view (the observation's THINGS radius) */
-export const VIEW_RADIUS = 12;
-/** tiles: people this close are in view (the observation's PEOPLE radius) */
-export const PEOPLE_RADIUS = VIEW_RADIUS + 4;
+/** tiles: things (and animals) this close are in view; people within PEOPLE_RADIUS (both set in config.ts) */
+export { VIEW_RADIUS, PEOPLE_RADIUS };
 /** events kept in World.seen (the observation shows the last 10 of about 5 turns) */
 const SEEN_KEEP = 50;
 /** "did" lines kept per person per turn; more are counted on the last one */
@@ -245,7 +270,7 @@ export interface TriedNothing {
  */
 export interface SeenEvent {
   t: number;
-  kind: "view" | "born" | "died" | "baby" | "named" | "did" | "tried" | "ate" | "animal_seen" | "animal_move" | "wounded";
+  kind: "view" | "born" | "died" | "baby" | "named" | "did" | "tried" | "ate" | "animal_seen" | "animal_move" | "wounded" | "emote" | "wiggle" | "rocket" | "flight" | "war";
   text: string;
   people: (Player | { id: number })[];
   /** a later event with the same key within a turn replaces this one */
@@ -273,6 +298,8 @@ export interface WorldEvents {
    * a feeling the client shows with an emote, not words we said. `wasHomesick`: before this cue.
    */
   onCue?(word: string, wasHomesick: boolean): void;
+  /** PJ: someone started an attack on us (targetId = our id), or gave one up (targetId 0); only the target is told */
+  onPosse?(killerId: number, targetId: number): void;
 }
 
 /**
@@ -298,6 +325,8 @@ export const HOMESICK_LINE = "You feel homesick: you are outside your family's h
 
 /** a +WORD+ cue in a speech line (the server's client cues: +HOMESICK+, +FREE REIN+, +FAMILY+) */
 const CUE_RE = /\+([A-Z](?:[A-Z ]*[A-Z])?)\+/g;
+/** cues over our own head that are not shown as notices: feelings (World.homesick) and the offspring marker */
+const SELF_CUES_HANDLED = new Set(["HOMESICK", "HOME", "FREE REIN", "FAMILY"]);
 /** a MOVE we sent this long ago (World.now ms) is the walk the server's homeland cue is about */
 const CUE_MOVE_MS = 5000;
 
@@ -309,6 +338,50 @@ export function compassWord(from: [number, number], to: [number, number]): strin
   const ew = Math.abs(dx) * 2 >= Math.abs(dy) ? (dx > 0 ? "east" : dx < 0 ? "west" : "") : "";
   return ns + ew;
 }
+
+/**
+ * Emotes by the server's emotion index (OneLifeData7 contentSettings/emotionWords.ini, in order).
+ * A player-sent one ("/word") is named by the word the sender typed. One the server puts on someone
+ * ("*word": killEmotionIndex 16, victimTerrifiedEmotionIndex 27, homesick 28, home 19, refuseFood 30,
+ * starving 31, satisfied 32, sicknesses and tattoos) is described by what it shows, from the names of
+ * its sprite objects (contentSettings/emotionObjects.ini), not by a diagnosis.
+ */
+export const EMOTE_NAMES: (string | { shows: string })[] = [
+  "happy", "mad", "angry", "sad", "devious", "joy", "blush",
+  { shows: "yellow skin" }, // 7 yellowFever: Jaundice Head, Jaundice Body
+  { shows: "snow splattered on the face" }, // 8 snowSplat: Snowball Splat Face
+  "hubba", "ill", "yoohoo", "hmph", "love", "oreally", "shock",
+  { shows: "anger brows and a fierce mouth" }, // 16 murderFace: Anger Brows, Murder Mouth
+  { shows: "a tattoo on the chest" }, // 17
+  { shows: "pale skin and a sad mouth" }, // 18 pneumonia: Sad Mouth, Palor Head, Palor Body
+  { shows: "a relieved mouth" }, // 19 biomeRelief: Relief Mouth
+  { shows: "a sad mouth and a parched look" }, // 20 dehydration: Sad Mouth, Dehydration Head and Body
+  { shows: "a sad mouth and a flushed look" }, // 21 heatStroke: Sad Mouth, Heat Stroke Head and Body
+  { shows: "a tattoo on the back" }, { shows: "a tattoo on the mouth" }, { shows: "a tattoo on the head" }, { shows: "a tattoo on the face" }, { shows: "a tattoo on the stomach" }, // 22-26
+  { shows: "a terrified mouth" }, // 27 terrified: Terrified Mouth
+  { shows: "a homesick mouth" }, // 28 homesick: Homesick Mouth
+  { shows: "a shocked mouth and a flushed look" }, // 29 spicyFood: Shock Mouth, Heat Stroke Head and Body
+  { shows: "a refusing mouth" }, // 30 refuseFood: Refuse Mouth
+  { shows: "sad brows and a starving mouth" }, // 31 starving: Sad Brows, Starving Mouth
+  { shows: "a satisfied mouth" }, // 32 satisfied: Satisfied Mouth
+  { shows: "no head" }, // 33 headless (hidden)
+  "point", "wait", "wave", "here", "upyours",
+  { shows: "no body" }, // 39 bodyless (ghosts; hidden)
+];
+/**
+ * One or two words per emote for the stream viewer (AgentView.emote), by the same index; null = not shown there (no face to
+ * show, or homesick/home relief, which the stream already shows as cues).
+ */
+export const EMOTE_WORDS: (string | null)[] = [
+  "happy", "mad", "angry", "sad", "devious", "joy", "blush", "jaundice", "snow splat",
+  "hubba", "ill", "yoohoo", "hmph", "love", "oreally", "shock", "fierce", "tattoo", "pneumonia", null, "parched", "overheated",
+  "tattoo", "tattoo", "tattoo", "tattoo", "tattoo", "terrified", null, "spicy", "refuses food", "starving", "satisfied", null,
+  "point", "wait", "wave", "here", "upyours", null,
+];
+
+/** not shown: no face to show (33 headless, 39 bodyless: ghosts, off here); our own homesick/home cues are told as feelings */
+const EMOTES_HIDDEN = new Set([33, 39]);
+const EMOTES_SELF_TOLD = new Set([19, 28]);
 
 /** OHOL: everyone dies of old age at 60 */
 export const MAX_AGE = 60;
@@ -337,16 +410,24 @@ const WOUND_SOURCE_MS = 3000;
 
 export class World {
   cells = new Map<string, Cell>();
+  // Each link is one witnessed MX. Map refreshes and unwitnessed edits leave gaps.
+  private readonly witnessedEdits = new WeakMap<Cell, Cell>();
   players = new Map<number, Player>();
   heard: Heard[] = [];
   /** people who died within our view (we got their death update) */
   deaths: SeenDeath[] = [];
   selfId: number | null = null;
+  /** A new self PU can arrive while game time is frozen, even before send() returns. */
+  selfUpdates = 0;
   food = 0;
   foodCapacity = 0;
   heat = 0.5;
   foodTime = 0;
   yumBonus = 0;
+  /** FX yum_multiplier: the yum chain the client shows on its "Nx" slip (unique foods in a row, minus one) */
+  yumMultiplier = 0;
+  /** PU held_yum for our own held food: the client's YUM slip (else MEH for food) */
+  heldYum = false;
   /** when (World.now) food or yum bonus last went down: the server's next drain is foodTime after it */
   foodDropAt: number | null = null;
   /** our own living children, last seen position and time (see ChildRecord) */
@@ -360,6 +441,15 @@ export class World {
   doneMovingSeq = 0;
   /** set when server forced our position; must FORCE-ack before acting */
   forcedPos: [number, number] | null = null;
+  /**
+   * A forced position that reached us while the server had us walking (done_moving 0): the update then gives the spot
+   * part-way, but the server takes the acknowledgement only for where that walk ends (server.cpp FORCE: m.x == xd), and
+   * until it has one it ignores everything we send but speech. So the acknowledgement is sent again from the update
+   * that ends the walk (forceAgain; Body.syncForce). Seen in the pilot of 9 Dec: a carried child's walk and her mother's
+   * put-down in the same server step left the child unable to act until she starved.
+   */
+  private forcedMidMove = false;
+  forceAgain: [number, number] | null = null;
   /**
    * Home, as the official client tracks it: the Home Marker nearest the
    * centre of the first map chunk (within 16 tiles; a child born near its
@@ -387,14 +477,21 @@ export class World {
    * changes on the body (Hog Cut -> Clean Hog Cut).
    */
   private wound: { at: [number, number]; t: number; by: string | null } | null = null;
-  /** objects that just left a cell or our hands, by id: their timers carry over when they turn up again */
-  private handoff = new Map<number, Since & { at: number }>();
+  /** One action can move two objects in opposite directions. Either PU or MX can arrive first. */
+  private pickedUp: { id: number; tile: string; since: Since; at: number } | null = null;
+  private putDown: { id: number; since: Since; at: number } | null = null;
   /** what this character saw happen nearby, oldest first (see SeenEvent); this World is one life */
   seen: SeenEvent[] = [];
   /** events with the same key within this many ms (one turn of the clock `now` runs on) are one line */
   seenMergeMs = turnClock(config).cycleMs;
   /** people within PEOPLE_RADIUS at the last check; null until our own first update */
   private inView: Set<number> | null = null;
+  /** where and when (World.now) each person was when they last went out of our view */
+  lastInView = new Map<number, { x: number; y: number; t: number }>();
+  private noteLeftView(p: Player, now = this.now()) {
+    const [x, y] = this.posOf(p, now);
+    this.lastInView.set(p.id, { x, y, t: now });
+  }
   /** others' held object before their last change, for what a map change was done with */
   private heldBefore = new Map<number, { id: number; t: number }>();
   /** a dangerous animal's coalescing key, by the cell it is on */
@@ -405,6 +502,42 @@ export class World {
   /** deaths and new fresh graves seen in the last moments, not linked yet */
   private pendingDeaths: { p: DeadPerson; x: number; y: number; t: number }[] = [];
   private pendingGraves: { x: number; y: number; t: number }[] = [];
+  /**
+   * The latest monument call (MN): where the client's second arrow points and its label word
+   * (LivingLifePage.cpp: "LNCH" for a +rocketArrow object, "HELL" for +hellArrow, else "BELL").
+   * One at a time; a child inherits its mother's (the server resends it).
+   */
+  monument: { x: number; y: number; id: number; label: string } | null = null;
+  /** war or peace between pairs of families (WR; key "a,b" with a < b; unlisted = neutral) */
+  wars = new Map<string, "war" | "peace">();
+  private warsSeen = false;
+  /** who owns each ownable thing the server told us about (OW), by tile */
+  owners = new Map<string, number[]>();
+  /** ownable things asked about (OWNER x y), so each is asked once while it stays */
+  private ownerAsked = new Set<string>();
+  /** the latest emote shown on each person (PE), when (World.now) */
+  lastEmote = new Map<number, { emot: number; t: number; wall?: number }>();
+  /**
+   * RESULT_HINTS: what we learned about a baby's food when we last picked it up as a nursing woman (Body.pickUpBaby:
+   * it nursed and is full, or it refused and so has more than 2), and since when (World.now) it has been out of a
+   * nursing woman's arms (agent/babycare.ts keeps it; null while held)
+   */
+  babyCare = new Map<number, { food: number; cap: number; downAt: number | null }>();
+  /** the server's "AS <TITLE>, YOU ISSUED AN ORDER TO YOUR N FOLLOWERS" notice: N, and a count of such notices */
+  orderIssued: { followers: number; seq: number } | null = null;
+  private orderIssuedSeq = 0;
+  /** hand-pickable food this life's observations showed ("Nearest food by hand"), by "x,y" (agent.ts records it) */
+  foodShown = new Map<string, FoodSighting>();
+  /** PERSON_NAMES: how this character names a person in a game notice (set by the agent; absent = "#id") */
+  personRef?: (id: number) => string;
+  /** player id -> the people who exiled them (EX) */
+  exiledBy = new Map<number, Set<number>>();
+  /** the emote we last asked for (Body.emote): its echo is not news to us */
+  private emoteSent: { emot: number; t: number } | null = null;
+  /** who lies in each grave the server told us of (GO), and when (World.now) it said so */
+  oldGraves = new Map<string, OldGrave & { t: number }>();
+  /** graves asked about (GRAVE x y), so each is asked once while it stays */
+  private graveAsked = new Set<string>();
 
   /**
    * @param now the clock timestamps and extrapolation run on: wall time, or with
@@ -418,28 +551,29 @@ export class World {
     return this.selfId == null ? undefined : this.players.get(this.selfId);
   }
 
-  /**
-   * When an object that just turned up (in a cell or in our hands) came to
-   * be: if the same kind just left our hands or a cell (picked up, dropped),
-   * it's that object and keeps its age; if `near` (our tile) has one next to
-   * it, the pickup's map update hasn't arrived yet; else it is new now.
-   */
-  private arrivalOf(id: number, now: number, near?: [number, number]): Since {
-    if (!(id > 0)) return { t: now, exact: true };
-    const h = this.handoff.get(id);
-    if (h && now - h.at < HANDOFF_MS) {
-      this.handoff.delete(id);
-      return { t: h.t, exact: h.exact };
+  /** The server tags a pickup or swap with its tile. A transition such as picking tinder from a
+   * tree creates a new held item, even if another item of the same kind was just beside us. */
+  private heldArrival(u: PlayerUpdate, now: number): Since {
+    const pickup = this.pickedUp;
+    this.pickedUp = null;
+    if (u.held.id <= 0 || u.heldTransitionSourceId > 0 || !u.heldOriginValid) return { t: now, exact: true };
+    const tile = u.heldOrigin.join(",");
+    const c = this.cells.get(tile);
+    if (c?.obj.id === u.held.id && c.since != null) return { t: c.since, exact: !!c.sinceExact };
+    if (pickup?.id === u.held.id && pickup.tile === tile && now - pickup.at < HANDOFF_MS) return pickup.since;
+    return { t: now, exact: false }; // pickup from an unseen tile or a container
+  }
+
+  /** Positive MX responsibility identifies who dropped the item. Negative IDs include crafting. */
+  private groundArrival(id: number, responsibleId: number, now: number): Since {
+    if (id <= 0 || responsibleId <= 0 || this.gd.isPermanent?.(id)) return { t: now, exact: true };
+    if (responsibleId === this.selfId) {
+      const drop = this.putDown;
+      this.putDown = null;
+      if (this.self?.held.id === id && this.heldSince) return { ...this.heldSince };
+      if (drop?.id === id && now - drop.at < HANDOFF_MS) return drop.since;
     }
-    const me = this.self;
-    if (!near && me && me.held.id === id && this.heldSince) return { ...this.heldSince };
-    if (near)
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) {
-          const c = this.cells.get(`${near[0] + dx},${near[1] + dy}`);
-          if (c && c.obj.id === id && c.since != null) return { t: c.since, exact: !!c.sinceExact };
-        }
-    return { t: now, exact: true };
+    return { t: now, exact: responsibleId === this.selfId }; // another player may have held it for some time
   }
 
   /**
@@ -486,6 +620,26 @@ export class World {
 
   cell(x: number, y: number): Cell | undefined {
     return this.cells.get(`${x},${y}`);
+  }
+
+  private visibleEditor(x: number, y: number, by?: number): Player | undefined {
+    if (!by || by === this.selfId) return;
+    const actor = this.players.get(by);
+    if (actor && this.inSight([x, y], VIEW_RADIUS) && this.inSight(this.posOf(actor), PEOPLE_RADIUS)) return actor;
+  }
+
+  /** Only credit the last visible editor if every change from the original snapshot was witnessed and recent. */
+  witnessedEditor(x: number, y: number, before: Cell | undefined): Player | undefined {
+    const current = this.cell(x, y);
+    if (!before || !current || before === current) return;
+    const now = this.now();
+    let cell = before;
+    while (cell !== current) {
+      const next = this.witnessedEdits.get(cell);
+      if (!next || next.t > now || now - next.t >= TILE_JUST_CHANGED_MS) return;
+      cell = next;
+    }
+    return this.visibleEditor(x, y, current.by);
   }
 
   objAt(x: number, y: number): ObjStack {
@@ -568,9 +722,12 @@ export class World {
           const prev = this.cells.get(k);
           const by = ch.responsibleId < -1 ? -ch.responsibleId : ch.responsibleId;
           const same = prev && prev.obj.id === ch.obj.id && prev.since != null;
-          if (!same && prev && prev.obj.id > 0 && prev.since != null) this.handoff.set(prev.obj.id, { t: prev.since, exact: !!prev.sinceExact, at: now });
-          const since = same ? { t: prev.since!, exact: !!prev.sinceExact } : this.arrivalOf(ch.obj.id, now);
-          this.cells.set(k, { biome: prev?.biome ?? -1, floor: ch.floor, obj: ch.obj, t: now, by: by > 0 ? by : undefined, prev: prev?.obj.id, since: since.t, sinceExact: since.exact });
+          if (!same && prev && prev.obj.id > 0 && prev.since != null && Math.abs(ch.responsibleId) === this.selfId)
+            this.pickedUp = { id: prev.obj.id, tile: k, since: { t: prev.since, exact: !!prev.sinceExact }, at: now };
+          const since = same ? { t: prev.since!, exact: !!prev.sinceExact } : this.groundArrival(ch.obj.id, ch.responsibleId, now);
+          const next = { biome: prev?.biome ?? -1, floor: ch.floor, obj: ch.obj, t: now, by: by > 0 ? by : undefined, prev: prev?.obj.id, since: since.t, sinceExact: since.exact };
+          this.cells.set(k, next);
+          if (prev && prev.obj.id !== next.obj.id && !ch.from && this.visibleEditor(ch.x, ch.y, next.by)) this.witnessedEdits.set(prev, next);
           if (ch.from) {
             // moving object (animal) left its old cell
             const fk = `${ch.from.x},${ch.from.y}`;
@@ -589,6 +746,16 @@ export class World {
           this.selfId = m.updates[m.updates.length - 1].id;
         }
         this.firstPU = false;
+        // handleForcedBabyDrop can send just the child. getUpdateRecord never
+        // sets done_moving > 0 while carried (forced alone can mean pickup).
+        // Respect any explicit hand update in the same batch, in either order.
+        for (const carrier of this.players.values()) {
+          const child = -carrier.held.id;
+          if (child <= 0 || !m.updates.some(u => u.id === child && u.x != null && u.y != null && u.doneMovingSeq > 0)) continue;
+          if (m.updates.some(u => u.id === carrier.id)) continue;
+          if (carrier.id !== this.selfId) this.seePlayerUpdate(carrier, { held: EMPTY, justAte: false, lastAteId: 0 }, false, now);
+          carrier.held = EMPTY;
+        }
         for (const u of m.updates) this.applyPU(u, now);
         break;
       }
@@ -603,29 +770,40 @@ export class World {
           p.moving = true;
           p.moveEndsAt = now + mv.etaSec * 1000; // etaSec: wall seconds (TIME_SCALE applied by the server)
           p.move = { from: mv.start, path: mv.path, totalMs: Math.max(mv.totalSec, mv.etaSec) * 1000 };
-          p.lastSeen = now;
+          p.lastSeen = ++sightingSequence;
         }
         break;
       case "PO":
         for (const id of m.ids) {
           if (id === this.selfId) continue;
           const p = this.players.get(id);
-          if (p && this.inView?.delete(id)) this.pushSeen("view", "{0} went out of view", [this.snap(p)], `view:${id}`);
+          if (p && this.inView?.delete(id)) {
+            this.noteLeftView(p);
+            this.pushSeen("view", "{0} went out of view", [this.snap(p)], `view:${id}`);
+          }
           this.players.delete(id);
         }
         break;
       case "PS":
         for (const s of m.says) {
           const p = this.players.get(s.id);
-          const r = readSpeechTags(s.text);
-          // a private line about someone else (your leader, a new baby, an expert...), sent as if we said it:
+          const r = readSpeechTags(s.text, this.personRef);
+          // a private line about someone else (your leader, mother, a new baby, an expert...), sent as if we said it:
           // the client shows it as a pointer, not speech
           if (r.notice) {
-            // where that person is, as the client's arrow shows it
+            // where that person or place is, as the client's arrow shows it: where we see them, else the server's mark
             const who = r.pointerId != null ? this.players.get(r.pointerId) : undefined;
             const me = this.selfId != null ? this.players.get(this.selfId) : undefined;
-            const dist = who && me ? Math.round(Math.hypot(this.posOf(who)[0] - this.posOf(me)[0], this.posOf(who)[1] - this.posOf(me)[1])) : null;
-            const where = who ? ` They are at (${this.posOf(who)[0]}, ${this.posOf(who)[1]})${dist != null ? `, ${dist} tiles from you` : ""}.` : "";
+            if (OBS_LEGACY) {
+              // as before the parity work: a place only for someone in view, rounded straight-line tiles
+              const dist = who && me ? Math.round(Math.hypot(this.posOf(who)[0] - this.posOf(me)[0], this.posOf(who)[1] - this.posOf(me)[1])) : null;
+              const where = who ? ` They are at (${this.posOf(who)[0]}, ${this.posOf(who)[1]})${dist != null ? `, ${dist} tiles from you` : ""}.` : "";
+              this.pushHeard({ t: now, speakerId: null, x: 0, y: 0, text: cleanText(r.notice + where, SPEECH_MAX), notice: true });
+              continue;
+            }
+            const at: [number, number] | null = who ? this.posOf(who) : r.map ? [r.map.x, r.map.y] : null;
+            const dist = at && me ? Math.max(Math.abs(at[0] - this.posOf(me)[0]), Math.abs(at[1] - this.posOf(me)[1])) : null;
+            const where = at ? ` ${r.pointerId != null || who ? "They are" : "It is"} at (${at[0]}, ${at[1]})${dist != null ? `, ${dist} tiles from you` : ""}.` : "";
             this.pushHeard({ t: now, speakerId: null, x: 0, y: 0, text: cleanText(r.notice + where, SPEECH_MAX), notice: true });
             continue;
           }
@@ -635,8 +813,22 @@ export class World {
           const words = r.text.replace(CUE_RE, (_m, w: string) => (cues.push(w), " ")).replace(/\s+/g, " ").trim();
           if (s.id === this.selfId) for (const c of cues) this.selfCue(c, now);
           if (!words) continue;
-          const text = cleanText(words + (r.followerId != null && r.followerId === this.selfId && s.id !== this.selfId ? " [an order to you: you are their nearest follower]" : ""), SPEECH_MAX);
+          // ":TEXT" is reading aloud (server forcePlayerToRead: picking up a written thing, or touching a fixed one);
+          // players can't say ":" (it is not an allowed speech character), so a leading ":" is always reading
+          const read = !OBS_LEGACY && /^:/.test(words);
+          const said = read ? words.slice(1).trim() : words;
+          if (read && !said) continue;
+          const text = cleanText(said + (r.followerId != null && r.followerId === this.selfId && s.id !== this.selfId ? " [an order to you: you are their nearest follower]" : ""), SPEECH_MAX);
           const h: Heard = { t: now, speakerId: s.id, x: p?.x ?? 0, y: p?.y ?? 0, text };
+          if (read) {
+            h.read = true;
+            if (s.id === this.selfId) {
+              const from = this.readFrom();
+              if (from) h.readFrom = from;
+              // only our own reading carries the map's mark (server: *map is trimmed for everyone else)
+              if (r.map) h.map = r.map;
+            }
+          }
           this.pushHeard(h);
         }
         break;
@@ -649,21 +841,41 @@ export class World {
         this.food = m.food.food;
         this.foodCapacity = m.food.capacity;
         this.yumBonus = m.food.yumBonus;
+        this.yumMultiplier = m.food.yumMultiplier;
         break;
       case "HX":
         this.heat = m.heat.heat;
         this.foodTime = m.heat.foodTime; // wall seconds per food pip (TIME_SCALE applied by the server)
         break;
-      case "NM":
+      case "NM": {
+        const names: { id: number; full: string }[] = [];
         for (const n of m.names) {
-          const name = cleanText([n.first, n.last].filter(Boolean).join(" "), NAME_MAX) || null;
+          if (n.first === "?") {
+            // A founder's assigned surname is known before she has chosen a first name.
+            const family = cleanText(n.last ?? "", NAME_MAX);
+            if (family) this.founderSurnames.set(n.id, family);
+          } else {
+            names.push({ id: n.id, full: cleanText([n.first, n.last].filter(Boolean).join(" "), NAME_MAX) });
+          }
+        }
+        const newNames = names.filter((n) => n.full && !(this.players.get(n.id)?.name ?? this.names.get(n.id)));
+        const speakers = this.markNamings(newNames, now);
+        for (const n of names) {
+          const name = n.full || null;
           const p = this.players.get(n.id);
-          const wasNamed = !!(p?.name ?? this.names.get(n.id));
-          const by = name && !wasNamed ? this.markNaming(n.id, name, now) : undefined;
+          const by = speakers.get(n.id);
           if (p) p.name = name;
-          if (name && !wasNamed && p && by !== undefined) this.seeNaming(p, name, by);
+          if (name && p && by != null) this.seeNaming(p, by);
           if (name) this.names.set(n.id, name);
           else this.names.delete(n.id);
+        }
+        break;
+      }
+      case "EX":
+        // who exiled whom (the server sends changes to everyone): "<id> -1" starts id's list afresh
+        for (const e of m.exiles) {
+          if (e.by < 0) this.exiledBy.set(e.id, new Set());
+          else (this.exiledBy.get(e.id) ?? this.exiledBy.set(e.id, new Set()).get(e.id)!).add(e.by);
         }
         break;
       case "FW":
@@ -671,7 +883,7 @@ export class World {
         for (const f of m.follows) {
           if (f.leaderId > 0) this.leaders.set(f.followerId, f.leaderId);
           else this.leaders.delete(f.followerId);
-          this.leaderSeen.set(f.followerId, now);
+          this.leaderSeen.set(f.followerId, ++sightingSequence);
         }
         break;
       case "LN":
@@ -687,18 +899,90 @@ export class World {
       case "DY":
         for (const id of m.ids) {
           const p = this.players.get(id);
-          if (p) p.dying = true;
+          if (p) {
+            p.dying = true;
+            p.dyingSick = !!m.sick?.includes(id);
+          }
         }
         break;
       case "HE":
         for (const id of m.ids) {
           const p = this.players.get(id);
-          if (p) p.dying = false;
+          if (p) {
+            p.dying = false;
+            p.dyingSick = false;
+          }
         }
         break;
       case "GV":
         // the server says whose body a new grave holds (the client keeps it for the grave's hover label)
         for (const g of m.graves) this.graveOf(g.x, g.y, g.id, now);
+        break;
+      case "PE":
+        if (OBS_LEGACY) break;
+        for (const e of m.emotes) this.seeEmote(e.id, e.emot, e.ttl ?? 0, now);
+        break;
+      case "BW":
+        if (OBS_LEGACY) break;
+        // a baby on the ground wiggling (the client animates it)
+        for (const id of m.ids) {
+          const p = this.players.get(id);
+          if (p && id !== this.selfId && this.inSight(this.posOf(p, now), PEOPLE_RADIUS)) this.pushSeen("wiggle", "{0} wiggled on the ground", [this.snap(p)], `wiggle:${id}`);
+        }
+        break;
+      case "WR": {
+        if (OBS_LEGACY) break;
+        const next = new Map<string, "war" | "peace">();
+        for (const p of m.pairs) next.set(`${Math.min(p.a, p.b)},${Math.max(p.a, p.b)}`, p.status);
+        // a change between our family and another (an elders' PEACE or WAR): seen; the list sent at login is not news
+        const mine = this.self?.eveId;
+        if (this.warsSeen && mine != null) {
+          const keys = new Set([...this.wars.keys(), ...next.keys()]);
+          for (const k of keys) {
+            const [a, b] = k.split(",").map(Number);
+            if (a !== mine && b !== mine) continue;
+            const before = this.wars.get(k) ?? "neutral", after = next.get(k) ?? "neutral";
+            if (before === after) continue;
+            const other = a === mine ? b : a;
+            // which family: the people line of anyone of it in view says "[other family, at war]"
+            this.pushSeen("war", after === "neutral" ? `your family and another family are no longer at ${before}` : `your family and another family are now at ${after}`, [], `war:${other}`);
+          }
+        }
+        this.wars = next;
+        this.warsSeen = true;
+        break;
+      }
+      case "OW":
+        if (OBS_LEGACY) break;
+        this.owners.set(`${m.x},${m.y}`, m.owners);
+        break;
+      case "MN": {
+        if (OBS_LEGACY) break;
+        const raw = this.gd.get(m.id)?.name ?? "";
+        this.monument = { x: m.x, y: m.y, id: m.id, label: /\+rocketArrow/.test(raw) ? "LNCH" : /\+hellArrow/.test(raw) ? "HELL" : "BELL" };
+        break;
+      }
+      case "RR": {
+        // the server shows every player the launch
+        if (OBS_LEGACY) break;
+        const p = this.players.get(m.playerId);
+        this.pushSeen("rocket", `{0} rode the rocket`, [p ? this.snap(p) : { id: m.playerId }]);
+        break;
+      }
+      case "FD": {
+        // a flight landed: the person is there now (no walk)
+        const p = this.players.get(m.playerId);
+        if (p) {
+          p.x = m.x;
+          p.y = m.y;
+          p.moving = false;
+          p.move = undefined;
+          if (!OBS_LEGACY && p.id !== this.selfId && this.inSight([m.x, m.y], PEOPLE_RADIUS)) this.pushSeen("flight", `{0} landed at (${m.x}, ${m.y})`, [this.snap(p)]);
+        }
+        break;
+      }
+      case "GO":
+        for (const g of m.graves) this.oldGraves.set(`${g.x},${g.y}`, { ...g, t: now });
         break;
       case "CR":
         this.craving = m.craving.foodId;
@@ -706,7 +990,19 @@ export class World {
       case "LR":
         for (const id of m.toolIds) this.learnedTools.add(id);
         break;
+      case "PJ":
+        this.ev.onPosse?.(m.killerId, m.targetId);
+        break;
       case "MS":
+        // The issuer already hears their own order. Recipients get a distinct ORDER FROM message.
+        {
+          const issued = /^AS [^,]+, YOU ISSUED AN ORDER TO YOUR (\d+) FOLLOWERS?:/i.exec(m.text);
+          if (issued) {
+            // not shown again, but the count is the order's outcome (phrases.ts)
+            this.orderIssued = { followers: Number(issued[1]), seq: ++this.orderIssuedSeq };
+            break;
+          }
+        }
         // shown to the player as an on-screen notice by the client
         // "**" is the client's line break ("ORDER FROM YOUR LADY:**PICK UP BABY")
         this.pushHeard({ t: now, speakerId: null, x: 0, y: 0, text: cleanText(m.text.replace(/:?\s*\*\*\s*/g, ": "), SPEECH_MAX), notice: true });
@@ -717,14 +1013,118 @@ export class World {
     this.updateView(now);
   }
 
+  /**
+   * Graves in view to ask the server about (GRAVE x y), as the client does when the mouse is over
+   * one: every grave or bones (origGrave) within VIEW_RADIUS not asked about yet and not already
+   * known from a death we saw (GraveBook). Each is returned once; a grave that goes away is forgotten.
+   */
+  graveQueries(): [number, number][] {
+    const me = this.self;
+    if (!me || this.dead || OBS_LEGACY) return [];
+    const [mx, my] = this.posOf(me);
+    const out: [number, number][] = [];
+    for (let dy = -VIEW_RADIUS; dy <= VIEW_RADIUS; dy++)
+      for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
+        const x = mx + dx, y = my + dy, k = `${x},${y}`;
+        const id = this.objAt(x, y).id;
+        if (!this.gd.isGrave?.(id)) {
+          if (this.graveAsked.delete(k)) this.oldGraves.delete(k);
+          continue;
+        }
+        if (this.graveAsked.has(k) || this.graveBook.at(x, y)) continue;
+        this.graveAsked.add(k);
+        out.push([x, y]);
+      }
+    return out;
+  }
+
+  /** War or peace between our family and the family `eveId` (WR), or null when neutral or unknown. */
+  warWith(eveId: number | null): "war" | "peace" | null {
+    const mine = this.self?.eveId;
+    if (mine == null || eveId == null || mine === eveId) return null;
+    return this.wars.get(`${Math.min(mine, eveId)},${Math.max(mine, eveId)}`) ?? null;
+  }
+
+  /**
+   * Owned things in view to ask the server about (OWNER x y), as the client does on hover: every
+   * ownable thing (+owned, +tempOwned, +followerOwned) within VIEW_RADIUS not asked about yet. Each
+   * is returned once while it stays (the server sends changes itself); a thing that goes is forgotten.
+   */
+  ownerQueries(): [number, number][] {
+    const me = this.self;
+    if (!me || this.dead || OBS_LEGACY) return [];
+    const [mx, my] = this.posOf(me);
+    const out: [number, number][] = [];
+    for (let dy = -VIEW_RADIUS; dy <= VIEW_RADIUS; dy++)
+      for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
+        const x = mx + dx, y = my + dy, k = `${x},${y}`;
+        if (!this.gd.isOwnable?.(this.objAt(x, y).id)) {
+          if (this.ownerAsked.delete(k)) this.owners.delete(k);
+          continue;
+        }
+        if (this.ownerAsked.has(k)) continue;
+        this.ownerAsked.add(k);
+        if (!this.owners.has(k)) out.push([x, y]);
+      }
+    return out;
+  }
+
+  /** Body: we asked for this emote just now */
+  noteEmoteSent(emot: number) {
+    this.emoteSent = { emot, t: this.now() };
+  }
+
+  /**
+   * PE: an emote on someone in view, as the client shows it on their face. -1 clears; ttl -2 is an
+   * old permanent one (a tattoo) sent as we arrive: not news. Our own: only what the server put on
+   * us (food refused, starving, terrified...), not the one we just asked for or the homesick cues.
+   */
+  private seeEmote(id: number, emot: number, ttl: number, now: number) {
+    if (emot < 0) {
+      this.lastEmote.delete(id);
+      return;
+    }
+    this.lastEmote.set(id, { emot, t: now, wall: Date.now() });
+    if (ttl === -2 || EMOTES_HIDDEN.has(emot)) return;
+    const e = EMOTE_NAMES[emot] ?? { shows: `emote ${emot}` };
+    const text = typeof e === "string" ? `{0} made the "${e}" emote` : `{0} now ${id === this.selfId ? "show" : "shows"} ${e.shows}`;
+    if (id === this.selfId) {
+      const asked = this.emoteSent && this.emoteSent.emot === emot && now - this.emoteSent.t < 3000;
+      if (asked || EMOTES_SELF_TOLD.has(emot)) return;
+      this.pushSeen("emote", text, [{ id }], `emote:${id}`);
+      return;
+    }
+    const p = this.players.get(id);
+    if (!p || !this.inSight(this.posOf(p, now), PEOPLE_RADIUS)) return;
+    this.pushSeen("emote", text, [this.snap(p)], `emote:${id}`);
+  }
+
   /** Body: a walk was sent from `from` to `to` */
   noteMoveSent(from: [number, number], to: [number, number]) {
     this.lastMove = { t: this.now(), from: [from[0], from[1]], to: [to[0], to[1]] };
   }
 
+  /**
+   * What we just read: the written thing in our hands (picked up), else a fixed written thing
+   * next to us (touched: Way Stone). Null if neither is there.
+   */
+  private readFrom(): string | null {
+    const me = this.self;
+    if (!me) return null;
+    if (me.held.id > 0 && this.gd.get(me.held.id)?.written) return this.gd.name(me.held.id);
+    const [x, y] = this.posOf(me);
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const o = this.gd.get(this.objAt(x + dx, y + dy).id);
+      if (o?.written && o.permanent) return this.gd.name(o.id);
+    }
+    return null;
+  }
+
   /** a +WORD+ cue the server put over our own head */
   private selfCue(word: string, now: number) {
     const was = this.homesick != null;
+    // the server's answer over our head (+NO MOTHER+, +NO LEADER+, +EXILED+, +NO PROPERTY+, +MORE FOOD+...): the client shows the words
+    if (!OBS_LEGACY && !SELF_CUES_HANDLED.has(word)) this.pushHeard({ t: now, speakerId: null, x: 0, y: 0, text: cleanText(word, SPEECH_MAX), notice: true });
     if (word === "HOMESICK") {
       // the walk started inside the homeland (that's what made it a crossing): it lies back toward that start
       const m = this.lastMove && now - this.lastMove.t <= CUE_MOVE_MS ? this.lastMove : null;
@@ -792,30 +1192,66 @@ export class World {
 
   /** names and lineage persist even when players go out of range */
   names = new Map<number, string>();
+  /** Explicitly assigned family surnames from NM; an entry alone never means a person has a first name. */
+  founderSurnames = new Map<number, string>();
+
+  /** A family surname the client has received for this person or their lineage. */
+  familySurname(p: Pick<Player, "id" | "name" | "ancestors" | "eveId">): string | null {
+    const founder = p.eveId ?? p.ancestors.at(-1) ?? p.id;
+    return surnameOf(p.name) ?? this.founderSurnames.get(founder) ?? surnameOf(this.names.get(founder)) ?? surnameOf(this.names.get(p.ancestors[0]));
+  }
   /** follower id -> leader id, from FW messages */
   leaders = new Map<number, number>();
-  /** follower id -> when (World.now) the latest FW about them arrived, also for "follows no one" (merged views prefer the newest) */
+  /** follower id -> arrival order of the latest FW, also for "follows no one" */
   leaderSeen = new Map<number, number>();
   lineage = new Map<number, { ancestors: number[]; eveId: number }>();
 
-  /**
-   * Someone just got their first name: the naming line heard moments ago
-   * ("YOU ARE AURORA BREEZE", the server writes the full name into it) gets
-   * "[this named #7]", the text version of seeing the name appear over that
-   * person in the client. Without it a bystander can't tell who was named.
-   */
-  private markNaming(id: number, name: string, now: number): number | null {
-    const first = name.split(" ")[0];
+  /** NM confirms the name but has no speaker. Tag a line only when its speaker, words and target agree uniquely. */
+  private markNamings(newNames: readonly { id: number; full: string }[], now: number): Map<number, number> {
+    const speakers = new Map<number, number>();
+    if (!newNames.length) return speakers;
+    const matches = new Map<number, Heard | null>();
     for (let i = this.heard.length - 1; i >= 0; i--) {
       const h = this.heard[i];
-      if (now - h.t > 15_000) break;
-      if (h.notice || h.named || !NAMING_LINE.test(h.text) || !new RegExp(`\\b${first.replace(/[^A-Z0-9]/gi, "")}\\b`, "i").test(h.text)) continue;
-      h.named = id;
-      h.spoken ??= h.text;
-      h.text = `${h.text} [this named ${id === this.selfId ? "you" : `#${id}`}]`;
-      return h.speakerId;
+      if (now - h.t > 2_000) break;
+      const speakerId = h.speakerId;
+      if (h.notice || h.read || h.named != null || speakerId == null) continue;
+      const said = (h.spoken ?? h.text).toUpperCase();
+      const held = this.players.get(speakerId)?.held.id;
+      const candidates = newNames.filter((n) => {
+        const self = speakerId === n.id;
+        const lineage = this.lineage.get(n.id);
+        if (this.founderSurnames.has(n.id)) return self && said === `I AM ${firstNameKey(n.full)}`;
+        // Only founders can name themselves; a different speaker can only name a non-founder.
+        if (lineage && self !== (lineage.eveId === n.id)) return false;
+        if (!self && held != null && held < 0 && held !== -n.id) return false;
+        const phrases = self ? FAMILY_NAMING_PHRASES : BABY_NAMING_PHRASES;
+        // Depending on the server path a line can carry the given name or the full name.
+        const given = firstNameKey(n.full);
+        return phrases.some((p) => {
+          if (said === `${p} ${n.full}` || said === `${p} ${given}`) return true;
+          // A held baby is an unambiguous target even if only its given name survived translation.
+          return !self && held === -n.id && said.startsWith(`${p} ${given} `) &&
+            said.slice(p.length + 1).split(" ").length === n.full.split(" ").length;
+        });
+      });
+      for (const n of candidates) {
+        // An ambiguous line or two eligible lines for one recipient establish no speaker.
+        matches.set(n.id, candidates.length === 1 && !matches.has(n.id) ? h : null);
+      }
     }
-    return null;
+    for (const [id, h] of matches) {
+      if (h?.speakerId == null) continue;
+      // The naming report is global. An ambiguous speaker still counts as a
+      // competing explanation, even when we cannot see the reported target.
+      if (h.speakerId !== id && h.speakerId !== this.selfId && id !== this.selfId) {
+        const target = this.players.get(id);
+        if (!target || !this.inSight(this.posOf(target, now), PEOPLE_RADIUS)) continue;
+      }
+      h.named = id;
+      speakers.set(id, h.speakerId);
+    }
+    return speakers;
   }
 
   private pushHeard(h: Heard) {
@@ -860,7 +1296,7 @@ export class World {
         id: u.id, displayId: u.displayId, x: u.x, y: u.y, moving: false, moveEndsAt: 0,
         age: u.age, ageAt: now, ageRate: u.ageRate, moveSpeed: u.moveSpeed, held: u.held, clothing: u.clothing, heat: u.heat,
         name: this.names.get(u.id) ?? null, female: this.gd.isFemaleDisplay(u.displayId), dying: false,
-        lastSeen: now, ancestors: lin?.ancestors ?? [], eveId: lin?.eveId ?? null,
+        lastSeen: 0, ancestors: lin?.ancestors ?? [], eveId: lin?.eveId ?? null,
       };
       this.players.set(u.id, p);
     }
@@ -876,8 +1312,8 @@ export class World {
       console.warn(`TIME_SCALE mismatch: server reports ${u.ageRate} s/year, client TIME_SCALE=${this.timeScale} expects ${STOCK_SECONDS_PER_YEAR * this.timeScale}`);
     }
     if (u.id === this.selfId && (isNew || p.held.id !== u.held.id || !this.heldSince)) {
-      if (!isNew && p.held.id > 0 && this.heldSince) this.handoff.set(p.held.id, { ...this.heldSince, at: now });
-      this.heldSince = isNew && u.held.id > 0 ? { t: now, exact: false } : this.arrivalOf(u.held.id, now, [u.x, u.y]);
+      this.putDown = !isNew && p.held.id > 0 && this.heldSince ? { id: p.held.id, since: this.heldSince, at: now } : null;
+      this.heldSince = isNew && u.held.id > 0 ? { t: now, exact: false } : this.heldArrival(u, now);
     }
     if (u.id === this.selfId) {
       const c = this.gd.condition?.(u.held.id);
@@ -889,7 +1325,7 @@ export class World {
     p.held = u.held;
     p.clothing = u.clothing;
     p.heat = u.heat;
-    p.lastSeen = now;
+    p.lastSeen = ++sightingSequence;
     if (u.doneMovingSeq > 0 || u.forced) {
       p.x = u.x;
       p.y = u.y;
@@ -901,9 +1337,18 @@ export class World {
       p.moving = false;
     }
     if (u.id === this.selfId) {
+      this.selfUpdates++;
+      this.heldYum = u.heldYum;
       if (!this.birthPos) this.birthPos = [u.x, u.y];
       if (u.doneMovingSeq > 0) this.doneMovingSeq = u.doneMovingSeq;
-      if (u.forced) this.forcedPos = [u.x, u.y];
+      if (u.forced) {
+        this.forcedPos = [u.x, u.y];
+        this.forcedMidMove = u.doneMovingSeq === 0;
+        this.forceAgain = null;
+      } else if (this.forcedMidMove && u.doneMovingSeq > 0) {
+        this.forcedMidMove = false;
+        this.forceAgain = [u.x, u.y];
+      }
       this.ev.onSelfUpdate?.(u);
     }
     if (isNew && u.id !== this.selfId) {
@@ -992,20 +1437,21 @@ export class World {
         }
       } else if (!inR && view.has(p.id)) {
         view.delete(p.id);
+        this.noteLeftView(p, now);
         if (!seed) this.pushSeen("view", "{0} went out of view", [this.snap(p)], `view:${p.id}`);
       }
     }
   }
 
   /** another person's update: a baby picked up or put down, a wound, something eaten */
-  private seePlayerUpdate(p: Player, u: PlayerUpdate, isNew: boolean, now: number) {
+  private seePlayerUpdate(p: Player, u: Pick<PlayerUpdate, "held" | "justAte" | "lastAteId">, isNew: boolean, now: number) {
     if (isNew) return;
     const before = p.held.id, after = u.held.id;
     if (before !== after) this.heldBefore.set(p.id, { id: before, t: now });
     if (!this.inView?.has(p.id) && !this.inSight(this.posOf(p, now), PEOPLE_RADIUS)) return;
     if (before !== after) {
       if (after < 0) this.pushSeen("baby", "{0} picked up {1}", [this.snap(p), this.who(-after)]);
-      if (before < 0) this.pushSeen("baby", "{0} put down {1}", [this.snap(p), this.who(-before)]);
+      if (before < 0) this.pushSeen("baby", "{0} stopped carrying {1}", [this.snap(p), this.who(-before)]);
     }
     this.seeWound(p, after, now);
     if (u.justAte && u.lastAteId > 0) this.pushSeen("ate", `{0} ate ${withArticle(this.gd.name(u.lastAteId))}`, [this.snap(p)]);
@@ -1022,13 +1468,13 @@ export class World {
     this.pushSeen("wounded", by ? `${by} attacked {0}: ${name}` : `{0} was wounded: ${name}`, [p.id === this.selfId ? { id: p.id } : this.snap(p)]);
   }
 
-  private seeNaming(p: Player, name: string, by: number | null) {
+  private seeNaming(p: Player, by: number | null) {
     // no naming line heard (names of people already named, sent as we arrive): nothing seen; ours: in YOUR LAST ACTIONS
     if (by == null || by === this.selfId) return;
     const speaker = by != null ? this.players.get(by) : undefined;
     if (!this.inSight(this.posOf(p), PEOPLE_RADIUS) && !(speaker && this.inSight(this.posOf(speaker), PEOPLE_RADIUS))) return;
     const target = p.id === this.selfId ? { id: p.id } : this.snap(p);
-    if (by === p.id) this.pushSeen("named", `{0} named themself ${name}`, [target]);
+    if (by === p.id) this.pushSeen("named", "{0} named themself", [target]);
     else this.pushSeen("named", `{0} named {1}`, [this.who(by), target]);
   }
 
@@ -1066,7 +1512,7 @@ export class World {
       const e = gd.isFreshGrave?.(id) ? this.graveBook.at(x, y) : undefined;
       // (someone we never saw: too little to describe them in a line)
       if (!e || e.person.age < 0) return "";
-      people.push(deadAsPlayer(e.person));
+      people.push({ ...deadAsPlayer(e.person), onGrave: true });
       return ` of {${people.length - 1}}`;
     };
     let text: string | null = null;
@@ -1189,27 +1635,67 @@ export function deathCause(gd: GameData, reason: string): string | null {
   if (r === "age") return "old age";
   const k = /^killed_(\d+)$/.exec(r);
   if (k) return `killed by ${withArticle(gd.name(Number(k[1])))}`;
-  if (!r || r === "unknown" || r === "disconnected") return null;
+  // Study interventions are recorded on the life, never described to witnesses.
+  if (!r || r === "unknown" || r === "disconnected" || r === "loop_intervention") return null;
   return r.replace(/_/g, " ");
 }
 
 
-/** naming phrases (server settings babyNamingPhrases / familyNamingPhrases) at the start of a line */
-const NAMING_LINE = /^(YOU ARE|YOU'RE|YOURE|YOUR NAME IS|I NAME YOU|I CALL YOU|I AM|I'M|IM|CALL ME)\b/i;
-
 /** private-line tags (server.cpp PS "... *leader <id> *map x y"): what the line points at */
 const NOTICE_TAGS: Record<string, string> = {
-  leader: "your leader", baby: "a new baby in your family", mother: "your mother", expert: "an expert", owner: "the owner", visitor: "a visitor", prop: "property",
+  leader: "your leader", baby: "a new baby in your family", mother: "your mother", expert: "an expert", owner: "the owner", visitor: "a visitor", prop: "your property",
 };
+
+/** a place a speech line points at (`*map x y [seconds]`): absolute coordinates (absolute-coords.patch), and how old, if given */
+export interface MapMark {
+  x: number;
+  y: number;
+  /** seconds since the map was made (only on a map we read ourselves) */
+  ageS: number | null;
+}
 
 /**
  * Speech lines can carry client metadata the real client turns into arrows:
  * "ORDER, DIG *follower 3 *map 82 15" (public: the leader's order, marking the
- * nearest follower) or "MY LADY *leader 2 *map 82 15" (private: who your leader
- * is). Returns the spoken words without tags; for a private pointer line, a
- * plain notice instead ("Your leader is #2 (your lady)").
+ * nearest follower), "MY LADY *leader 2 *map 82 15" (private: who your leader
+ * is and where), or ":TEXT *map 82 15 3600" (a map we read: the place it marks
+ * and its age in seconds). Returns the spoken words without tags, the marked
+ * place if any, and for a private pointer line a plain notice instead
+ * ("Your leader is #2 (your lady).").
  */
-export function readSpeechTags(raw: string): { text: string; notice: string | null; followerId: number | null; pointerId?: number | null } {
+/** `who`: how the character names a pointed-at person (PERSON_NAMES, people.ts PeopleView.ref); absent = "#id" as before */
+export function readSpeechTags(raw: string, who?: (id: number) => string): { text: string; notice: string | null; followerId: number | null; pointerId?: number | null; map?: MapMark } {
+  if (OBS_LEGACY) return readSpeechTagsLegacy(raw, who);
+  const tags: { k: string; nums: number[] }[] = [];
+  const text = raw
+    .replace(/\s*\*([a-z]+)((?:\s+-?\d+(?:\.\d+)?)*)/gi, (_m, k: string, nums: string) => {
+      tags.push({ k: k.toLowerCase(), nums: nums.trim() ? nums.trim().split(/\s+/).map(Number) : [] });
+      return "";
+    })
+    .replace(/#\s*$/, "")
+    .trim();
+  const m = tags.find((t) => t.k === "map" && t.nums.length >= 2 && t.nums.slice(0, 2).every(Number.isFinite));
+  const map = m ? { map: { x: m.nums[0], y: m.nums[1], ageS: m.nums.length > 2 && Number.isFinite(m.nums[2]) ? m.nums[2] : null } } : {};
+  const first = (t: { nums: number[] } | undefined) => (t && t.nums.length && Number.isFinite(t.nums[0]) ? t.nums[0] : null);
+  const follower = tags.find((t) => t.k === "follower");
+  const pointer = tags.find((t) => t.k in NOTICE_TAGS);
+  if (!pointer) return { text, notice: null, followerId: first(follower), ...map };
+  const pointerId = pointer.k === "prop" ? null : first(pointer);
+  const id = pointerId != null ? ` ${who ? who(pointerId) : `#${pointerId}`}` : "";
+  if (pointer.k === "leader") {
+    const title = /^MY\s+(.+)$/i.exec(text)?.[1]?.toLowerCase();
+    return { text, notice: `Your leader is${id || " someone"}${title ? ` (your ${title})` : ""}.`, followerId: null, pointerId, ...map };
+  }
+  if (pointer.k === "mother") return { text, notice: `Your mother is${id || " someone"}${/^MY MOTHER\s+(.+)$/i.test(text) ? ` (${/^MY MOTHER\s+(.+)$/i.exec(text)![1]})` : ""}.`, followerId: null, pointerId, ...map };
+  if (pointer.k === "prop") return { text, notice: `Your property${/'([^']+)'/.test(text) ? ` '${/'([^']+)'/.exec(text)![1]}'` : ""}.`, followerId: null, pointerId, ...map };
+  return { text, notice: `${text || NOTICE_TAGS[pointer.k]}${id ? ` (${NOTICE_TAGS[pointer.k]}:${id})` : ""}`, followerId: null, pointerId, ...map };
+}
+
+/**
+ * readSpeechTags as before the parity work (OBS_LEGACY=1): no map marks; mother and property lines as plain text.
+ * `who` (PERSON_NAMES): the pointed-at person as the character names them, as readSpeechTags; absent = "#id" as before.
+ */
+function readSpeechTagsLegacy(raw: string, who?: (id: number) => string): { text: string; notice: string | null; followerId: number | null; pointerId?: number | null } {
   const tags: { k: string; n: number | null }[] = [];
   const text = raw
     .replace(/\s*\*([a-z]+)((?:\s+-?\d+(?:\.\d+)?)*)/gi, (_m, k: string, nums: string) => {
@@ -1219,14 +1705,15 @@ export function readSpeechTags(raw: string): { text: string; notice: string | nu
     })
     .replace(/#\s*$/, "")
     .trim();
+  const names: Record<string, string> = { ...NOTICE_TAGS, prop: "property" };
   const follower = tags.find((t) => t.k === "follower");
-  const pointer = tags.find((t) => t.k in NOTICE_TAGS);
+  const pointer = tags.find((t) => t.k in names);
   if (!pointer) return { text, notice: null, followerId: follower?.n ?? null };
-  const id = pointer.n != null && Number.isFinite(pointer.n) ? ` #${pointer.n}` : "";
   const pointerId = pointer.n != null && Number.isFinite(pointer.n) ? pointer.n : null;
+  const id = pointerId != null ? ` ${who ? who(pointerId) : `#${pointerId}`}` : "";
   if (pointer.k === "leader") {
     const title = /^MY\s+(.+)$/i.exec(text)?.[1]?.toLowerCase();
     return { text, notice: `Your leader is${id || " someone"}${title ? ` (your ${title})` : ""}.`, followerId: null, pointerId };
   }
-  return { text, notice: `${text || NOTICE_TAGS[pointer.k]}${id ? ` (${NOTICE_TAGS[pointer.k]}:${id})` : ""}`, followerId: null, pointerId };
+  return { text, notice: `${text || names[pointer.k]}${id ? ` (${names[pointer.k]}:${id})` : ""}`, followerId: null, pointerId };
 }

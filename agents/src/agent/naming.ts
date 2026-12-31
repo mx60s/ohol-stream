@@ -15,6 +15,9 @@
 // phrase that matches wins. Names are cleaned like mtsCleanName(): runs of
 // letters, upper case, at most 16 letters per word.
 
+import { FULL_SPEECH } from "../config.ts";
+import { fullSpeech } from "../game/speech.ts";
+
 export const FAMILY_NAMING_PHRASES = [
   "CALL ME EVE", "CALL ME", "I AM EVE", "I'M EVE", "IM EVE", "I AM CALLED EVE", "I AM NAMED EVE",
   "I AM CALLED", "I AM NAMED", "I AM", "I'M", "IM", "MY NAME IS EVE", "MY NAME IS",
@@ -38,19 +41,25 @@ export function roman(n: number): string {
   return ROMAN[n] ?? String(n);
 }
 
-/** Speech as the server receives it from Body.say: upper case, single spaces. */
-export function normalizeSpeech(text: string): string {
+/** Text eligible for naming. The server skips commands on any coordinate-filtered line. */
+export function normalizeSpeech(text: string, full = false): string {
+  if (full) {
+    const { coordinates, said } = fullSpeech(text);
+    return coordinates ? "" : said;
+  }
   return text.toUpperCase().replace(/[^\x20-\x22\x24-\x7E]/g, " ").replace(/\s+/g, " ").trim();
 }
 
 /** The words after a naming phrase that opens `said`, or null (server isNamingSay). */
-export function namingRest(said: string, phrases: readonly string[]): string | null {
+export function namingRest(said: string, phrases: readonly string[], full = FULL_SPEECH): string | null {
   if (said.startsWith(":")) return null; // reading written words aloud
   for (const p of phrases) {
     if (!said.startsWith(p)) continue;
     const rest = said.slice(p.length);
     if (!rest.startsWith(" ")) continue; // "I AM EVERHARD" is not "I AM EVE ..."
-    return rest.trimStart();
+    // Full speech preserves ages such as "I'm 57" and "you are 2".
+    const words = rest.trimStart();
+    return full && /^\d/.test(words) ? null : words;
   }
   return null;
 }
@@ -64,8 +73,8 @@ export function namingRest(said: string, phrases: readonly string[]): string | n
  * before the pickup and name no one. Such a line waits for the first
  * pick_up_baby step. `holdingBaby`: already carrying someone.
  */
-export function namingSayAfterStep(say: string, steps: readonly { type: string }[], holdingBaby: boolean): number {
-  if (holdingBaby || namingRest(normalizeSpeech(say), BABY_NAMING_PHRASES) == null) return -1;
+export function namingSayAfterStep(say: string, steps: readonly { type: string }[], holdingBaby: boolean, full = false): number {
+  if (holdingBaby || namingRest(normalizeSpeech(say, full), BABY_NAMING_PHRASES, full) == null) return -1;
   return steps.findIndex((s) => s.type === "pick_up_baby");
 }
 
@@ -125,17 +134,24 @@ export function freeFirstName(first: string, numeral: string | null, used: Reado
 export interface NamingContext {
   /** this character is an Eve with no name yet (her "I AM ..." founds her family) */
   unnamedEve: boolean;
+  /** Set only when the server has reserved a surname for this founder. */
+  assignedSurname?: string;
   /** the unnamed baby in this character's arms ("YOU ARE ..." names it), else null */
   unnamedBaby: { female: boolean | null } | null;
   /** family surnames used before, most recent first (upper case) */
   takenSurnames: readonly string[];
   /** first names (with numerals, "AURORA II") used by anyone in this character's family */
   familyFirstNames: ReadonlySet<string>;
+  /**
+   * TRACE_FORMAT: a founder with an assigned surname and no first name yet whose line is the naming form but for
+   * punctuation at its end ("I am Aoi.", "I AM AOI!") is named by it: the exact form goes to the game
+   */
+  founderFormTolerant?: boolean;
 }
 
 export type SpeechReview =
-  /** send `say`; `note` explains a change for the action result */
-  | { ok: true; say: string; note?: string }
+  /** send `say`; `note` explains a change for the action result; `founderForm`: `say` is the exact naming form, sent in the place of her line, which had punctuation at its end */
+  | { ok: true; say: string; note?: string; founderForm?: true }
   /** don't send; `reason` is the action result */
   | { ok: false; reason: string };
 
@@ -146,17 +162,26 @@ export function takenList(taken: readonly string[]): string {
 }
 
 /** Apply the naming rules to one line of speech. */
-export function reviewSpeech(text: string, ctx: NamingContext): SpeechReview {
-  const said = normalizeSpeech(text);
-  if (ctx.unnamedEve) {
-    const rest = namingRest(said, FAMILY_NAMING_PHRASES);
+export function reviewSpeech(text: string, ctx: NamingContext, full = false): SpeechReview {
+  const said = normalizeSpeech(text, full);
+  if (ctx.unnamedEve && ctx.assignedSurname) {
+    // the game names an assigned founder only on the exact line "I AM <one word>" (server zzz-founder-names.patch,
+    // mtsSpokenFounderFirst: letters only, nothing after the word). Case and spacing are already made exact when the
+    // line is sent (Body.say); punctuation at the end is not, so "I AM AOI." would name nobody: it is sent without it
+    const form = ctx.founderFormTolerant ? /^I AM ([A-Z]{1,16})[\s.,!?;:]+$/.exec(said) : null;
+    if (form) return { ok: true, say: `I AM ${form[1]}`, founderForm: true };
+    if (said.startsWith("I AM ") && !/^I AM [A-Z]{1,16}$/.test(said) && !(full && /^I AM \d/.test(said))) {
+      return { ok: true, say: text, note: `your surname is ${ctx.assignedSurname}; to choose your first name, say I AM followed by one word of up to 16 letters` };
+    }
+  } else if (ctx.unnamedEve) {
+    const rest = namingRest(said, FAMILY_NAMING_PHRASES, full);
     const name = rest != null ? eveNameFrom(rest) : null;
     if (name && ctx.takenSurnames.includes(name.family)) {
       return { ok: false, reason: `family name ${name.family} is already taken by an earlier family; choose a new one (taken: ${takenList(ctx.takenSurnames)})` };
     }
   }
   if (ctx.unnamedBaby) {
-    const rest = namingRest(said, BABY_NAMING_PHRASES);
+    const rest = namingRest(said, BABY_NAMING_PHRASES, full);
     const name = rest != null ? babyNameFrom(rest) : null;
     if (name) {
       const wanted = name.numeral ? `${name.first} ${name.numeral}` : name.first;
@@ -186,13 +211,15 @@ export function mergeSurnames(...lists: Iterable<string | null | undefined>[]): 
 
 
 /**
- * A baby-naming line said with empty arms names the nearest nameless baby within 3 tiles, else the nearest
- * nameless person aged 5 or older within 20 (server.cpp). When nobody fits, the speaker hears that nobody
+ * With empty arms, a naming line can reach a nameless non-founder within 3 tiles, else one
+ * aged 5 or older within 20 (server.cpp). When nobody fits, the speaker hears that nobody
  * was named (otherwise a line said far from the baby looks like it worked). `others`: the people we can see.
  */
-export function namingMissNote(said: string, holdingBaby: boolean, me: [number, number], others: readonly { pos: [number, number]; age: number; named: boolean }[]): string | null {
-  if (holdingBaby || namingRest(normalizeSpeech(said), BABY_NAMING_PHRASES) == null) return null;
+export function namingMissNote(said: string, holdingBaby: boolean, me: [number, number], others: readonly { pos: [number, number]; age: number; named: boolean; founder?: boolean }[], full = false): string | null {
+  if (holdingBaby || namingRest(normalizeSpeech(said, full), BABY_NAMING_PHRASES, full) == null) return null;
   const d = (q: [number, number]) => Math.hypot(q[0] - me[0], q[1] - me[1]);
-  const hit = others.some((o) => !o.named && ((o.age < 3 && d(o.pos) <= 3) || (o.age >= 5 && d(o.pos) <= 20)));
-  return hit ? null : "nobody was named: no nameless baby was within 3 tiles of you and no nameless person aged 5 or older within 20";
+  const hit = others.some((o) => !o.named && !o.founder && (d(o.pos) <= 3.5 || (o.age >= 5 && d(o.pos) <= 20)));
+  if (hit) return null;
+  if (others.some((o) => o.founder && !o.named && d(o.pos) <= 20)) return "nobody was named: founders choose their own first names";
+  return "nobody was named: no one eligible was in reach";
 }

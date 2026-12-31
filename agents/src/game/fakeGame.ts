@@ -1,5 +1,5 @@
 // A tiny in-process stand-in for the OHOL server, for tests: it accepts the
-// commands Body sends (MOVE, USE, DROP, SELF, BABY; SWAP and REMV change nothing) and answers with the
+// commands Body sends (MOVE, USE, DROP, SELF, BABY, REMV, SREMV; SWAP changes nothing) and answers with the
 // messages a real server would send (PU, MX, FX), applying transitions from
 // the real game data. Movement is instant; replies arrive after a few ms.
 // Not a faithful server: just enough to test skills end to end.
@@ -27,6 +27,10 @@ export class FakeGame {
   readonly sent: string[] = [];
   readonly players = new Map<number, FakePlayer>();
   readonly tiles = new Map<string, number>();
+  /** what is inside the container on a tile, bottom first (REMV takes from here) */
+  readonly contents = new Map<string, number[]>();
+  /** what is inside each worn clothing slot of the self player, bottom first (SELF x y c, SREMV) */
+  readonly worn: number[][] = [[], [], [], [], [], []];
   food = 10;
   /** what is left in hand after eating a food (Banana -> Banana Peel) */
   readonly eatLeaves = new Map<number, number>();
@@ -36,7 +40,20 @@ export class FakeGame {
   private moveSeqDone = 0;
   /** dropping onto a loose item swaps them, as the real server does (off by default: older tests expect a refusal) */
   dropSwaps = false;
+  /** Simulate a rejected line of sight without duplicating the server's map logic. */
+  rangedUseBlocked = false;
 
+  /** > 0: a MOVE takes this many ms per tile and can be replaced by a new MOVE before it ends (default: instant) */
+  walkMsPerTile = 0;
+  /** MOVE commands sent while walkMsPerTile > 0 */
+  readonly moves: string[] = [];
+  private walking: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * the server's wait for a FORCE acknowledgement (server.cpp waitingForForceResponse): while set, every command but
+   * SAY, EMOT and FORCE is ignored (kept in `ignored`); a FORCE with exactly these coordinates ends it
+   */
+  forceWait: [number, number] | null = null;
+  readonly ignored: string[] = [];
   constructor(private gd: GameData, readonly selfId = 1, private delayMs = 5, now?: () => number) {
     this.world = new World(gd, {}, now);
   }
@@ -67,7 +84,7 @@ export class FakeGame {
     for (let cy = 0; cy < w; cy++)
       for (let cx = 0; cx < w; cx++) {
         const id = this.tile(me.x - radius + cx, me.y - radius + cy);
-        cells.push({ biome: 0, floor: 0, obj: id ? { id, contained: [] } : EMPTY });
+        cells.push({ biome: 0, floor: 0, obj: id ? this.stack(me.x - radius + cx, me.y - radius + cy) : EMPTY });
       }
     // self must be last in the first PU batch (client convention)
     const others = [...this.players.values()].filter((p) => p.id !== this.selfId);
@@ -82,13 +99,13 @@ export class FakeGame {
       id: p.id, displayId: p.female ? 19 : 347, facing: 0, action: false, actionTarget: [0, 0],
       held: { id: p.held, contained: [] }, heldOriginValid: false, heldOrigin: [0, 0], heldTransitionSourceId: 0,
       heat: 0.07, doneMovingSeq: 0, forced: false, x: p.x, y: p.y, age: p.age, ageRate: 60, moveSpeed: 3.75,
-      clothing: (p.clothing ?? [0, 0, 0, 0, 0, 0]).map((c) => (c ? { id: c, contained: [] } : EMPTY)), justAte: false, lastAteId: 0, responsibleId: -1,
+      clothing: (p.clothing ?? [0, 0, 0, 0, 0, 0]).map((c, i) => (c ? { id: c, contained: p.id === this.selfId ? this.worn[i].map((id) => ({ id, sub: [] })) : [] } : EMPTY)), justAte: false, lastAteId: 0, responsibleId: -1,
       heldYum: false, heldLearned: false, ...over,
     };
   }
 
   private fx(lastAteId = 0): ServerMessage {
-    return { type: "FX", food: { food: this.food, capacity: this.cap, lastAteId, lastAteFillMax: 0, moveSpeed: 3.75, responsibleId: -1, yumBonus: 0, yumMultiplier: 1 } };
+    return { type: "FX", food: { food: this.food, capacity: this.cap, lastAteId, lastAteFillMax: 0, moveSpeed: 3.75, responsibleId: -1, yumBonus: 0, yumMultiplier: 0 } };
   }
 
   private later(...msgs: ServerMessage[]) {
@@ -98,8 +115,12 @@ export class FakeGame {
   }
 
   private mx(x: number, y: number): ServerMessage {
+    return { type: "MX", changes: [{ x, y, floor: 0, obj: this.stack(x, y), responsibleId: this.selfId }] };
+  }
+
+  private stack(x: number, y: number): ObjStack {
     const id = this.tile(x, y);
-    return { type: "MX", changes: [{ x, y, floor: 0, obj: id ? { id, contained: [] } : EMPTY, responsibleId: this.selfId }] };
+    return id ? { id, contained: (this.contents.get(`${x},${y}`) ?? []).map((c) => ({ id: c, sub: [] })) } : EMPTY;
   }
 
   private near(me: FakePlayer, x: number, y: number) {
@@ -111,10 +132,40 @@ export class FakeGame {
     const me = this.players.get(this.selfId)!;
     const [verb, ...a] = cmd.split(" ");
     const n = a.map(Number);
+    if (verb === "FORCE") {
+      if (this.forceWait && n[0] === this.forceWait[0] && n[1] === this.forceWait[1]) this.forceWait = null;
+      return;
+    }
+    if (this.forceWait && verb !== "SAY" && verb !== "EMOT") {
+      this.ignored.push(cmd);
+      return;
+    }
     switch (verb) {
+      case "JUMP": {
+        const carrier = [...this.players.values()].find((p) => p.held === -me.id);
+        if (!carrier || (me.age < 1 && carrier.id === me.motherId)) break;
+        carrier.held = 0;
+        [me.x, me.y] = [carrier.x, carrier.y];
+        // handleForcedBabyDrop omits the carrier update. The child must acknowledge the forced position.
+        this.forceWait = [me.x, me.y];
+        this.later({ type: "PU", updates: [this.pu(me, { forced: true, doneMovingSeq: this.moveSeqDone || 1 })] });
+        break;
+      }
       case "MOVE": {
         const seq = Number(a[2].slice(1));
         const d = n.slice(3);
+        if (this.walkMsPerTile > 0) {
+          // a walk that takes time: a new MOVE before the end replaces it (where it ends is the new MOVE's end)
+          clearTimeout(this.walking);
+          this.moves.push(cmd);
+          this.walking = setTimeout(() => {
+            me.x = n[0] + d[d.length - 2];
+            me.y = n[1] + d[d.length - 1];
+            this.moveSeqDone = seq;
+            this.world.handle({ type: "PU", updates: [this.pu(me, { doneMovingSeq: seq })] });
+          }, (d.length / 2) * this.walkMsPerTile);
+          break;
+        }
         me.x = n[0] + d[d.length - 2];
         me.y = n[1] + d[d.length - 1];
         this.moveSeqDone = seq;
@@ -125,19 +176,40 @@ export class FakeGame {
       }
       case "USE": {
         const [x, y] = n;
-        if (!this.near(me, x, y)) return this.later({ type: "PU", updates: [this.pu(me)] });
+        const range = this.gd.get(me.held)?.useDistance ?? 1;
+        const distant = !this.rangedUseBlocked && range > 1 && Math.hypot(x - me.x, y - me.y) <= range;
+        if (!this.near(me, x, y) && !distant) return this.later({ type: "PU", updates: [this.pu(me)] });
         const target = this.tile(x, y);
-        const t = this.gd.transition(me.held > 0 ? me.held : 0, target);
+        // An unnamed empty tile is bare ground, not object id zero.
+        const t = !target && n.length === 2 ? this.gd.groundUse(me.held)
+          : this.gd.transition(me.held > 0 ? me.held : 0, target);
         let changed = true;
-        if (t && me.held >= 0) {
+        const origin: Partial<PlayerUpdate> = {};
+        const box = this.gd.get(target);
+        // server.cpp USE x y id i: a slot is honoured only on a fixed +useOnContained container
+        const slot = n.length >= 4 ? n[3] : -1;
+        const inside = this.contents.get(`${x},${y}`) ?? [];
+        const ct = slot >= 0 && slot < inside.length && this.gd.usesOnContained(target) ? this.gd.transition(me.held > 0 ? me.held : 0, inside[slot]) : undefined;
+        if (ct && ct.newTarget > 0) {
+          inside[slot] = ct.newTarget;
+          me.held = ct.newActor;
+        } else if (t && me.held >= 0) {
           me.held = t.newActor;
+          origin.heldTransitionSourceId = target;
           this.setTile(x, y, t.newTarget > 0 ? t.newTarget : 0);
+        } else if (me.held > 0 && box && box.numSlots > 0 && (this.contents.get(`${x},${y}`) ?? []).length < box.numSlots) {
+          // server.cpp USE with something in hand on a container: add it (no swap)
+          this.contents.set(`${x},${y}`, [...(this.contents.get(`${x},${y}`) ?? []), me.held]);
+          me.held = 0;
         } else if (me.held === 0 && target && !this.gd.isPermanent(target)) {
           me.held = target;
+          origin.heldOriginValid = true;
+          origin.heldOrigin = [x, y];
+          origin.heldTransitionSourceId = -1;
           this.setTile(x, y, 0);
         } else changed = false;
         // like the server: a click that changes nothing sends no map change
-        if (changed) this.later(this.mx(x, y), { type: "PU", updates: [this.pu(me)] });
+        if (changed) this.later(this.mx(x, y), { type: "PU", updates: [this.pu(me, origin)] });
         else this.later({ type: "PU", updates: [this.pu(me)] });
         break;
       }
@@ -148,9 +220,11 @@ export class FakeGame {
           // server.cpp DROP onto a loose item: the two trade places
           this.setTile(x, y, me.held);
           me.held = there;
-          return this.later(this.mx(x, y), { type: "PU", updates: [this.pu(me)] });
+          const update = this.pu(me, { heldOriginValid: true, heldOrigin: [x, y], heldTransitionSourceId: -1 });
+          return this.later(this.mx(x, y), { type: "PU", updates: [update] });
         }
-        if (!this.near(me, x, y) || there) return this.later({ type: "PU", updates: [this.pu(me)] });
+        const blocked = me.held < 0 ? this.gd.blocksWalking(there) : !!there;
+        if (!this.near(me, x, y) || blocked) return this.later({ type: "PU", updates: [this.pu(me)] });
         if (me.held < 0) {
           const b = this.players.get(-me.held)!;
           [b.x, b.y] = [x, y];
@@ -165,6 +239,19 @@ export class FakeGame {
         break;
       }
       case "SELF": {
+        // into a worn container (server.cpp SELF with a clothing index: addHeldToClothingContainer)
+        const c = n[2];
+        const cw = c >= 0 ? this.gd.get(me.clothing?.[c] ?? 0) : undefined;
+        if (me.held > 0 && cw && cw.numSlots > 0) {
+          const why = this.gd.whyNotInto(cw.id, me.held, this.worn[c].length);
+          if (!why) {
+            this.worn[c].push(me.held);
+            me.held = 0;
+            return this.later({ type: "PU", updates: [this.pu(me)] });
+          }
+          // full but it would fit (couldHaveGoneIn): nothing; doesn't fit: the server goes on (eats, wears)
+          if (/is full/.test(why)) return this.later({ type: "PU", updates: [this.pu(me)] });
+        }
         const f = this.gd.get(me.held)?.food ?? 0;
         if (f > 0 && this.food < this.cap) {
           const ate = me.held;
@@ -186,13 +273,42 @@ export class FakeGame {
         if (!b || me.held !== 0 || !this.near(me, b.x, b.y) || b.age >= 5 || [...this.players.values()].some((q) => q.held === -id)) return this.later({ type: "PU", updates: [this.pu(me)] });
         me.held = -id;
         [b.x, b.y] = [me.x, me.y];
-        this.food = Math.max(0, this.food - 1); // nursing pickup cost
+        if (me.female && me.age >= 14 && me.age <= 40) this.food = Math.max(0, this.food - 1); // nursing pickup cost
         this.babyLog.push([Date.now(), id, "up"]);
         this.later({ type: "PU", updates: [this.pu(me)] }, this.fx());
         break;
       }
+      case "REMV": {
+        // server.cpp REMV x y i: index i (-1 = the top) into empty hands
+        const [x, y, i] = n;
+        const inside = this.contents.get(`${x},${y}`) ?? [];
+        if (!this.near(me, x, y) || me.held !== 0 || !inside.length) return this.later({ type: "PU", updates: [this.pu(me)] });
+        const k = i < 0 || i >= inside.length ? inside.length - 1 : i;
+        me.held = inside.splice(k, 1)[0];
+        return this.later(this.mx(x, y), { type: "PU", updates: [this.pu(me)] });
+      }
+      case "SREMV": {
+        // server.cpp SREMV x y c i: out of worn clothing c, on our own tile, into empty hands
+        const [x, y, c, i] = n;
+        const inside = this.worn[c] ?? [];
+        if (x !== me.x || y !== me.y || me.held !== 0 || !inside.length) return this.later({ type: "PU", updates: [this.pu(me)] });
+        me.held = inside.splice(i < 0 || i >= inside.length ? inside.length - 1 : i, 1)[0];
+        return this.later({ type: "PU", updates: [this.pu(me)] });
+      }
+      case "EMOT":
+        // server.cpp EMOT: shown to everyone near, the sender too
+        return this.later({ type: "PE", emotes: [{ id: me.id, emot: n[2] }] });
+      case "MOTH": {
+        // server.cpp MOTH: a private pointer line toward the living mother, else +NO MOTHER+
+        const mom = me.motherId ? this.players.get(me.motherId) : undefined;
+        return this.later({ type: "PS", says: [{ id: me.id, isCurse: false, text: mom ? `MY MOTHER *mother ${mom.id} *map ${mom.x} ${mom.y}` : "+NO MOTHER+" }] });
+      }
+      case "LEAD":
+      case "UNFOL":
+        return this.later({ type: "PS", says: [{ id: me.id, isCurse: false, text: "+NO LEADER+" }] });
+      case "PROP":
+        return this.later({ type: "PS", says: [{ id: me.id, isCurse: false, text: "+NO PROPERTY+" }] });
       case "SWAP":
-      case "REMV":
         // not simulated: the server's answer when nothing changes
         this.later({ type: "PU", updates: [this.pu(me)] });
         break;

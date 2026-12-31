@@ -1,6 +1,7 @@
 // Stable run identity in CONTINUOUS mode (runstate.ts, runs.ts) and
 // reconnect-not-birth across an agents-service restart (lives.ts, lifestore.ts).
 import { test } from "node:test";
+import { legacyGenome } from "./test-helpers.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,7 +94,7 @@ function reconnect(f: FakeEvents, agentId: string, playerId: number, age: number
 test("restart of a resumed run: open lives stay alive and a reconnect is not a birth", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "resume-"));
   const f = new FakeEvents();
-  const mk = () => new LifeStore({ logDir: dir, dims: ["a"], mutationSd: 0.1, traitSource: "mock", rng: seededRng(3), now: () => f.t });
+  const mk = () => new LifeStore({ logDir: dir, genome: legacyGenome(["a"], 0.1, 3), traitSource: "mock", now: () => f.t });
   try {
     const runDir = path.join(dir, "R-1");
     const a = mk();
@@ -149,7 +150,7 @@ test("restart of a resumed run: open lives stay alive and a reconnect is not a b
 });
 
 test("LifeBook: a same-process reconnect event resumes the life (outage pause)", () => {
-  const b = new LifeBook({ dims: ["a"], mutationSd: 0.1, traitSource: "mock", rng: seededRng(1) });
+  const b = new LifeBook({ genome: legacyGenome(["a"], 0.1, 1), traitSource: "mock" });
   const f = new FakeEvents();
   b.apply("R", f.eve("a01", 10));
   b.markLost((l) => l.runId === "R", f.t); // e.g. the old shutdown path
@@ -212,12 +213,17 @@ test("RunController: CONTINUOUS keeps the run id across restarts; NEW_RUN and ha
     d.shutdown();
     assert.notEqual(d.runId, id2);
 
-    const e = new RunController(cfg({ gameServerEpoch: "999" }), gd);
+    const e = new RunController(cfg({ gameServerEpoch: "999", resumeAcrossServerRestart: false }), gd);
     const id4 = e.runId!;
     e.shutdown();
-    const g = new RunController(cfg({ gameServerEpoch: "1000" }), gd);
-    assert.notEqual(g.runId, id4, "the game server restarted: its characters are gone");
+    const g = new RunController(cfg({ gameServerEpoch: "1000", resumeAcrossServerRestart: false }), gd);
+    assert.notEqual(g.runId, id4, "the game server restarted without player saves: its characters are gone");
+    const id5 = g.runId!;
     g.shutdown();
+    // with player saves (mtsPlayerSaves=1, the default of resumeAcrossServerRestart then) the run resumes
+    const g2 = new RunController(cfg({ gameServerEpoch: "1001", resumeAcrossServerRestart: true }), gd);
+    assert.equal(g2.runId, id5, "the game server restarted with player saves: its characters come back");
+    g2.shutdown();
 
     rmSync(file);
     const h = new RunController(cfg({ continuous: false }), gd);

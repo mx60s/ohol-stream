@@ -230,6 +230,32 @@ test("give: needs a person; hand/pass are aliases", () => {
   assert.ok("error" in checkAction({ action: { type: "give" } }, false));
 });
 
+test("give / pick_up_baby / feed: every form the prompt's person line can be read as (the 2026-12-04 shakedown had 60 nested ones refused)", () => {
+  // prompt.ts: For pick_up_baby, feed and give, the person is "person":ID or "x":X,"y":Y of where they stand.
+  const line = actionList({ craft: false, actionListMax: 4 });
+  assert.match(line, /the person is "person":ID or "x":X,"y":Y of where they stand/);
+  for (const type of ["give", "pick_up_baby", "feed"]) {
+    const forms: [Record<string, unknown>, Partial<Record<"person" | "x" | "y", number>>][] = [
+      [{ person: 8 }, { person: 8 }],
+      [{ person: "#11" }, { person: 11 }],
+      [{ x: -168, y: 46 }, { x: -168, y: 46 }],
+      // recorded in the 2026-12-04 shakedown: {"type":"give","person":{"x":-168,"y":46}}
+      [{ person: { x: -168, y: 46 } }, { x: -168, y: 46 }],
+      [{ person: { x: "-163", y: "58" } }, { x: -163, y: 58 }],
+      [{ person: [-163, 58] }, { x: -163, y: 58 }],
+      [{ person: "(-163, 58)" }, { x: -163, y: 58 }],
+      [{ person: { id: 7 } }, { person: 7 }],
+    ];
+    for (const [fields, want] of forms) {
+      const c = checkAction({ action: { type, ...fields } }, false);
+      assert.ok(!("error" in c), `${type} ${JSON.stringify(fields)}: ${"error" in c ? c.error : ""}`);
+      const got = c.action as unknown as Record<string, unknown>;
+      for (const [k, v] of Object.entries(want)) assert.equal(got[k], v, `${type} ${JSON.stringify(fields)} ${k}`);
+    }
+    for (const bad of [{}, { person: {} }, { person: { x: 3 } }, { person: "the baby" }]) assert.ok("error" in checkAction({ action: { type, ...bad } }, false), `${type} ${JSON.stringify(bad)}`);
+  }
+});
+
 test("a reply with a say and no action is a say turn, not an invalid reply", () => {
   const c = checkActions({ thought: "x", say: "HELLO" }, false, 4);
   assert.ok("steps" in c && c.steps.length === 1 && c.steps[0].type === "say" && !c.steps[0].text, JSON.stringify(c));
@@ -262,4 +288,40 @@ test("the action list's search line describes it and nothing more", () => {
     assert.ok(actionList({ craft }).includes(`- {"type":"search","what":"<thing>"}  look up how a thing is made, step by step (the game's hint search)`));
   const clock = { cycleMs: 8000, timeScale: 1 };
   for (const baseline of ["new", "playbook"] as const) assert.match(buildSystemPrompt(clock, { craft: false, baseline }), /"type":"search"/);
+});
+
+test("containers: take_out and use take an \"item\"; drop and take_out take \"worn\" (slot number or name) instead of x,y", async () => {
+  const { checkActions } = await import("./reply.ts");
+  const one = (a: unknown) => {
+    const r = checkActions({ action: a }, false, 4);
+    return "error" in r ? r.error : r.steps[0];
+  };
+  assert.deepEqual(one({ type: "take_out", x: 1, y: 2, item: "Gooseberry" }), { type: "take_out", x: 1, y: 2, item: "Gooseberry" });
+  assert.deepEqual(one({ type: "take_out", worn: 5 }), { type: "take_out", worn: 5 });
+  assert.deepEqual(one({ type: "take_out", worn: "backpack", item: "Stone" }), { type: "take_out", worn: 5, item: "Stone" });
+  assert.deepEqual(one({ type: "drop", worn: "5" }), { type: "drop", worn: 5 });
+  assert.deepEqual(one({ type: "use", x: 3, y: 4, item: "Bread" }), { type: "use", x: 3, y: 4, item: "Bread" });
+  assert.match(String(one({ type: "take_out" })), /needs numeric "x" and "y"/);
+  assert.match(String(one({ type: "drop", worn: "pocket" })), /"worn" needs a clothing slot 0-5/);
+});
+
+test("emote and command actions: a known word (with or without '/'), else a reason", async () => {
+  const { checkActions } = await import("./reply.ts");
+  const one = (a: unknown) => {
+    const r = checkActions({ action: a }, false, 4);
+    return "error" in r ? r.error : r.steps[0];
+  };
+  assert.deepEqual(one({ type: "emote", name: "/WAVE" }), { type: "emote", name: "wave" });
+  assert.deepEqual(one({ type: "command", name: "mother" }), { type: "command", name: "MOTHER" });
+  assert.deepEqual(one({ type: "command", command: "/LEADER" }), { type: "command", name: "LEADER" });
+  assert.match(String(one({ type: "emote", name: "terrified" })), /"emote" needs "name": one of happy, mad, .* upyours/);
+  assert.match(String(one({ type: "command", name: "DIE" })), /"command" needs "name": one of MOTHER, LEADER, PROPERTY, ORDER, UNFOLLOW/);
+});
+
+test("without PERSON_NAMES a person given as a name with coordinates under \"baby\" or \"player\" reads the coordinates, as before", () => {
+  assert.deepEqual(checkAction({ action: { type: "pick_up_baby", person: "Lyra", baby: [3, 4] } }, false), { action: { type: "pick_up_baby", x: 3, y: 4 } });
+  assert.deepEqual(checkAction({ action: { type: "feed", person: "the girl", player: { x: -2, y: 7 } } }, false), { action: { type: "feed", x: -2, y: 7 } });
+  assert.deepEqual(checkActions({ action: { type: "give", person: "Lyra", baby: "(5, 6)" } }, false, 1, false, true), { steps: [{ type: "give", x: 5, y: 6 }], notes: [] });
+  // PERSON_NAMES: the name is read
+  assert.deepEqual(checkAction({ action: { type: "pick_up_baby", person: "Lyra", baby: [3, 4] } }, false, false, true), { action: { type: "pick_up_baby", who: "Lyra" } });
 });

@@ -2,7 +2,8 @@
 // hint panel to "MAKING: FIRE", every step from things found in the wild to
 // the goal. Mirrors LivingLifePage.cpp getNumHints ("new logic: show all
 // trans leading to this target object") and objectBank.cpp
-// findObjectsMatchingWords.
+// findObjectsMatchingWords. Agent hints also explain verified repeated fills
+// when the client lookup cannot trace a recipe through partial containers.
 
 import { cleanName, type GameData, type Transition } from "./gameData.ts";
 
@@ -11,8 +12,10 @@ export const MAX_HITS = 9;
 /** names listed when too many things match */
 const TOO_MANY_SHOWN = 12;
 
+export type SearchMode = "agent" | "client";
+
 export type SearchResult =
-  | { kind: "steps"; query: string; goals: number[]; steps: string[] }
+  | { kind: "steps"; query: string; goals: number[]; steps: string[]; fillLines?: number[] }
   /** every match has infinite depth: no chain of transitions from natural things makes it */
   | { kind: "unmakeable"; query: string; names: string[] }
   /** 2-9 objects with different names match */
@@ -50,17 +53,82 @@ export function matchObjects(gd: GameData, words: string): number[] {
   return exact.length ? shallowest(exact) : hits.length ? shallowest(hits) : [];
 }
 
+// The normal client walk excludes use-count variants. Only cross that
+// boundary for an entire, verified sequence of additions of the same item.
+// Look up each edge exactly as the game does, never by adjacent object ID.
+function fillPath(gd: GameData, goal: number, producers: Transition[]): Transition[] | undefined {
+  const parent = gd.get(goal);
+  if (!parent || parent.parent || parent.numUses < 2 || !gd.madeOnly(goal)) return;
+  const count = parent.numUses;
+  for (const end of producers) {
+    const item = end.actor;
+    if (item <= 0 || isDummy(gd, item) || end.newTarget !== goal || gd.get(end.target)?.parent !== goal) continue;
+    if (end.newActor > 0 && gd.base(end.newActor) === item) continue; // a reused tool is not a fresh ingredient
+    for (const start of gd.usesAsActor(item)) {
+      const first = gd.get(start.newTarget);
+      if (first?.parent !== goal || first.useIndex !== 0) continue;
+      if (start.target <= 0 || start.target === goal || isDummy(gd, start.target)) continue;
+      // A fixed piece of terrain can have building stages with the same
+      // metadata. It is not a vessel or the loose starter of a pile.
+      if (gd.isPermanent(start.target)) continue;
+      const path: Transition[] = [];
+      let target = start.target;
+      for (let i = 0; i < count; i++) {
+        const t = gd.transition(item, target);
+        if (!t || t.lastUseActor || t.lastUseTarget || t.newActor !== end.newActor) break;
+        const result = gd.get(t.newTarget);
+        const expected = i === count - 1 ? t.newTarget === goal : result?.parent === goal && result.useIndex === i;
+        if (!expected) break;
+        if (Math.max(gd.depth(item), gd.depth(target)) >= gd.depth(t.newTarget)) break;
+        path.push(t);
+        target = t.newTarget;
+      }
+      if (path.length === count) return path;
+    }
+  }
+}
+
+function fillLine(path: Transition[], name: (id: number) => string): string {
+  const first = path[0], last = path[path.length - 1];
+  const item = name(first.actor), target = name(first.target);
+  // For a pile the starter is itself an item, not an empty container.
+  const start = first.actor === first.target
+    ? `Put ${item} on another ${target}`
+    : `Add one ${item} to the ${target} (1/${path.length} full)`;
+  const byproduct = first.newActor > 0 ? ` Each addition leaves ${name(first.newActor)} in hand.` : "";
+  return `- ${start}. Add ${path.length - 1} more, one at a time, to make ${name(last.newTarget)}.${byproduct}`;
+}
+
+type RecipeStep = { t: Transition; makes: number; fill?: Transition[] };
+
+function ordinaryProducer(gd: GameData, t: Transition, depth: number, mode: SearchMode): boolean {
+  if (t.actor < -1 || t.target === 0 || t.lastUseActor || t.lastUseTarget) return false;
+  if (t.actor > 0 && gd.depth(t.actor) >= depth) return false;
+  if ((t.target > 0 ? gd.depth(t.target) : 0) >= depth) return false;
+  if (isDummy(gd, t.actor) || isDummy(gd, t.target)) return false;
+  // Some hand-only effects share -1 with ground. A real ground use must
+  // actually leave a product on the tile.
+  return mode === "client" || t.target !== -1 || gd.groundUse(t.actor) === t;
+}
+
+function eatingByproduct(gd: GameData, t: Transition): boolean {
+  return t.actor > 0 && t.target === -1 && t.newTarget === 0 && t.newActor > 0 &&
+    t.newActor !== t.actor && gd.isFood(t.actor) && gd.transition(t.actor, -1) === t;
+}
+
 /**
  * Walk back from the goals: for each object on the frontier, the producing
  * transition with the lowest max(actor depth, target depth) whose
  * ingredients are both shallower than it (time or bare hands count as 0),
  * skipping last-use and dummy variants; its actor and target join the next
  * frontier. Returns the chosen transitions with the object each one makes,
- * in walk order (goal first).
+ * in walk order (goal first). The client mode keeps the original walk.
+ * Agent mode can fill a missing step from a verified repeated fill, an
+ * equal-depth pour from a vessel, or a byproduct left in hand by eating.
  */
-export function walkBack(gd: GameData, goals: number[]): { t: Transition; makes: number }[] {
+export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "client"): RecipeStep[] {
   const produces = producesMap(gd);
-  const chosen: { t: Transition; makes: number }[] = [];
+  const chosen: RecipeStep[] = [];
   const used = new Set<Transition>();
   const seen = new Set<number>();
   let frontier = [...goals];
@@ -71,22 +139,70 @@ export function walkBack(gd: GameData, goals: number[]): { t: Transition; makes:
       let best: Transition | null = null;
       let bestD = Infinity;
       for (const t of produces.get(o) ?? []) {
-        const aD = t.actor > 0 ? gd.depth(t.actor) : 0;
-        const tD = t.target > 0 ? gd.depth(t.target) : 0;
-        if (!(t.actor >= -1 && (t.actor <= 0 || aD < oD) && t.target !== 0 && tD < oD) || used.has(t)) continue;
-        if (t.lastUseActor || t.lastUseTarget) continue;
-        if (isDummy(gd, t.actor) || isDummy(gd, t.target)) continue;
-        const d = Math.max(aD, tD);
-        if (d < bestD) (bestD = d), (best = t);
+        if (used.has(t) || !ordinaryProducer(gd, t, oD, mode)) continue;
+        const d = Math.max(t.actor > 0 ? gd.depth(t.actor) : 0, t.target > 0 ? gd.depth(t.target) : 0);
+        // The held tool often dominates the depth. In a tie for the same
+        // change in hand, prefer a working wild target over preparing one
+        // first (for example, taking an egg before drawing pond water).
+        if (d < bestD || (mode === "agent" && d === bestD && best &&
+            best.target > 0 && gd.depth(best.target) > 0 && t.target > 0 && gd.depth(t.target) === 0 &&
+            t.actor > 0 && t.actor === best.actor && t.newActor === o && best.newActor === o && o !== t.actor &&
+            !gd.isPlaceholder(t.target) && !gd.isPlaceholder(t.actor) && !gd.isPlaceholder(o) &&
+            gd.transition(t.actor, t.target) === t)) {
+          bestD = d;
+          best = t;
+        }
       }
-      if (!best) continue;
-      for (const id of [best.actor, best.target]) if (id > 0 && !seen.has(id)) (seen.add(id), next.push(id));
-      used.add(best);
-      chosen.push({ t: best, makes: o });
+      // Always prefer an ordinary recipe. A missing dependency can itself be
+      // a full container, even if the requested product has a normal recipe.
+      const fill = !best && mode === "agent" ? fillPath(gd, o, produces.get(o) ?? []) : undefined;
+      if (!best && !fill && mode === "agent" && oD > 0 && Number.isFinite(oD)) {
+        // The client depth table does not always give the contents a
+        // larger depth than a filled vessel. Cross exactly one tie only
+        // when the vessel has an independent, strictly shallower producer.
+        best = (produces.get(o) ?? []).find(t => {
+          if (t.target !== -1 || t.actor <= 0 || t.actor === o || t.lastUseActor || t.lastUseTarget ||
+              isDummy(gd, t.actor) || used.has(t)) return false;
+          if (eatingByproduct(gd, t)) return t.newActor === o && gd.depth(t.actor) < oD;
+          return t.newTarget === o && gd.groundUse(t.actor) === t && gd.depth(t.actor) === oD &&
+            t.newActor > 0 && gd.depth(t.newActor) < oD &&
+            (produces.get(t.actor) ?? []).some(other => ordinaryProducer(gd, other, oD, "agent"));
+        }) ?? null;
+      }
+      const inputs = best ?? fill?.[0];
+      if (!inputs) continue;
+      for (const id of [inputs.actor, inputs.target]) if (id > 0 && !seen.has(id)) (seen.add(id), next.push(id));
+      if (best) {
+        used.add(best);
+        chosen.push({ t: best, makes: o });
+      } else if (fill) {
+        // Keep the real edges for dependency sorting. Combine them only for display.
+        for (let i = fill.length - 1; i >= 0; i--) {
+          const t = fill[i];
+          used.add(t);
+          chosen.push({ t, makes: t.newTarget, fill });
+        }
+      }
     }
     frontier = next;
   }
   return chosen;
+}
+
+/** The client lists a part's production once even when distinct steps consume it. */
+export function repeatsIngredient(gd: GameData, chosen: RecipeStep[]): boolean {
+  const made = new Set(chosen.map(s => s.makes));
+  const spent = new Set<number>();
+  for (const { t, fill } of chosen) {
+    if (fill) continue; // fillLine already gives explicit quantities
+    // "X on another X" already names both copies within a single step.
+    for (const id of new Set([t.actor, t.target])) {
+      if (!made.has(id) || gd.base(t.newActor) === id || gd.base(t.newTarget) === id) continue;
+      if (spent.has(id)) return true;
+      spent.add(id);
+    }
+  }
+  return false;
 }
 
 /**
@@ -105,19 +221,62 @@ export function firstStepFirst<T extends { t: Transition; makes: number }>(gd: G
   return out;
 }
 
-/** Run a search: the matches, then the steps when the client would show them. */
-export function search(gd: GameData, words: string): SearchResult {
+/** Resolve normal client matches, then render the chosen hint mode. */
+export function search(gd: GameData, words: string, mode: SearchMode = "agent"): SearchResult {
   const query = words.trim().replace(/\s+/g, " ");
-  const hits = matchObjects(gd, query);
+  let hits = matchObjects(gd, query);
+  // A label copied from the view must resolve to that state. In particular
+  // the raw catalog can give a crop and its edible product the same name.
+  // Keep the client lookup and ordinary, unambiguous searches unchanged.
+  if (mode === "agent" && (query.includes("(") ||
+      hits.some(id => cleanName(gd.get(id)!.name).toLowerCase() === query.toLowerCase() &&
+        gd.name(id).toLowerCase() !== query.toLowerCase()))) {
+    const label = query.toLowerCase();
+    const exact: number[] = [];
+    for (const o of gd.objects.values()) {
+      if (!o.parent && !o.person && !gd.isPlaceholder(o.id) && gd.name(o.id).toLowerCase() === label)
+        exact.push(o.id);
+      // A partially harvested carcass is still the arrow-free state for
+      // preparation. Accept only a real feather count copied from the view.
+      if (o.parent && label.endsWith(" feathers left)") && gd.name(o.id).toLowerCase() === label)
+        exact.push(o.parent);
+    }
+    // An unsuffixed plant/product collision has one edible label. Keep
+    // generic tree queries pointing to the natural version with a branch.
+    if (exact.length && (query.includes("(") || exact.some(id => gd.isFood(id)))) {
+      const depth = Math.min(...exact.map(id => gd.depth(id)));
+      hits = exact.filter(id => gd.depth(id) === depth);
+    }
+  }
+  // A visible debris variant is a valid agent lookup. Keep the client and generic lookup unchanged.
+  if (!hits.length && mode === "agent" && /^Milkweed Debris /i.test(query)) {
+    const label = query.toLowerCase().replace(/[()]/g, "");
+    for (const o of gd.objects.values())
+      if (o.name.startsWith("Milkweed Debris#") && gd.name(o.id).toLowerCase().replace(/[()]/g, "") === label) hits.push(o.id);
+  }
   const names = [...new Set(hits.map((id) => displayName(gd, id)))];
   if (!hits.length) return { kind: "none", query };
   if (hits.length > MAX_HITS) return { kind: "tooMany", query, count: hits.length, names: names.slice(0, TOO_MANY_SHOWN) };
   const exact = hits.every((id) => cleanName(gd.get(id)!.name).toUpperCase() === query.toUpperCase());
   if (names.length > 1 && !exact) return { kind: "several", query, names };
   if (hits.every((id) => !Number.isFinite(gd.depth(id)))) return { kind: "unmakeable", query, names };
-  const chosen = walkBack(gd, hits);
-  const steps = [...new Set(firstStepFirst(gd, chosen).map((c) => stepLine(gd, c.t)))];
-  return { kind: "steps", query, goals: hits, steps };
+  return { kind: "steps", query, goals: hits, ...renderSteps(gd, walkBack(gd, hits, mode), mode) };
+}
+
+/** Apply optional presentation labels to individual objects only after the path is fixed. */
+export function renderSteps(gd: GameData, chosen: RecipeStep[], mode: SearchMode, label?: (id: number, name: string) => string) {
+  const name = (id: number) => label ? label(id, gd.name(id)) : gd.name(id);
+  const lines = new Set<string>();
+  const fillLines: number[] = [];
+  for (const { t, fill } of firstStepFirst(gd, chosen)) {
+    if (fill && t !== fill.at(-1)) continue;
+    const line = fill ? fillLine(fill, name) : mode === "agent" && eatingByproduct(gd, t)
+      ? `- Eating ${name(t.actor)} leaves ${name(t.newActor)} in your hand`
+      : stepLine(gd, t, mode, label);
+    if (fill && !lines.has(line)) fillLines.push(lines.size);
+    lines.add(line);
+  }
+  return { steps: [...lines], ...(fillLines.length ? { fillLines } : {}) };
 }
 
 /** One line: what the history (YOUR LAST ACTIONS) says. */
@@ -152,23 +311,48 @@ export const SEARCH_SHOWN = 40;
 /** The observation's SEARCH section body (null: nothing to show). */
 export function searchSection(r: SearchResult | null | undefined): { title: string; lines: string[] } | null {
   if (!r || r.kind !== "steps" || !r.steps.length) return null;
+  if (r.fillLines?.length && r.steps.length > SEARCH_SHOWN) {
+    // Reserve space for each fill and the final combination. Balance the rest
+    // between early materials and finishing steps such as firing the bowl.
+    const keep = new Set([...r.fillLines, r.steps.length - 1].slice(-SEARCH_SHOWN));
+    for (let i = 0; keep.size < SEARCH_SHOWN; i++)
+      keep.add(i % 2 === 0 ? i / 2 : r.steps.length - (i + 1) / 2);
+    const lines: string[] = [];
+    let previous = -1;
+    for (const i of [...keep].sort((a, b) => a - b)) {
+      const gap = i - previous - 1;
+      if (gap) lines.push(`... ${gap} intermediate step${gap === 1 ? "" : "s"} omitted`);
+      lines.push(r.steps[i]);
+      previous = i;
+    }
+    return { title: searchTitle(r), lines };
+  }
   const lines = r.steps.slice(0, SEARCH_SHOWN);
   if (r.steps.length > SEARCH_SHOWN) lines.push(`... and ${r.steps.length - SEARCH_SHOWN} more steps`);
   return { title: searchTitle(r), lines };
 }
 
 /** "- Sharp Stone on Straight Branch: it becomes Long Straight Shaft" */
-export function stepLine(gd: GameData, t: Transition): string {
-  const n = (id: number) => displayName(gd, id);
+export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent", label?: (id: number, name: string) => string): string {
+  const n = (id: number) => label ? label(id, displayName(gd, id)) : displayName(gd, id);
   if (t.actor === -1) {
     return t.newTarget > 0 ? `- ${n(t.target)} turns into ${n(t.newTarget)} by itself` : `- ${n(t.target)} disappears by itself`;
   }
   const who = t.actor === 0 ? "bare hands" : n(t.actor);
   const same = t.actor > 0 && t.target > 0 && n(t.actor) === n(t.target);
-  const where = t.target > 0 ? (same ? `another ${n(t.target)}` : n(t.target)) : "the ground";
+  let where = t.target > 0 ? (same ? `another ${n(t.target)}` : n(t.target)) : "the ground";
+  if (mode === "agent" && where === "Canada Goose Pond with Egg" && t.actor > 0 && t.newActor > 0) {
+    const plain = gd.idByName("Canada Goose Pond");
+    if (plain != null && gd.transition(t.actor, plain)?.newActor === t.newActor)
+      where = "Canada Goose Pond (with or without an egg)";
+  }
   const out: string[] = [];
   if (t.newActor > 0 && (t.actor <= 0 || gd.base(t.newActor) !== gd.base(t.actor))) out.push(`you get ${n(t.newActor)}`);
-  else if (t.actor > 0 && t.newActor === 0 && !same) out.push(`the ${n(t.actor)} is used up`);
+  else if (t.actor > 0 && t.newActor === 0 && !same) {
+    if (mode === "agent" && who === "Snare" && gd.transition(0, t.newTarget)?.newActor === t.actor)
+      out.push("the Snare is set");
+    else out.push(`the ${n(t.actor)} is used up`);
+  }
   if (t.newTarget > 0 && (t.target <= 0 || gd.base(t.newTarget) !== gd.base(t.target))) out.push(t.target > 0 ? `it becomes ${n(t.newTarget)}` : `it leaves ${n(t.newTarget)}`);
   else if (t.target > 0 && t.newTarget === 0 && !out.length) out.push(`the ${n(t.target)} is used up`);
   return `- ${who} on ${where}${out.length ? `: ${out.join(", ")}` : ""}`;

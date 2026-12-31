@@ -137,8 +137,10 @@ test("config: CONTINUOUS=1 turns spend caps off by default; explicit values stil
   };
   // .env files could override unset vars; pass explicit empties where it matters
   assert.deepEqual(read({ CONTINUOUS: "1", MAX_COST_USD: "", DAILY_COST_USD: "" }), {
-    c: true, max: 0, daily: 0, dims: ["openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism"],
+    c: true, max: 0, daily: 0, dims: ["O", "C", "E", "A", "N"],
   });
+  // the older mock mechanism's names come back with TRAIT_MODEL=legacy
+  assert.deepEqual(read({ TRAIT_MODEL: "legacy" }).dims, ["openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism"]);
   assert.equal(read({ CONTINUOUS: "0", MAX_COST_USD: "" }).max, 10);
   const explicit = read({ CONTINUOUS: "1", MAX_COST_USD: "25", DAILY_COST_USD: "40", TRAIT_DIMS: "x,y" });
   assert.deepEqual([explicit.max, explicit.daily, explicit.dims], [25, 40, ["x", "y"]]);
@@ -153,6 +155,21 @@ test("speechScrambled: the hearer's words differ from the speaker's echo (langua
     assert.equal(pop.speechScrambled(1, "HELLO SISTER"), false, "same words as said");
     assert.equal(pop.speechScrambled(1, "HOBA KESTEL"), true);
     assert.equal(pop.speechScrambled(2, "HOBA"), null, "never heard #2 speak");
+  });
+});
+
+test("speech comparisons survive a frozen decision and expire after 120 game seconds", (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  withPop({}, { paused: null }, (pop) => {
+    const agent = { id: "a01", status: "alive", world: { selfId: 1 }, emit: () => {} } as never;
+    pop.agents.push(agent);
+    let game = 500;
+    Object.assign(pop, { turns: { gameTimeNow: () => game } });
+    pop.spoke(agent, "HELLO SISTER", 0, 0);
+    t.mock.timers.tick(2 * 60 * 60 * 1000);
+    assert.equal(pop.speechScrambled(1, "HOBA KESTEL"), true);
+    game += 120;
+    assert.equal(pop.speechScrambled(1, "HOBA KESTEL"), null);
   });
 });
 
@@ -172,14 +189,69 @@ test("merged map keeps a known biome when a newer object-only update for that ce
   }
 });
 
+test("single-daughter admissions: 24 waiting slots, three Eves, one daughter each after 25, no replacement Eves", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "daughter-"));
+  try {
+    const cfg: Config = { ...config, logDir: dir, runId: "t", turnClock: true, noNewEves: true, agentCount: 24,
+      initialEves: 3, singleDaughterAge: 25, earlyMaxBabies: 1, earlyMaxGenerations: 1000, founderGraceYears: 4, joinJitter: 0,
+      gameAdmissions: { ...config.gameAdmissions, joinStaggerMs: 72_000, familyRoomMaxHoldMs: 0 } };
+    let game = 0, ready: number | null = 0;
+    const births: number[] = [];
+    const kids = new Map<number, number[]>();
+    const lives = {
+      agentFields: () => ({}), playerFields: (id: number) => ({ lifeId: id }),
+      get: (id: number) => ({ generation: id <= 3 ? 1 : 2, childLifeIds: kids.get(id) }),
+    };
+    const pop = new Population(cfg, gd, new EventLog(dir, cfg.runId), {
+      lives: lives as never, birthReady: () => ready === null ? null : { ready, soonest: 0, sampledGameS: game },
+    });
+    Object.assign(pop, { started: true });
+    const slots = Array.from({ length: 24 }, async (_, index) => {
+      const slot = "a" + String(index + 1).padStart(2, "0");
+      if (await pop.logins.beforeLogin(slot, true) === "stopped") return;
+      const id = births.push(game), eve = id <= 3;
+      if (!eve) kids.set(id - 3, [id]);
+      pop.agents.push({ id: slot, status: "alive", world: { self: { id, female: true, ancestors: eve ? [] : [id - 3] },
+        currentAge: () => (eve ? 14 : 0) + (game - births[id - 1]!) / 60 } } as never);
+      pop.logins.onBorn(slot, eve);
+    });
+    const at = async (s: number, report: number | null) => {
+      game = s;
+      ready = report;
+      await pop.logins.admissionBoundary(game);
+      Object.assign(pop, { admissionReport: undefined }); // like the coordinator, clear the sample after each boundary
+    };
+    await at(0, 0);
+    await at(659, 3); // stale positive report: none of the women has reached 25
+    await at(660, null);
+    await at(660, 0);
+    assert.deepEqual(births, [0, 0, 0]);
+    await at(660, 3);
+    await at(732, 2);
+    await at(804, 1); // first and second babies both below three
+    await at(900, 0);
+    await at(1300, 1); // readiness alone cannot bypass the lifetime cap
+    assert.deepEqual(births, [0, 0, 0, 660, 732, 804]);
+    await at(2159, 1);
+    await at(2160, 1); // first daughter reaches 25, game age 36
+    assert.deepEqual(births, [0, 0, 0, 660, 732, 804, 2160]);
+    assert.equal(pop.logins.snapshot().eves, 3);
+    pop.logins.close();
+    await Promise.all(slots);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("family room respects the early birth cap; an Eve outside the burst holds joins for a while", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "pop-"));
   try {
-    const cfg: Config = { ...config, logDir: dir, runId: "t", narratorIntervalMs: 0, earlyMaxBabies: 3, earlyMaxGenerations: 5, eveMinGapMs: 300_000 };
+    const cfg: Config = { ...config, logDir: dir, runId: "t", narratorIntervalMs: 0, earlyMaxBabies: 3, earlyMaxGenerations: 3, eveMinGapMs: 300_000 };
     const kids: Record<string, string[]> = { "t:1": ["t:5", "t:6", "t:8"], "t:2": [] };
+    let generation = 3;
     const lives = {
       playerFields: (pid: number) => ({ lifeId: `t:${pid}`, lineageId: "t:1", flower: null }),
-      get: (id: string) => (id in kids ? { lifeId: id, generation: 2, childLifeIds: kids[id] } : null),
+      get: (id: string) => (id in kids ? { lifeId: id, generation, childLifeIds: kids[id] } : null),
     };
     const pop = new Population(cfg, { name: () => "Stone" } as unknown as GameData, new EventLog(dir, "t"), { lives: lives as never });
     const woman = (id: number) => ({ status: "alive", world: { self: { id, female: true }, currentAge: () => 22 } });
@@ -189,6 +261,9 @@ test("family room respects the early birth cap; an Eve outside the burst holds j
     pop.agents.push(woman(2) as never);
     // now an uncapped mother exists, but with a baby already for each counted mother: wait for room
     assert.equal(pop.familyRoom(), false, "babies (1) not < counted mothers (1)");
+    generation = 4;
+    assert.equal(pop.familyRoom(), true, "G4 mothers are no longer capped even if they already had three children");
+    generation = 3;
     pop.agents.pop();
     pop.agents.push(woman(2) as never, woman(3) as never);
     kids["t:3"] = [];
@@ -256,9 +331,42 @@ test("readBirthReady: parses '<ready> <soonest>'; missing or stale = null", () =
     const f = path.join(dir, "mtsBirthReady.txt");
     writeFileSync(f, "0 1795052853\n");
     assert.deepEqual(readBirthReady(dir), { ready: 0, soonest: 1795052853 });
+    writeFileSync(f, "1 0 1795052853.627125 19\n");
+    assert.deepEqual(readBirthReady(dir), { ready: 1, soonest: 0, sampledGameS: 1795052853.627125, highestPlayerId: 19 });
     const old = (Date.now() - 60_000) / 1000;
     utimesSync(f, old, old);
     assert.equal(readBirthReady(dir), null, "not rewritten for a minute: the server isn't writing it");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a lockstep admission waits for the confirmed game instant and the last birth before trusting the server's ready count", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "birth-boundary-"));
+  try {
+    let report: BirthReady | null = { ready: 1, soonest: 0, sampledGameS: 10, highestPlayerId: 1 };
+    const cfg = { ...config, logDir: dir, runId: "birth", turnClock: true, noNewEves: true };
+    const pop = new Population(cfg, gd, new EventLog(dir, cfg.runId), { birthReady: () => report });
+    const state = pop as unknown as {
+      started: boolean; admissionReport?: BirthReady | null; lastAdmittedPlayer: { id: number; gameS: number };
+      roomReportReady(g: number): Promise<boolean>;
+    };
+    state.started = true;
+    state.lastAdmittedPlayer = { id: 2, gameS: 12.4 };
+    let confirmed = false;
+    const settled = state.roomReportReady(12.4).then(ok => { confirmed = ok; });
+    report = { ready: 1, soonest: 0, sampledGameS: 12.4, highestPlayerId: 1 };
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(confirmed, false);
+    report = { ready: 0, soonest: 100, sampledGameS: 12.4, highestPlayerId: 2 };
+    await settled;
+    assert.equal(confirmed, true);
+    assert.equal(pop.familyRoom(), false, "the last available mother has gone on cooldown");
+    state.admissionReport = undefined;
+    report = null;
+    assert.equal(await state.roomReportReady(14.8), false, "a lost report cannot create a new Eve");
+    const old = new Population(cfg, gd, new EventLog(dir, cfg.runId), { birthReady: () => ({ ready: 1, soonest: 0 }) });
+    assert.equal(await (old as unknown as typeof state).roomReportReady(10), true, "a two-field server still uses its compatible readiness protocol");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -358,4 +466,14 @@ test("personality: agents, players and the run carry the family's descriptor whe
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a give's notice to the receiver: one article, also for a baby already described (PERSON_NAMES)", async () => {
+  const { givenNotice } = await import("./population.ts");
+  assert.equal(givenNotice("LIRA", "Cold Goose Egg", [-508, 272], false),
+    "LIRA gave you a Cold Goose Egg. It was set down at (-508, 272)");
+  assert.equal(givenNotice("LIRA", "Stone", [3, 4]), "LIRA gave you a Stone. It was set down beside you at (3, 4)");
+  assert.equal(givenNotice("LIRA", "Apple", [3, 4]), "LIRA gave you an Apple. It was set down beside you at (3, 4)");
+  assert.equal(givenNotice("#8 LIRA", "baby #13 MIRA", [3, 4]), "#8 LIRA put a baby #13 MIRA down beside you at (3, 4)");
+  assert.equal(givenNotice("LIRA", "the baby girl with the orange milkweed", [3, 4]), "LIRA put the baby girl with the orange milkweed down beside you at (3, 4)");
 });

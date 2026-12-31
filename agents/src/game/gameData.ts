@@ -6,6 +6,8 @@ import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type { ObjStack } from "../protocol/types.ts";
+import { config, OBS_LEGACY } from "../config.ts";
+import { applyObjectTimerMultiplier, OBJECT_TIMER_IDS } from "./object-timers.ts";
 
 export interface GameObject {
   id: number;
@@ -68,6 +70,12 @@ export class GameData {
       push(this.byActor, t.actor, t);
       push(this.byTarget, t.target, t);
     }
+    applyObjectTimerMultiplier(this, config.objectTimerMultiplier, config.emberShaftSeconds);
+  }
+
+  /** Retain eligibility for a countdown or recipe step even when it lasts longer in a pilot. */
+  timerScale(id: number): number {
+    return config.objectTimerMultiplier === 2 && (OBJECT_TIMER_IDS as readonly number[]).includes(id) ? 2 : 1;
   }
 
   get(id: number): GameObject | undefined {
@@ -81,13 +89,18 @@ export class GameData {
     const cached = this.nameCache.get(id);
     if (cached) return cached;
     const o = this.objects.get(id);
-    let n = o ? cleanName(o.name) + this.clashSuffix(id) + (o.name.split("#")[1]?.trim() === "Branch" ? " (with branch)" : "") : `object ${id}`;
+    let n = o ? cleanName(o.name) + this.clashSuffix(id) + (o.name.split("#")[1]?.trim() === "Branch" ? " (with branch)" : "") + this.stageSuffix(o) : `object ${id}`;
     if (o && o.parent && o.useIndex >= 0 && o.numUses <= 1) {
       // use dummy: name comes from parent; show uses left
       const p = this.objects.get(o.parent);
       if (p) {
         n = cleanName(p.name) + this.clashSuffix(p.id);
-        if (p.numUses > 1) n += ` (${o.useIndex + 1}/${p.numUses} left)`;
+        // Live bison cycle through these stages on their own. They aren't stock or health.
+        const bisonStage = /\bBison\b/.test(p.name) && this.animalMove(p.id) !== null;
+        if (p.numUses > 1 && (OBS_LEGACY || !bisonStage)) {
+          const unit = !OBS_LEGACY && p.name === "Shot Turkey# no arrow" ? " feathers" : "";
+          n += ` (${o.useIndex + 1}/${p.numUses}${unit} left)`;
+        }
       }
     }
     this.nameCache.set(id, n);
@@ -99,7 +112,7 @@ export class GameData {
    * (dig it with a Sharp Stone) vs the Wild Carrot you eat, a Cooked Goose
    * still on its skewer vs the edible one. The client shows different
    * sprites; we add a suffix to the non-food one: " (plant)" if it is fixed
-   * in place, " (not edible yet)" otherwise. The edible one keeps its name.
+   * in place, or why the food is not yet edible. The edible one keeps its name.
    */
   private clashSuffix(id: number): string {
     if (!this.clashCache) {
@@ -112,21 +125,67 @@ export class GameData {
       this.clashCache = new Map();
       for (const g of groups.values()) {
         if (g.length < 2 || !g.some((o) => o.food > 0)) continue;
-        for (const o of g) if (!(o.food > 0)) this.clashCache.set(o.id, o.permanent ? " (plant)" : " (not edible yet)");
+        for (const o of g) {
+          if (o.food > 0) continue;
+          const skewered = !OBS_LEGACY && /^Cooked (Rabbit|Goose|Fish)$/.test(o.name);
+          this.clashCache.set(o.id, o.permanent ? " (plant)" : skewered ? " (not edible on skewer)" : " (not edible yet)");
+        }
       }
     }
     return this.clashCache.get(id) ?? "";
   }
   private clashCache: Map<number, string> | null = null;
 
+  /**
+   * " (#1.2)": the stage number in a description comment ("Unstable Bell Tower Base#1.2",
+   * "Newcomen Tower Foundation# 3", "Shot Grizzly Bear#2") when other objects share the name, so
+   * stages and states that look different in the client are told apart (the hover label strips the
+   * comment; the sprite shows the progress). Off with OBS_LEGACY=1.
+   */
+  private stageSuffix(o: GameObject): string {
+    if (OBS_LEGACY || (o.parent && o.useIndex >= 0)) return "";
+    // Distinct sprites on the same stalk. Mashed pods look like plain debris.
+    if (o.name === "Milkweed Debris#Flowering") return " (with flowers)";
+    if (o.name === "Milkweed Debris#Fruit") return " (with pods)";
+    // Both stages occupy the cooking surface. The served food is a separate Omelette.
+    if (o.name === "Cooked Omelette" || o.name === "Burned Omelette") return " (still on hot rock)";
+    // The sprites show an arrow, a bare carcass or the progress of a trap.
+    // In particular an unbaited snare has no countdown to a catch.
+    if (o.name === "Shot Turkey# with Arrow") return " (arrow embedded)";
+    if (o.name === "Shot Turkey# no arrow") return " (arrow removed)";
+    if (o.name === "Shot Turkey# no feathers") return " (no feathers)";
+    if (o.name === "Shot Mouflon with Lamb#arrow") return " (arrow embedded)";
+    if (o.name === "Shot Mouflon with Lamb#no arrow") return " (arrow removed)";
+    if (/^Snared Rabbit (Family )?Hole#hiding$/.test(o.name)) return " (unbaited)";
+    if (/Rabbit (Family )?Hole#peeking1/.test(o.name)) return " (rabbit peeking)";
+    if (/Rabbit (Family )?Hole#peeking2/.test(o.name)) return " (rabbit emerging)";
+    if (/^Rabbit (Family )?Hole#hiding/.test(o.name)) return " (rabbit hiding)";
+    if (/^Snared (Family )?Rabbit#alive$/.test(o.name)) return " (alive)";
+    if (o.name === "Snared Rabbit#dead") return " (dead)";
+    if (o.name === "Snared Rabbit#dead,family") return " (dead at family hole)";
+    if (o.name === "Skinned Rabbit" && !this.transition(0, o.id)) return " (fur removed)";
+    const m = /^\s*(\d+(?:\.\d+)?)(?:\s|$)/.exec(o.name.split("#")[1] ?? "");
+    if (!m) return "";
+    if (!this.nameCounts) {
+      this.nameCounts = new Map();
+      for (const x of this.objects.values()) {
+        if (x.parent && x.useIndex >= 0) continue;
+        const k = cleanName(x.name).toLowerCase();
+        this.nameCounts.set(k, (this.nameCounts.get(k) ?? 0) + 1);
+      }
+    }
+    return (this.nameCounts.get(cleanName(o.name).toLowerCase()) ?? 0) > 1 ? ` (#${m[1]})` : "";
+  }
+  private nameCounts: Map<string, number> | null = null;
+
   /** "Basket containing 3 Gooseberry, Wild Carrot" */
-  describeStack(s: ObjStack): string {
+  describeStack(s: ObjStack, label?: (id: number) => string): string {
     if (s.id === 0) return "nothing";
-    let out = this.name(s.id);
+    let out = label ? label(s.id) : this.name(s.id);
     if (s.contained.length) {
       const counts = new Map<string, number>();
       for (const c of s.contained) {
-        let n = this.name(c.id);
+        let n = label ? label(c.id) : this.name(c.id);
         if (c.sub.length) n += ` (with ${c.sub.length} inside)`;
         counts.set(n, (counts.get(n) ?? 0) + 1);
       }
@@ -147,6 +206,42 @@ export class GameData {
 
   blocksWalking(id: number): boolean {
     return id > 0 && !!this.objects.get(id)?.blocksWalking;
+  }
+
+  /**
+   * server.cpp containmentPermitted: a thing tagged "+contX" (e.g. +contFoodDish) goes only into a
+   * container whose description has the same tag as a whole word; untagged things go anywhere.
+   */
+  containmentPermitted(containerId: number, containedId: number): boolean {
+    const what = this.objects.get(containedId)?.name ?? "";
+    const box = this.objects.get(containerId)?.name ?? "";
+    let limited = false;
+    for (const m of what.matchAll(/\+cont(\S*)/g)) {
+      if (m[1].startsWith("ainOffset")) continue; // +containOffset is placement, not a limit
+      const tag = `+cont${m[1].split("#")[0]}`;
+      if (tag === "+cont") continue;
+      limited = true;
+      const at = box.indexOf(tag);
+      if (at >= 0 && [" ", "#", undefined].includes(box[at + tag.length])) return true;
+    }
+    return !limited;
+  }
+
+  /** Why `heldId` can't go into container `containerId` holding `count` things (server addHeld*Container), or null if it fits. */
+  whyNotInto(containerId: number, heldId: number, count: number): string | null {
+    const box = this.objects.get(containerId);
+    const h = this.objects.get(heldId);
+    if (!box || !(box.numSlots > 0)) return `the ${this.name(containerId)} is not a container`;
+    if (!h || !h.containable || h.containSize > box.slotSize) return `the ${this.name(heldId)} doesn't fit in the ${this.name(containerId)}`;
+    if (!this.containmentPermitted(containerId, heldId)) return `the ${this.name(heldId)} can't go in the ${this.name(containerId)}`;
+    if (count >= box.numSlots) return `the ${this.name(containerId)} is full: ${count} of ${box.numSlots}`;
+    return null;
+  }
+
+  /** a fixed container whose contents the held thing can be used on (server.cpp USE with a slot: permanent and +useOnContained) */
+  usesOnContained(id: number): boolean {
+    const o = this.objects.get(id);
+    return !!o && !!o.permanent && /\+useOnContained\b/.test(o.name);
   }
 
   isPermanent(id: number): boolean {
@@ -183,6 +278,14 @@ export class GameData {
     if (!o) return false;
     if (o.parent && o.useIndex >= 0) return o.useIndex === 0;
     return false;
+  }
+
+  /** server.cpp USE x y on bare ground requires a nonfood item and
+   * a ground product. Target -1 also indexes unrelated hand-only effects. */
+  groundUse(actor: number): Transition | undefined {
+    if (actor <= 0 || this.isFood(actor)) return;
+    const t = this.transition(actor, -1);
+    return t && t.newTarget > 0 ? t : undefined;
   }
 
   usesAsActor(actor: number): Transition[] {
@@ -286,6 +389,18 @@ export class GameData {
    * Pile): objects tagged "fromDeath" that change on their own. It decays into an old Grave (or
    * nothing), which no longer shows whose body it is. Baby Bones, which never decay, don't count.
    */
+  /** an object the client labels with its owner (objectBank.cpp setupOwned: +owned, +tempOwned, +followerOwned) */
+  isOwnable(id: number): boolean {
+    const o = id > 0 ? this.objects.get(id) : undefined;
+    return !!o && /\+(owned|tempOwned|followerOwned)/.test(o.name);
+  }
+
+  /** a grave or bones the client labels with who lies there ("origGrave" in the object's description; LivingLifePage.cpp asks GRAVE x y) */
+  isGrave(id: number): boolean {
+    const o = id > 0 ? this.objects.get(id) : undefined;
+    return !!o && /\borigGrave\b/.test(o.name.split("#")[1] ?? "");
+  }
+
   isFreshGrave(id: number): boolean {
     if (!(id > 0)) return false;
     const o = this.objects.get(this.base(id));
@@ -368,8 +483,8 @@ export class GameData {
 
   /**
    * Animals that attack people who come close (Wild Boar, Wolf, Grizzly
-   * Bear, Rattle Snake, ...): deadlyDistance > 0, fixed in place (not a
-   * weapon lying around), and moving on their own (or a still variant of a
+   * Bear, Rattle Snake, ...): deadlyDistance > 0, cannot be picked up as a
+   * loose item, and moving on their own (or a still variant of a
    * moving one, like a resting wolf). Returns the attack distance, 0 if none.
    */
   dangerRadius(id: number): number {
@@ -385,6 +500,16 @@ export class GameData {
     return this.dangerCache.get(this.base(id)) ?? 0;
   }
   private dangerCache: Map<number, number> | null = null;
+
+  /**
+   * How an animal moves on its own (its timed transition's move type, OneLifeData7 transitions/-1_<id>.txt): "chase"
+   * (1: toward the nearest player within 10 tiles, landing on them when the jump reaches), "flee" (2: away from them),
+   * "random" (3); null for anything else or a still variant. The jump length (desiredMoveDist) is not in our data dump.
+   */
+  animalMove(id: number): "chase" | "flee" | "random" | null {
+    const t = this.usesAsTarget(this.base(id)).find((x) => x.actor === -1 && x.move >= 1 && x.move <= 3);
+    return t ? (["chase", "flee", "random"] as const)[t.move - 1] : null;
+  }
 
   /** Uses left on a multi-use object (a bush with 4 of 6 berries -> 4); 1 for ordinary objects. */
   usesLeft(id: number): number {

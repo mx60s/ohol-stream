@@ -105,7 +105,7 @@ function normRun(v: unknown): RunInfo {
     haltReason: strOrNull(r.haltReason),
     limits: { maxGeneration: num(lim.maxGeneration), maxLives: num(lim.maxLives), maxRuntimeMin: num(lim.maxRuntimeMin), maxCostUsd: num(lim.maxCostUsd) },
     continuous: r.continuous === true,
-    pauseKind: r.pauseKind === "daily-cap" || r.pauseKind === "llm-outage" ? r.pauseKind : null,
+    pauseKind: r.pauseKind === "daily-cap" || r.pauseKind === "llm-outage" || r.pauseKind === "held" || r.pauseKind === "owner" ? r.pauseKind : null,
     pauseReason: strOrNull(r.pauseReason),
     resumesAt: numOrNull(r.resumesAt),
     dailySpend: ds ? { last24hUsd: num(ds.last24hUsd), capUsd: num(ds.capUsd) } : undefined,
@@ -139,6 +139,8 @@ function normAgent(v: unknown): AgentView | null {
     lastThought: strOrNull(v.lastThought),
     lastAction: strOrNull(v.lastAction),
     lastSaid: strOrNull(v.lastSaid),
+    ...(v.thinking === true ? { thinking: true } : {}),
+    ...(isObj(v.emote) && typeof v.emote.word === "string" && v.emote.word.trim() && typeof v.emote.at === "number" ? { emote: { word: v.emote.word.trim().slice(0, 24), at: v.emote.at } } : {}),
     lifeId: strOrNull(v.lifeId),
     lineageId: strOrNull(v.lineageId),
     traits: normTraits(v.traits),
@@ -163,6 +165,7 @@ function normPlayer(v: unknown): PlayerView | null {
     held: strOrNull(v.held),
     agentId: strOrNull(v.agentId),
     dying: v.dying === true,
+    dyingSick: v.dyingSick === true,
     condition: normCondition(v.condition),
     homesick: v.homesick === true,
     moving: v.moving === true,
@@ -448,7 +451,7 @@ export function normLeadership(v: unknown): LeadershipResponse {
 
 // ------------------------------------------------------------------ /api/agent-spec
 
-const CATEGORIES = ["human-ui", "wiki", "beyond-human", "game-setting"] as const;
+const CATEGORIES = ["human-ui", "wiki", "beyond-human", "less-than-human", "game-setting"] as const;
 
 function normServerSetting(v: unknown): ServerSetting {
   const r = isObj(v) ? v : {};
@@ -506,6 +509,10 @@ export function normAgentSpec(v: unknown): AgentSpecResponse | null {
       decisionCycleMs: 0, babyDecisionIntervalMs: 0, babyIdleMaxMs: 0, timeScale: 1, gameSecondsPerTurn: 0, turnsPerYear: 0,
       reasoningMaxTokens: 0, decisionMaxTokens: 0, maxTokens: 0, actionListMax: 1, turnDecideTimeoutMs: 0, babyIdleTurns: 0, memorySummaryTurns: 0,
     }),
+    // optional (an older service sends none of them): absent stays absent
+    ...("ordinaryThinking" in s ? { ordinaryThinking: s.ordinaryThinking === "off" ? "off" as const : "on" as const } : {}),
+    ...("thinkTurns" in s ? { thinkTurns: numOrNull(s.thinkTurns) } : {}),
+    ...("thinkTokens" in s ? { thinkTokens: numOrNull(s.thinkTokens) } : {}),
     directorMinDwellMs: numOrNull(s.directorMinDwellMs),
     directorCutawayMs: numOrNull(s.directorCutawayMs),
     fieldNotesIntervalMs: numOrNull(s.fieldNotesIntervalMs),

@@ -4,15 +4,15 @@ import assert from "node:assert/strict";
 import { GameData } from "../game/gameData.ts";
 import { FakeGame } from "../game/fakeGame.ts";
 import { Body } from "../game/body.ts";
-import { Agent } from "./agent.ts";
+import { Agent, summaryCallOptions } from "./agent.ts";
 import type { Config } from "../config.ts";
-import type { Llm, LlmResult, ChatMessage, ChatOptions } from "./llm.ts";
+import { Llm, type LlmResult, type ChatMessage, type ChatOptions } from "./llm.ts";
 import type { EventLog } from "../events.ts";
 import { buildObservation } from "./observe.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import { parseReply, checkActions, parseRemember } from "./reply.ts";
-import { YearMemory, trimSummary, summaryInput, summaryMaxTokens, looksLikeReasoning, SUMMARY_SYSTEM, SUMMARY_REPLY_TOKENS, NOTE_HEADINGS, REMEMBER_MAX, YEAR_LINE_SYSTEM, YEAR_LINE_REPLY_TOKENS, YEAR_LINE_TRIES, trimYearLine, yearLineInput, yearLabel, yearLinesPath } from "./memory.ts";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { blocksShown, yearBlockInput, yearBlockSystem, YEAR_BLOCK_CHARS, YearMemory, trimSummary, summaryInput, summaryMaxTokens, looksLikeReasoning, SUMMARY_SYSTEM, SUMMARY_REPLY_TOKENS, NOTE_HEADINGS, REMEMBER_MAX, YEAR_LINE_SYSTEM, YEAR_LINE_REPLY_TOKENS, YEAR_LINE_TRIES, trimYearLine, yearLineInput, yearLabel, yearLinesPath } from "./memory.ts";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -208,7 +208,7 @@ function agent(cfg: Record<string, unknown>, summary: (m: ChatMessage[], o?: Cha
   const llm = {
     overBudget: false,
     chat: async (m: ChatMessage[], o?: ChatOptions) => {
-      if (m[0].content === SUMMARY_SYSTEM || m[0].content === YEAR_LINE_SYSTEM) {
+      if (m[0].content === SUMMARY_SYSTEM || m[0].content === YEAR_LINE_SYSTEM || m[0].content === yearBlockSystem()) {
         summaryCalls.push(o);
         return summary(m, o);
       }
@@ -270,14 +270,14 @@ test("summaryMaxTokens: the reasoning budget plus room for 10 lines and headings
 
 test("agent: the summary is fired every N decisions in the background; a slow one never delays a decision", async () => {
   const d = deferred<LlmResult>();
-  const { a, A, seen, logged, summaryCalls } = agent({}, () => d.promise, () => SAY);
+  const { a, A, seen, logged, summaryCalls } = agent({ memoryYearThinking: false }, () => d.promise, () => SAY);
   for (let i = 0; i < 7; i++) {
     const t0 = Date.now();
     await A.turn();
     assert.ok(Date.now() - t0 < 1500, `decision ${i + 1} was not held up`);
   }
   assert.equal(summaryCalls.length, 1, "one summary in flight, however many years pass");
-  assert.deepEqual(summaryCalls[0], { maxTokens: 300 + SUMMARY_REPLY_TOKENS, extra: { reasoning: { max_tokens: 300 } }, json: false }, "same model and reasoning cap, plain text, room for the lines after it");
+  { const { deadline: _d, attemptTimeoutMs, accounting, ...o } = summaryCalls[0] as any; assert.equal(attemptTimeoutMs, 120_000, "a summary keeps its own 120 s"); assert.equal(accounting, "summary", "its own health, outside the shared provider health"); assert.deepEqual(o, { maxTokens: 300 + SUMMARY_REPLY_TOKENS, extra: { reasoning: { max_tokens: 300 } }, json: false }, "same model and reasoning cap, plain text, room for the lines after it"); }
   assert.equal((a as unknown as Record<string, unknown>).notebook, undefined, "no notebook");
   assert.doesNotMatch(seen.join("\n"), /NOTEBOOK|strike flint/);
   assert.doesNotMatch(seen.at(-1)!, /YOUR NOTES/);
@@ -376,12 +376,12 @@ test("agent: \"I FOLLOW YOU\" says whom the server made your leader (FW), and th
 test("remember: parsed and cleaned like say/goal (about 200 chars); \"note\" is not read as remember", () => {
   const r = parseReply('{"thought":"x","remember":"  the pond\\nis at (5, 10)  ","action":{"type":"eat"}}');
   assert.ok(r.ok);
-  assert.equal(parseRemember(r.value), "the pond is at (5, 10)");
-  const long = parseRemember({ remember: "y".repeat(400) });
+  assert.deepEqual(parseRemember(r.value), { texts: ["the pond is at (5, 10)"], unusable: false });
+  const long = parseRemember({ remember: "y".repeat(400) }).texts[0];
   assert.ok(long.length <= 200 && long.length > 160 && long.startsWith("yyy"), String(long.length));
-  assert.equal(parseRemember({ remember: 42 }), "");
-  assert.equal(parseRemember({}), "");
-  assert.equal(parseRemember({ note: "strike flint near tinder" }), "", "the old note field stays ignored");
+  assert.deepEqual(parseRemember({ remember: 42 }), { texts: [], unusable: true }, "not text: reported, not dropped silently");
+  assert.deepEqual(parseRemember({}), { texts: [], unusable: false });
+  assert.deepEqual(parseRemember({ note: "strike flint near tinder" }), { texts: [], unusable: false }, "the old note field stays ignored");
 });
 
 test("remember: in the reply format line of both baselines", () => {
@@ -648,7 +648,7 @@ test("agent with MEMORY_SUMMARY=years: a line per year in the background, YOUR P
   assert.equal(config.memoryYearLines, process.env.MEMORY_YEAR_LINES ? Math.max(1, Math.floor(Number(process.env.MEMORY_YEAR_LINES))) : 2);
   let n = 0;
   const { a, A, seen, logged, summaryCalls } = agent(
-    { memorySummary: false, memoryYears: true, memoryYearLines: 2, memorySummaryTurns: 1 },
+    { memorySummary: false, memoryYears: true, memoryYearLines: 2, memorySummaryTurns: 1, memoryYearThinking: false, llmReasoningStyle: "openrouter" },
     async () => res(`you waited, year ${++n}`, 0.001),
     () => '{"thought":"wait it out","remember":"pond west","action":{"type":"wait","turns":1}}',
   );
@@ -657,8 +657,11 @@ test("agent with MEMORY_SUMMARY=years: a line per year in the background, YOUR P
     await new Promise((r) => setTimeout(r, 5));
   }
   assert.ok(summaryCalls.length >= 3, String(summaryCalls.length));
-  assert.deepEqual(summaryCalls[0], { maxTokens: 800, extra: { reasoning: { max_tokens: 300 } }, json: false }, "same model and cap; max(decision, reasoning + one line)");
-  assert.equal(summaryMaxTokens(800, 1200, YEAR_LINE_REPLY_TOKENS), 1400);
+  const { deadline, attemptTimeoutMs, accounting, ...options } = summaryCalls[0]!;
+  assert.ok(deadline);
+  assert.equal(attemptTimeoutMs, 120_000);
+  assert.equal(accounting, "summary");
+  assert.deepEqual(options, { maxTokens: YEAR_LINE_REPLY_TOKENS, reasoning: { enabled: false }, json: false, noFallback: true });
   assert.ok(a.yearLines.length >= 3);
   assert.deepEqual(a.memory, [], "no headed notes");
   const last = seen.at(-1)!;
@@ -678,6 +681,45 @@ test("agent with MEMORY_SUMMARY=years: a line per year in the background, YOUR P
   assert.ok(!logged.some((r) => r.kind === "summary"));
 });
 
+test("non-thinking year lines disable reasoning with uncapped decisions and preserve the switch on a 400", async (t) => {
+  const { config } = await import("../config.ts");
+  const bodies: Record<string, unknown>[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify({ error: { message: "unsupported switch" } }), { status: 400 });
+  });
+  for (const llmReasoningStyle of ["vllm", "openrouter"] as const) {
+    const cfg = { ...config, llmReasoningStyle, llmReasoningCap: false, llmReasoningEffort: "high", memoryYearThinking: false };
+    const llm = new Llm(cfg);
+    const before = bodies.length;
+    await assert.rejects(
+      llm.chat([{ role: "system", content: YEAR_LINE_SYSTEM }], { ...summaryCallOptions(cfg, true), accounting: "summary" }),
+      /unsupported switch/,
+    );
+    assert.equal(bodies.length, before + 1, `${llmReasoningStyle}: one request`);
+    const body = bodies[before];
+    assert.equal(body.max_tokens, 200);
+    assert.equal(body.response_format, undefined);
+    assert.equal(body.thinking_token_budget, undefined);
+    assert.deepEqual(body.chat_template_kwargs, llmReasoningStyle === "vllm" ? { enable_thinking: false } : undefined);
+    assert.deepEqual(body.reasoning, llmReasoningStyle === "openrouter" ? { enabled: false } : undefined);
+  }
+});
+
+test("year lines with the legacy setting or without a setting keep the decision cap on each provider", () => {
+  for (const llmReasoningStyle of ["vllm", "openrouter"] as const) {
+    const cfg = { llmModel: "year-line-test", llmReasoningCap: true, llmReasoningMaxTokens: 1200, llmDecisionMaxTokens: 800, llmReasoningStyle };
+    const extra = llmReasoningStyle === "vllm"
+      ? { chat_template_kwargs: { enable_thinking: true }, thinking_token_budget: 1200 }
+      : { reasoning: { max_tokens: 1200 } };
+    for (const memoryYearThinking of [true, undefined]) {
+      const opts = { ...cfg, memoryYearThinking };
+      assert.deepEqual(summaryCallOptions(opts, true), { maxTokens: 1200 + YEAR_LINE_REPLY_TOKENS, extra, json: false });
+      assert.deepEqual(summaryCallOptions({ ...opts, llmReasoningCap: false }, true), { json: false });
+    }
+  }
+});
+
 test("agent by default (MEMORY_SUMMARY unset): no year-line calls, no YOUR PAST YEARS, the count note without years", async () => {
   const { A, seen, summaryCalls } = agent({ memorySummary: false, memorySummaryTurns: 1 }, async () => res("you waited"), () => '{"action":{"type":"wait","turns":1}}');
   for (let i = 0; i < 3; i++) await A.turn();
@@ -685,4 +727,203 @@ test("agent by default (MEMORY_SUMMARY unset): no year-line calls, no YOUR PAST 
   assert.equal(summaryCalls.length, 0);
   assert.ok(seen.every((o) => !/PAST YEARS|past year/.test(o)));
   assert.match(seen.at(-1)!, /== YOUR LAST ACTIONS ==\n\(You see your last 30 actions and last 10 thoughts; older ones fade unless you chose to remember them\.\)\n/);
+});
+
+test("YearMemory years mode: a year line that begins with { (JSON where text was asked) is rejected like a cut-off reply, counted, and retried", async () => {
+  let json = true;
+  const { m, done } = yearsWith(async () => res(json ? '<think>ok</think>\n\n{"line": "you fished"}' : "you fished"), { everyTurns: 2 });
+  m.add("year one");
+  m.tick(0, 10);
+  await m.tick(0, 11);
+  assert.deepEqual(m.years, [], "not stored");
+  assert.equal(m.jsonRejects, 1);
+  assert.match((done[0] as unknown as { error: string }).error, /year line rejected: the reply begins with "\{"/);
+  json = false;
+  await m.tick(0, 11.5);
+  assert.deepEqual(m.years, [{ from: 10, to: 11, text: "you fished" }], "the retry is stored");
+  assert.equal(m.jsonRejects, 1);
+  const { isJsonReply } = await import("./memory.ts");
+  assert.equal(isJsonReply("  {"), true);
+  assert.equal(isJsonReply("you said {hi}"), false);
+});
+
+// --- year blocks (MEMORY_YEAR_BLOCKS=1): several years in one line, the last two shown
+
+/** a YearMemory on the turn clock (a year = 2000 ms) whose writer answers "year N" for a year and "block of K: a-b" for a block */
+function blocksWith(o: Partial<ConstructorParameters<typeof YearMemory>[0]> = {}, failBlocks = () => false) {
+  const calls: { block: boolean; user: string }[] = [];
+  let n = 0, now = 0;
+  const { m, done } = yearsWith(async (msgs) => {
+    const block = msgs[0].content === yearBlockSystem();
+    calls.push({ block, user: msgs[1].content });
+    if (block && failBlocks()) throw new Error("down");
+    const lines = msgs[1].content.split("\n").filter((l) => l.startsWith("- Age "));
+    return res(block ? `block of ${lines.length}: ${/ages in these years: ([\d to]+)\./.exec(msgs[1].content)![1]}` : `year ${++n}`);
+  }, { blockYears: 5, lockstep: true, everyTurns: 2, ...o });
+  /** live one year ending at `age`, then one more decision (the block's line is written there) */
+  const year = async (age: number) => {
+    m.add(`did things at ${age}`);
+    await m.tick((now += 2000), age);
+    await m.tick(now, age);
+  };
+  return { m, done, calls, year, start: (age: number) => void m.tick(now, age) };
+}
+
+test("year blocks: the writer's prompt and input", () => {
+  assert.equal(
+    yearBlockSystem(),
+    `You shorten a player's life record in a survival game. Below is one line for each of several years of their life, oldest first. Write ONE line in second person ("you"), at most ${YEAR_BLOCK_CHARS} characters, that covers these years together: what they did and made, where, who they were with, notable events (births, deaths, injuries), and what they were trying to do and whether it worked. Keep names and places. Only what the lines say: no advice, guesses or plans for later. Reply with the line only.`,
+  );
+  assert.equal(yearBlockInput([{ from: 3, to: 4, text: "you ate berries" }, { from: 4, to: 5, text: "you made a basket" }]), "The player's ages in these years: 3 to 5.\n\n- Age 3-4: you ate berries\n- Age 4-5: you made a basket");
+});
+
+test("year blocks: nothing is shown in the baby years; from 3 the first block holds them too; a block is written again from its year lines each year; only the last 2 are shown", async () => {
+  const { m, calls, year, start, done } = blocksWith();
+  start(0.1);
+  for (const age of [1, 2, 3]) await year(age);
+  assert.equal(m.years.length, 3);
+  assert.deepEqual(blocksShown(m.blocks, 2), [], "a baby sees no past years");
+  assert.equal(calls.filter((c) => c.block).length, 0, "and no block is written for them");
+  await year(4);
+  assert.deepEqual(m.blocks, [{ from: 0, to: 4, text: "block of 4: 0 to 4", years: 4 }]);
+  assert.equal(calls.at(-1)!.user, "The player's ages in these years: 0 to 4.\n\n- Age 0-1: year 1\n- Age 1-2: year 2\n- Age 2-3: year 3\n- Age 3-4: year 4");
+  for (const age of [5, 6, 7, 8]) await year(age);
+  assert.deepEqual(m.blocks, [{ from: 0, to: 8, text: "block of 8: 0 to 8", years: 8 }], "the first block runs to 3 + 5");
+  // the next year opens a new block: it is that year's line, no call
+  const before = calls.length;
+  await year(9);
+  assert.equal(calls.length, before + 1, "only the year line's call");
+  assert.deepEqual(m.blocks.at(-1), { from: 8, to: 9, text: "year 9", years: 1 });
+  await year(10);
+  assert.deepEqual(m.blocks.at(-1), { from: 8, to: 10, text: "block of 2: 8 to 10", years: 2 });
+  assert.doesNotMatch(calls.at(-1)!.user, /year 8\b|block of/, "from its own year lines alone: no older years, no earlier block text");
+  for (const age of [11, 12, 13, 14, 15]) await year(age);
+  assert.deepEqual(m.blocks.map((b) => [b.from, b.to, b.years]), [[0, 8, 8], [8, 13, 5], [13, 15, 2]]);
+  assert.deepEqual(blocksShown(m.blocks, 2).map((b) => b.text), ["block of 5: 8 to 13", "block of 2: 13 to 15"]);
+  assert.equal(m.years.length, 15, "the year lines are all kept");
+  assert.ok(done.some((d) => (d as { block?: boolean }).block) && done.some((d) => !(d as { block?: boolean }).block), "block calls are marked for the log");
+});
+
+test("year blocks: an Eve's blocks start at the age she starts at; a block length of 3", async () => {
+  const { m, year, start } = blocksWith({ blockYears: 3 });
+  start(14);
+  for (const age of [15, 16, 17, 18]) await year(age);
+  assert.deepEqual(m.blocks.map((b) => [b.from, b.to, b.text]), [[14, 17, "block of 3: 14 to 17"], [17, 18, "year 4"]]);
+});
+
+test("year blocks: a block whose line can't be written keeps its old line and is written with the next year", async () => {
+  let fail = false;
+  const { m, calls, year, start } = blocksWith({}, () => fail);
+  start(14);
+  await year(15);
+  await year(16);
+  assert.equal(m.blocks[0].text, "block of 2: 14 to 16");
+  fail = true;
+  m.add("x");
+  await m.tick(100_000, 17);
+  for (let i = 0; i < 5; i++) await m.tick(100_000, 17);
+  assert.equal(calls.filter((c) => c.block).length, 1 + 3, "three tries, then it rests");
+  assert.deepEqual(m.blocks, [{ from: 14, to: 16, text: "block of 2: 14 to 16", years: 2 }], "the label still matches the line");
+  fail = false;
+  m.add("y");
+  await m.tick(200_000, 18);
+  await m.tick(200_000, 18);
+  assert.deepEqual(m.blocks, [{ from: 14, to: 18, text: "block of 4: 14 to 18", years: 4 }]);
+});
+
+test("year blocks: saved with the year lines and restored; year lines saved without blocks are grouped at the restart; off = the file and the lines as before", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "yearblocks-"));
+  try {
+    const file = yearLinesPath(dir, "run", "a1");
+    const { m, year, start } = blocksWith({ yearsFile: file });
+    m.reset(7);
+    start(14);
+    for (const age of [15, 16, 17, 18, 19, 20]) await year(age);
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    assert.deepEqual(saved.blocks, [{ from: 14, to: 19, text: "block of 5: 14 to 19", years: 5 }, { from: 19, to: 20, text: "year 6", years: 1 }]);
+    const again = blocksWith({ yearsFile: file });
+    assert.equal(again.m.restoreYears(7), true);
+    assert.deepEqual(again.m.blocks, saved.blocks);
+    assert.equal(again.m.tick(0, 20), null, "nothing to write again");
+    // a life whose year lines were saved before the setting came on
+    writeFileSync(file, JSON.stringify({ playerId: 7, years: saved.years }));
+    const late = blocksWith({ yearsFile: file });
+    late.m.restoreYears(7);
+    assert.deepEqual(late.m.blocks.map((b) => [b.from, b.to]), [[14, 19], [19, 20]]);
+    await late.m.tick(0, 20);
+    assert.deepEqual(late.m.blocks[0], { from: 14, to: 19, text: "block of 5: 14 to 19", years: 5 });
+    // off: no blocks in memory or in the file
+    const off = blocksWith({ yearsFile: file, blockYears: 0 });
+    off.m.restoreYears(7);
+    assert.deepEqual(off.m.blocks, []);
+    off.start(20);
+    await off.year(21);
+    assert.equal("blocks" in JSON.parse(readFileSync(file, "utf8")), false);
+    assert.equal(off.calls.filter((c) => c.block).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("agent with MEMORY_YEAR_BLOCKS=1: YOUR PAST YEARS shows blocks, the note says so, block calls are logged as yearblock", async () => {
+  let n = 0;
+  const { A, seen, logged } = agent(
+    { memorySummary: false, memoryYears: true, memoryYearLines: 2, memoryYearBlocks: true, memoryBlockYears: 5, memorySummaryTurns: 2, memoryYearThinking: false, llmReasoningStyle: "openrouter" },
+    async (m) => res(m[0].content === yearBlockSystem() ? `you waited through ${m[1].content.split("\n").filter((l) => l.startsWith("- Age ")).length} years` : `you waited, year ${++n}`),
+    () => '{"action":{"type":"wait","turns":1}}',
+  );
+  for (let i = 0; i < 10; i++) {
+    await A.turn();
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  const last = seen.at(-1)!;
+  assert.match(last, /\(You see your last 30 actions and last 10 thoughts; older ones fade unless you chose to remember them\. Your earlier years are summed up under YOUR PAST YEARS\.\)/);
+  const section = last.split("== YOUR PAST YEARS ==\n")[1]?.split("\n\n")[0];
+  assert.match(section, /^- Age 20: you waited through \d+ years$/, "one block so far (every year here starts and ends at 20)");
+  assert.ok(logged.some((r) => r.kind === "yearblock" && /^The player's ages in these years: 20\./.test(r.input)));
+  assert.ok(logged.some((r) => r.kind === "yearline"));
+});
+
+test("OBS_THOUGHTS / OBS_ACTIONS with OBS_COMPACT: 5 different thoughts (a repeated one once, with its count) and the newest 10 actions", async () => {
+  const { config } = await import("../config.ts");
+  assert.equal(config.obsThoughts, process.env.OBS_THOUGHTS ? Number(process.env.OBS_THOUGHTS) : 10);
+  let i = 0;
+  // thoughts: A B A B ... then six different ones; actions: the same wait, then different ones
+  const thoughts = [...Array.from({ length: 8 }, (_, k) => (k % 2 ? "I need to be picked up." : "I am safe.")), "one", "two", "three", "four"];
+  const { A, seen } = agent(
+    { memorySummary: false, obsCompact: true, obsTrims: true, obsThoughts: 5, obsActions: 10, turnClock: false },
+    async () => res(""),
+    () => JSON.stringify({ thought: thoughts[i], action: i++ < 8 ? { type: "wait", turns: 1 } : { type: "say", text: `WORD ${"abcdefgh"[i % 8]}` } }),
+  );
+  for (let k = 0; k < thoughts.length + 1; k++) await A.turn();
+  const hist = seen.at(-1)!.split("== YOUR LAST ACTIONS ==\n")[1].split("\n\n")[0].split("\n");
+  const th = hist.slice(hist.indexOf("Your recent thoughts:") + 1).filter((l) => /: ".*"( \(×\d+\))?$/.test(l));
+  assert.equal(th.length, 5, hist.join("\n"));
+  assert.deepEqual(th.map((l) => l.replace(/^- [^:]*: /, "")), ['"I need to be picked up." (×4)', '"one"', '"two"', '"three"', '"four"'], "I am safe (older) is the sixth and not shown");
+  const acts = hist.filter((l) => / -> /.test(l));
+  const count = acts.reduce((s, l) => s + Number(/\(×(\d+)\)$/.exec(l)?.[1] ?? 1), 0);
+  assert.equal(count, 10, acts.join("\n"));
+  assert.match(acts[0], /wait 1 turn -> .* \(×6\)$/, "the newest 6 of the 8 waits, as one line");
+});
+
+test("OBS_THOUGHTS=0: no thoughts block, no previous-thought line, the note speaks of actions only; with or without OBS_COMPACT", async () => {
+  for (const obsCompact of [true, false]) {
+    let i = 0;
+    const { A, seen } = agent(
+      { memorySummary: false, obsCompact, obsThoughts: 0, obsActions: 10, turnClock: false },
+      async () => res(""),
+      () => JSON.stringify({ thought: `thinking of berries ${i++}`, action: { type: "wait", turns: 1 } }),
+    );
+    for (let k = 0; k < 4; k++) await A.turn();
+    const last = seen.at(-1)!;
+    assert.doesNotMatch(last, /Your recent thoughts|Your previous thought|thinking of berries|thoughts/, last);
+    assert.match(last, /== YOUR LAST ACTIONS ==\n\(You see your last 10 actions; older ones fade unless you chose to remember them\.\)\n- /);
+    assert.equal(A.recentThoughts.length, 4, "still kept (the stream and the logs have them)");
+  }
+  const { systemPromptFor } = await import("./prompt.ts");
+  const sys = systemPromptFor({ recipeHints: true, craftMacro: false, obsTrims: true, obsActions: 10, obsThoughts: 0 } as never);
+  assert.match(sys, /Under YOUR LAST ACTIONS you see your last 10 actions; older ones fade unless you chose to remember them\./);
+  const { loopSwitchProblems } = await import("./layout.ts");
+  assert.deepEqual(loopSwitchProblems({ obsThoughts: 0 }), []);
+  assert.match(loopSwitchProblems({ obsThoughts: 11 })[0], /OBS_THOUGHTS must be a whole number from 0 to 10/);
 });

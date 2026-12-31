@@ -378,6 +378,24 @@ export function recentOf(events: readonly RunEvent[], agentId: string | null | u
   return out;
 }
 
+/**
+ * When the agent set its current goal, if the event feed shows it: the time of its latest "set goal" action
+ * (data.goalChanged) since `sinceT` whose text is the goal now shown. Null when the feed has no such event
+ * (goals set another way, or set before the events kept): the age is then simply not shown.
+ */
+export function goalSetTime(events: readonly RunEvent[], agentId: string | null | undefined, goal: string | null | undefined, sinceT: number): number | null {
+  if (!agentId || !goal) return null;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.t < sinceT) break;
+    if (e.kind !== "action" || e.agentId !== agentId) continue;
+    const d = e.data as { goalChanged?: unknown; action?: { type?: unknown; text?: unknown } } | undefined;
+    if (d?.goalChanged !== true || d.action?.type !== "goal") continue;
+    return d.action.text === goal ? e.t : null;
+  }
+  return null;
+}
+
 // ================================================================== headline numbers
 
 export interface HeadlineNumbers {
@@ -513,6 +531,24 @@ export interface SpeechBubble {
   text: string;
   /** set for a +WORD+ cue: shown as a small emote, not a speech bubble */
   emote?: string;
+}
+
+/** the emote word of the thinking mark (stream only: an agent in a thinking turn) */
+export const THINKING = "THINKING";
+
+/**
+ * Marks from the agents' state for the camera, viewer only (nothing an agent perceives): a thinking mark over every
+ * agent in a thinking turn, for as long as it lasts, and the latest in-game emote on a character (the emote action, or
+ * one the server shows) for EMOTE_MS. Not for someone with a speech bubble or cue on screen (`speaking`).
+ */
+export function stateMarks(agents: readonly { status: string; playerId: number | null; thinking?: boolean; emote?: { word: string; at: number } | null }[], now: number, speaking: ReadonlySet<number> = new Set()): SpeechBubble[] {
+  const out: SpeechBubble[] = [];
+  for (const a of agents) {
+    if (a.status !== "alive" || a.playerId == null || speaking.has(a.playerId)) continue;
+    if (a.thinking) out.push({ key: `think${a.playerId}`, playerId: a.playerId, text: "", emote: THINKING });
+    else if (a.emote && now - a.emote.at >= -1000 && now - a.emote.at <= EMOTE_MS) out.push({ key: `emote${a.playerId}:${a.emote.at}`, playerId: a.playerId, text: "", emote: a.emote.word.toUpperCase() });
+  }
+  return out;
 }
 
 /** The newest say per speaker still on screen at `now` (events oldest first); a cue is an emote, for EMOTE_MS. */

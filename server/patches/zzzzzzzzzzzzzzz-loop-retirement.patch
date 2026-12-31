@@ -1,0 +1,86 @@
+Allow the study controller to retire its own player after a verified loop.
+Only active with mtsTurnClock=1 and mtsLoopRetirement=1. The turn boundary
+queues the command like other gameplay. This is distinct from DIE and its
+special handling for babies or restored players.
+
+diff --git a/server/server.cpp b/server/server.cpp
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -3351,4 +3351,5 @@
+     MOTH,
+     APVT,
+-    UNKNOWN
++    UNKNOWN,
++    MTSRETIRE
+     } messageType;
+@@ -3583,4 +3584,8 @@
+     else if( strcmp( nameBuffer, "JUMP" ) == 0 ) {
+         m.type = JUMP;
++        }
++    // Exact, self-only command. No player ID or other arguments.
++    else if( strcmp( inMessage, "MTSRETIRE 0 0" ) == 0 ) {
++        m.type = MTSRETIRE;
+         }
+     else if( strcmp( nameBuffer, "DIE" ) == 0 ) {
+@@ -24720,4 +24725,18 @@
+                                          strlen( message ) );
+                     delete [] message;
++                    }
++                else if( m.type == MTSRETIRE ) {
++                    // A study controller can end only its own current life.
++                    // Run at the gameplay boundary, never while paused. Leave
++                    // the normal death path in charge of drops and witnesses.
++                    if( MTSGameTime::turnClock() &&
++                        ! nextPlayer->error && ! nextPlayer->dying &&
++                        SettingsManager::getIntSetting(
++                            "mtsLoopRetirement", 0 ) == 1 ) {
++                        setDeathReason( nextPlayer, "loop_intervention" );
++                        nextPlayer->error = true;
++                        nextPlayer->errorCauseString =
++                            "Study loop intervention";
++                        }
+                     }
+                 else if( m.type == DIE ) {
+@@ -31678,5 +31697,8 @@
+                                   disconnect,
+                                   killerID,
+-                                  nextPlayer->murderPerpEmail );
++                                  nextPlayer->murderPerpEmail,
++                                  nextPlayer->deathReason != NULL &&
++                                  strcmp( nextPlayer->deathReason,
++                                          " reason_loop_intervention" ) == 0 );
+                     
+                         if( shutdownMode ) {
+diff --git a/server/lifeLog.h b/server/lifeLog.h
+--- a/server/lifeLog.h
++++ b/server/lifeLog.h
+@@ -35,5 +35,6 @@
+                // can be own ID if died from suicide
+                int inKillerID = -1, 
+-               char *inKillerEmail = NULL );
++               char *inKillerEmail = NULL,
++               char inLoopIntervention = false );
+ 
+ 
+diff --git a/server/lifeLog.cpp b/server/lifeLog.cpp
+--- a/server/lifeLog.cpp
++++ b/server/lifeLog.cpp
+@@ -210,5 +210,6 @@
+                int inTotalRemainingPopulation,
+                char inDisconnect, int inKillerID, 
+-               char *inKillerEmail ) {
++               char *inKillerEmail,
++               char inLoopIntervention ) {
+     
+     double yearsLived = inAge;
+@@ -250,5 +251,9 @@
+             char *causeString;
+         
+-            if( inKillerEmail == NULL ) {
++            // An experimental removal would otherwise fall through to hunger.
++            if( inLoopIntervention ) {
++                causeString = stringDuplicate( "loop_intervention" );
++                }
++            else if( inKillerEmail == NULL ) {
+                 // inDisconnect doesn't mean anything anymore
+                 // because no one ever dies from being disconnected

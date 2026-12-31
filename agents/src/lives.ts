@@ -3,13 +3,14 @@
 //
 // A life = one character, birth to death; lifeId = `${runId}:${playerId}`, or
 // `${runId}.<n>:${playerId}` when the game server restarted and recycled the id.
-// Traits attach to a life (not to an agent slot). They are MOCK: assigned and
-// inherited per the study design but never used to steer behaviour.
+// Traits attach to a life (not to an agent slot): a genome drawn at birth (traits.ts drawGenome), from
+// the mother's genotype and the civ's living adults. Whether they reach the model is decided elsewhere
+// (agent/router.ts); this file only records them.
 
-import type { DeathRecord, LifeActivity, LifeRecord, LineageRecord, RunEvent, TraitSource, Traits } from "./api-types.ts";
+import type { DeathRecord, LifeActivity, LifeGenome, LifeInterruptions, LifeRecord, LineageRecord, RunEvent, TraitSource, Traits } from "./api-types.ts";
 import { config } from "./config.ts";
 import { canonicalFlower, isKnownFlower, pickFlower, type Flower } from "./flowers.ts";
-import { inheritTraits, sampleEveTraits, type Rng } from "./traits.ts";
+import { asTraits, drawGenome, genomeParamsFromEnv, lifeSeed, meanGenome, simplexFounder, type DrawContext, type GenomeParams } from "./traits.ts";
 import { cueOfSay } from "./cues.ts";
 
 /** OHOL: one in-game year per real minute, death of old age at 60. */
@@ -23,6 +24,27 @@ export function yearMsOf(l: Pick<LifeCore, "timeScale">): number {
 }
 /** an Eve appears at about this age */
 const EVE_AGE = 14;
+/** game seconds per game year (the server's clock; TIME_SCALE stretches only wall time) */
+export const GAME_S_PER_YEAR = 60;
+/**
+ * How far, in game years, two logins' birth instants (the clock reading at age 0) may differ and still be the same body.
+ * A body restored from a save comes back with its age at the save while the clock continues from where it was, so its
+ * birth instant moves later by the rolled-back time (with round-end saves at most a round, 2.4 game s; the periodic
+ * fallback 30 wall s); PU ages are rounded. A new body that was handed the same player id after a restart without saves
+ * is born later by the old life's whole age since its own start age, so only a life lost within a year of its start is
+ * mistaken for the same body.
+ */
+export const SAME_BIRTH_SLACK_YEARS = 1;
+
+/**
+ * Do two birth instants (same unit; perYear of that unit per game year) belong to the same body? laterBy: how much later
+ * the second may be on top of the slack (without the turn clock a save's restore shifts it by the downtime).
+ */
+export function sameBirth(first: number, second: number, perYear: number, laterBy = 0): boolean {
+  const d = second - first;
+  const slack = SAME_BIRTH_SLACK_YEARS * perYear;
+  return d >= -slack && d <= Math.max(0, laterBy) + slack;
+}
 
 /** What we store: the public record minus derived fields, plus the per-life log path. */
 export type LifeCore = Omit<LifeRecord, "status" | "presumedEndAt"> & {
@@ -86,6 +108,30 @@ export function toRecord(l: LifeCore): LifeRecord {
     outage: l.outage === true,
     validForStudy: validForStudy(l),
   };
+}
+
+// ---------------------------------------------------------------------------
+// failures and the validity rule (docs/data-format.md "Validity")
+
+/** a life that missed this many turns (game time passed without its decision) in total is flagged */
+export const MISSED_TURNS_FLAG = 3;
+/** a hunger death this many act windows (one game year at TURN_GAME_S 2.4) or fewer after a missed turn is flagged */
+export const HUNGER_AFTER_TURNS = 25;
+/** a held stretch this long or longer counts as a pause lived through (shorter ones are ordinary slow turns) */
+export const HOLD_RECORD_MS = 10_000;
+
+export function emptyInterruptions(): LifeInterruptions {
+  return { pauses: 0, pausedMs: 0, disconnects: 0, restored: 0, missedTurns: 0, stepsCut: 0, reasons: [] };
+}
+
+/** add a reason once */
+export function addReason(i: LifeInterruptions, reason: string) {
+  if (!i.reasons.includes(reason)) i.reasons.push(reason);
+}
+
+/** the missed-turns part of the rule, applied after a change to the count */
+export function checkMissedTurns(i: LifeInterruptions) {
+  if (i.missedTurns >= MISSED_TURNS_FLAG) addReason(i, "missed-turns");
 }
 
 /** false = exclude from study analyses (alive during an LLM outage that paused the run) */
@@ -177,10 +223,16 @@ function addActivity(a: LifeActivity, delta: Partial<LifeActivity>) {
 // ---------------------------------------------------------------------------
 
 export interface LifeBookOptions {
-  dims: string[];
-  mutationSd: number;
+  /** genome settings (traits.ts genomeParamsFromEnv); default: the study preset with the default seed */
+  genome?: GenomeParams;
   traitSource: TraitSource;
-  rng: Rng;
+  /**
+   * The lifeIds of the run's living adults (age >= genome.adultAge) right now, with ages from the game
+   * (population.ts); null = unknown, then ages are estimated from the records (wall time since birth).
+   */
+  livingAdults?: (runId: string) => string[] | null;
+  /** clock for genome.drawnAt (default Date.now) */
+  now?: () => number;
   /** game clock slowdown k stamped on new lives (default config.timeScale) */
   timeScale?: number;
   /**
@@ -218,6 +270,16 @@ export class LifeBook {
   private restartTimes: number[] = [];
   /** `${runId}|${agentId}` -> current lifeId */
   private slotLife = new Map<string, string>();
+
+  /** lives whose genome was drawn since the last takeDrawn() (for the genomes log) */
+  private drawnQueue: LifeCore[] = [];
+
+  /** genomes drawn since the last call */
+  takeDrawn(): LifeCore[] {
+    const q = this.drawnQueue;
+    this.drawnQueue = [];
+    return q;
+  }
 
   constructor(readonly opts: LifeBookOptions) {
     // turn clock: game time runs well behind wall time (11-15 turns of 2.4 game s per wall minute ~ 0.5x)
@@ -298,6 +360,7 @@ export class LifeBook {
       if (!mother) continue;
       const oldLineage = l.lineageId;
       l.motherLifeId = mother.lifeId;
+      if (l.genome == null && l.diedAt == null) this.drawGenomeOf(l, l.bornAt);
       if (!mother.childLifeIds.includes(l.lifeId)) mother.childLifeIds.push(l.lifeId);
       changed.add(mother);
       changed.add(l);
@@ -309,6 +372,121 @@ export class LifeBook {
       }
     }
     return [...changed];
+  }
+
+  /** genome settings in force */
+  get genomeParams(): GenomeParams {
+    return (this.opts.genome ??= genomeParamsFromEnv({}));
+  }
+
+  /**
+   * Draw a life's genome if it has none: a founder (an Eve of the run) by founding order, a child from
+   * its mother's genotype and the mean genotype of the run's living adults, else (`noMother`, or a mother
+   * whose record has no genotype) like a founder of the "normal" kind. Returns the life if it changed.
+   */
+  drawGenomeOf(l: LifeCore, t: number, noMother = false): LifeCore | null {
+    if (l.genome) return null;
+    const params = this.genomeParams;
+    const names = params.traits;
+    const mother = l.motherLifeId ? this.lives.get(l.motherLifeId) ?? null : null;
+    const motherG = mother ? genotypeOf(mother, names, params.model === "legacy") : null;
+    // a child of a known mother whose genotype isn't there (yet): hold, never draw it at random here. Only a
+    // caller that has waited (LifeStore.ensureGenome via the router, after TRAIT_MOTHER_WAIT_S) draws it
+    // without her, as a distinct, announced "no-mother" row with the reason
+    if (l.motherPlayerId != null && !motherG && !noMother) return null;
+    let ctx: DrawContext;
+    let civ: LifeGenome["civ"] = null;
+    let founder: { index: number; vertex: number | null; block: number | null } | null = null;
+    let fallback: LifeGenome["fallback"] = null;
+    if (l.motherPlayerId == null) {
+      const index = this.nextFounderIndex(l.runId);
+      const s = params.founders === "simplex" ? simplexFounder(params, index) : null;
+      founder = { index, vertex: s?.vertex ?? null, block: s?.block ?? null };
+      ctx = { kind: "founder", founderIndex: index };
+    } else if (motherG) {
+      civ = this.civMean(l.runId, t, names, l.lifeId);
+      ctx = { kind: "child", motherG, civMean: civ.mean };
+    } else {
+      ctx = { kind: "no-mother" };
+      fallback = !mother ? "mother-unknown" : "mother-without-genotype";
+    }
+    const seed = lifeSeed(params.seed, l.lifeId);
+    const draw = drawGenome(params, ctx, seed);
+    l.genome = {
+      model: params.model, traits: [...names], kind: draw.kind, g: draw.g, e: draw.e, p: draw.p, seed,
+      founderIndex: founder?.index ?? null, founderVertex: founder?.vertex ?? null, founderBlock: founder?.block ?? null,
+      motherLifeId: draw.kind === "child" ? mother!.lifeId : null, motherG: draw.kind === "child" ? motherG : null, civ,
+      params: {
+        founders: params.founders, founderSd: params.founderSd, wMother: params.wMother, wCiv: params.wCiv, mutationSd: params.mutationSd,
+        noiseSd: params.noiseSd, clip: params.clip, clipGenotype: params.clipGenotype, adultAge: params.adultAge, runSeed: params.seed,
+      },
+      drawnAt: (this.opts.now ?? Date.now)(),
+      fallback,
+    };
+    l.traits = asTraits(names, draw.p);
+    l.inherited = draw.kind === "child";
+    this.drawnQueue.push(l);
+    l.updatedAt = Math.max(l.updatedAt, t);
+    return l;
+  }
+
+  /**
+   * The founding position for the run's next founder: the smallest index no founder of the run has drawn yet,
+   * so founders always get distinct simplex vertices, even two recorded in the same millisecond.
+   */
+  nextFounderIndex(runId: string): number {
+    const used = new Set<number>();
+    for (const x of this.lives.values()) if (x.runId === runId && x.genome?.kind === "founder" && x.genome.founderIndex != null) used.add(x.genome.founderIndex);
+    let i = 0;
+    while (used.has(i)) i++;
+    return i;
+  }
+
+  /**
+   * Genome problems of a run, for the startup and periodic checks (population.ts): a life drawn without its
+   * mother's genotype, a playing life still without a genome after `pendingMs`, two founders on one vertex.
+   */
+  genomeProblems(runId: string, now: number, pendingMs: number): { lifeId: string; problem: string }[] {
+    const out: { lifeId: string; problem: string }[] = [];
+    const vertices = new Map<string, string>();
+    for (const l of [...this.lives.values()].sort((a, b) => a.bornAt - b.bornAt)) {
+      if (l.runId !== runId) continue;
+      const g = l.genome;
+      if (!g) {
+        if (l.diedAt == null && l.lostAt == null && now - l.bornAt > pendingMs) out.push({ lifeId: l.lifeId, problem: "no genome yet" });
+        continue;
+      }
+      if (g.kind === "no-mother") out.push({ lifeId: l.lifeId, problem: `drawn without its mother's genotype (${g.fallback ?? "mother-unknown"})` });
+      if (g.kind === "founder" && g.founderVertex != null) {
+        const k = `${g.founderBlock ?? 0}:${g.founderVertex}`;
+        const other = vertices.get(k);
+        if (other) out.push({ lifeId: l.lifeId, problem: `founder on the same simplex vertex as ${other}` });
+        else vertices.set(k, l.lifeId);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Mean genotype of the run's living adults (the mother included), excluding `self`. Ages from the game
+   * when the population supplies them (livingAdults), else estimated from the records.
+   */
+  civMean(runId: string, t: number, names: string[], self?: string): NonNullable<LifeGenome["civ"]> {
+    const params = this.genomeParams;
+    const fromGame = this.opts.livingAdults?.(runId) ?? null;
+    let members: LifeCore[];
+    if (fromGame) {
+      members = fromGame.map((id) => this.lives.get(id)).filter((l): l is LifeCore => !!l && l.lifeId !== self);
+    } else {
+      members = [...this.lives.values()].filter((l) => {
+        if (l.runId !== runId || l.lifeId === self || l.bornAt > t || !possiblyAlive(l, t) || (l.diedAt != null && l.diedAt <= t)) return false;
+        const age = (l.ageAtBirth ?? 0) + (t - l.bornAt) / yearMsOf(l);
+        return age >= params.adultAge;
+      });
+    }
+    const withG = members.map((l) => ({ id: l.lifeId, g: genotypeOf(l, names, params.model === "legacy") })).filter((x): x is { id: string; g: number[] } => !!x.g);
+    withG.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return { n: withG.length, mean: meanGenome(withG.map((x) => x.g), names.length), lifeIds: withG.map((x) => x.id), source: fromGame ? "game" : "records" };
   }
 
   /** The run's current life for a player id. */
@@ -371,9 +549,23 @@ export class LifeBook {
    * run's still-open life again (a reconnect, e.g. after an agents-service
    * restart) rather than a new character? Same test as birth().
    */
-  reconnectOf(runId: string, agentId: string, playerId: number, t: number, age: number | null): LifeCore | null {
+  reconnectOf(runId: string, agentId: string, playerId: number, t: number, age: number | null, bornGame: number | null = null): LifeCore | null {
     const l = this.byRunPlayer(runId, playerId);
-    if (!l || l.bornAt < this.epochStart || !sameBody(l, agentId, t, age, this.opts.gameClockLags)) return null;
+    if (!l || l.bornAt < this.epochStart || !sameBody(l, agentId, t, age, this.opts.gameClockLags, bornGame)) return null;
+    // a life we saw die is never resumed: its body came back only because the game server rolled back to an older save
+    if (l.diedAt != null) return null;
+    return l;
+  }
+
+  /**
+   * The login landed in the body of a life that our records saw die (the same body by the same test as reconnectOf): a
+   * game server restored from a save taken before the death (kill -9 within its save interval). Returns that life, else
+   * null. The agent ends the body (agent.ts endRolledBack); the record stays as it was.
+   */
+  deadBodyOf(runId: string, agentId: string, playerId: number, t: number, age: number | null, bornGame: number | null = null): LifeCore | null {
+    const l = this.byRunPlayer(runId, playerId);
+    // (sameBody refuses every dead life: the same test on the record as it was before the death)
+    if (!l || l.diedAt == null || l.bornAt < this.epochStart || !sameBody({ ...l, diedAt: null }, agentId, t, age, this.opts.gameClockLags, bornGame)) return null;
     return l;
   }
 
@@ -419,6 +611,11 @@ export class LifeBook {
         break;
       case "thought":
         life.activity.thoughts++;
+        // a decision made on the context guard's shorter observation (the prompt was over the model's context)
+        if (ev.data?.contextTrimmed === true) life.contextTrimmed = (life.contextTrimmed ?? 0) + 1;
+        break;
+      case "system":
+        if (ev.data?.contextTrimmed === true) life.contextTrimmed = (life.contextTrimmed ?? 0) + 1;
         break;
       case "say": {
         if (cueOfSay(ev.text)) break; // an emote, not speech
@@ -455,12 +652,15 @@ export class LifeBook {
     const changed: LifeCore[] = [];
     const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
     const age = num(d.age);
+    const bornGame = num(d.bornGame);
 
     // Same player id in this run: the same body again (a reconnect with the same login), or, after a
     // game-server restart, a different character that was handed a recycled id. Merging the latter into
     // the old record corrupted it (activity, lineage and children piled onto a dead Eve).
     let existing = this.byRunPlayer(runId, playerId);
-    if (existing && (existing.bornAt < this.epochStart || !sameBody(existing, agentId, ev.t, age, this.opts.gameClockLags))) existing = null;
+    if (existing && (existing.bornAt < this.epochStart || !sameBody(existing, agentId, ev.t, age, this.opts.gameClockLags, bornGame))) existing = null;
+    // a dead life is never resumed or merged into (a rolled-back body is ended by the agent, not played as that life)
+    if (existing && existing.diedAt != null) existing = null;
     let lifeId = existing?.lifeId ?? lifeIdOf(runId, playerId);
     for (let n = 2; !existing && this.lives.has(lifeId); n++) lifeId = `${runId}.${n}:${playerId}`;
 
@@ -488,14 +688,9 @@ export class LifeBook {
     this.noteBirth(playerId, ev.t);
     const motherPlayerId = d.motherId == null ? null : Number(d.motherId);
     const mother = motherPlayerId != null && Number.isFinite(motherPlayerId) ? this.findByPlayer(motherPlayerId, ev.t) : null;
-    const { traits, inherited } = mother?.traits
-      ? inheritTraits(mother.traits, this.opts.dims, this.opts.mutationSd, this.opts.rng)
-      : inheritTraits(null, this.opts.dims, this.opts.mutationSd, this.opts.rng);
     const gen = num(d.generation);
     const lineageId = mother ? mother.lineageId : lifeId;
-    // a flower no living relative wears (lost relatives count until their presumed end)
-    const taken: Flower[] = [];
-    for (const l of this.lives.values()) if (l.lineageId === lineageId && l.flower && possiblyAlive(l, ev.t)) taken.push(l.flower);
+    const { taken, inUse } = this.flowersInUse(runId, lineageId, ev.t);
     const life: LifeCore = {
       lifeId, runId, agentId,
       lifeIndex: num(d.lifeIndex),
@@ -507,19 +702,24 @@ export class LifeBook {
       motherLifeId: mother?.lifeId ?? null,
       motherPlayerId: motherPlayerId != null && Number.isFinite(motherPlayerId) ? motherPlayerId : null,
       generation: gen ?? (mother ? mother.generation + 1 : 1),
-      traits, inherited, traitSource: this.opts.traitSource,
+      traits: null, inherited: false, traitSource: this.opts.traitSource, genome: null,
       bornAt: ev.t,
       timeScale: this.opts.timeScale ?? config.timeScale,
       ageAtBirth: age != null ? clampAge(age) : null,
+      ...(bornGame != null ? { bornGame } : {}),
       birthX: num(d.x), birthY: num(d.y),
       diedAt: null, ageAtDeath: null, deathReason: null, lostAt: null,
       childLifeIds: [],
       activity: emptyActivity(),
-      flower: pickFlower(lifeId, taken),
+      flower: pickFlower(lifeId, taken, inUse),
       updatedAt: ev.t,
       logPath: null,
+      ...(d.thinkNudge && typeof d.thinkNudge === "object" ? { thinkNudge: d.thinkNudge as LifeCore["thinkNudge"] } : {}),
     };
     this.load(life);
+    // the genome: now for a founder or a child of a known mother; an orphan's waits for its mother's
+    // record (relinkOrphans) or for drawPending (the agent's first turn waits on it)
+    if (motherPlayerId == null || mother) this.drawGenomeOf(life, ev.t);
     changed.push(life);
     if (mother) {
       mother.childLifeIds.push(lifeId);
@@ -532,11 +732,33 @@ export class LifeBook {
   }
 
   /**
+   * The flowers a new life of `runId` must not repeat at time `t`: its living relatives' (`taken`, which
+   * pickFlower also keeps apart in shape and colour) and everyone else's in the run. Open lives (no
+   * death or loss seen, born in the current game-server epoch) are `living`; lost lives until their
+   * presumed end, and open lives from before a detected game-server restart, are `maybeLiving`. The
+   * book is rebuilt from the stored records on a restart, so restored lives count with the flower
+   * they were given at birth.
+   */
+  flowersInUse(runId: string, lineageId: string, t: number): { taken: Flower[]; inUse: { living: Flower[]; maybeLiving: Flower[] } } {
+    const taken: Flower[] = [];
+    const living: Flower[] = [];
+    const maybeLiving: Flower[] = [];
+    for (const l of this.lives.values()) {
+      if (l.runId !== runId || !isKnownFlower(l.flower) || l.bornAt > t || !possiblyAlive(l, t)) continue;
+      if (l.lineageId === lineageId) taken.push(l.flower);
+      else if (l.lostAt == null && l.bornAt >= this.epochStart) living.push(l.flower);
+      else maybeLiving.push(l.flower);
+    }
+    return { taken, inUse: { living, maybeLiving } };
+  }
+
+  /**
    * Bring stored flowers up to date with the catalogue. A retired shape id (flowers.ts
    * LEGACY_FLOWER_SHAPES, e.g. the old bellflower) becomes its replacement, same colour. Lives
    * still without a valid flower (records from before flowers existed) get one, oldest birth first:
-   * one no same-lineage life wore that was born at or before it and still alive at its birth (lost
-   * lives count until their presumed end). Returns the changed lives.
+   * one no life of the run wore that was born at or before it and still alive at its birth (lost
+   * lives count until their presumed end), kept apart from its relatives' in shape and colour.
+   * Flowers already stored are never changed. Returns the changed lives.
    */
   assignMissingFlowers(): LifeCore[] {
     const all = [...this.lives.values()].sort((a, b) => a.bornAt - b.bornAt);
@@ -551,13 +773,14 @@ export class LifeBook {
     for (const l of all) {
       if (isKnownFlower(l.flower)) continue;
       const taken: Flower[] = [];
+      const living: Flower[] = [];
       for (const o of all) {
         if (o.bornAt > l.bornAt) break;
-        if (o === l || o.lineageId !== l.lineageId || !isKnownFlower(o.flower)) continue;
+        if (o === l || o.runId !== l.runId || !isKnownFlower(o.flower)) continue;
         const end = o.diedAt ?? (o.lostAt != null ? presumedEndAt(o) : Infinity);
-        if (end > l.bornAt) taken.push(o.flower);
+        if (end > l.bornAt) (o.lineageId === l.lineageId ? taken : living).push(o.flower);
       }
-      l.flower = pickFlower(l.lifeId, taken);
+      l.flower = pickFlower(l.lifeId, taken, { living });
       out.push(l);
     }
     return out;
@@ -568,6 +791,23 @@ export class LifeBook {
    * (born by `to`, not dead or lost before `from`) as outage / not valid for
    * study. Returns the newly flagged lives.
    */
+  /**
+   * Record a failure's effect on one life (LifeRecord.interruptions); a reason from the rule flags it outage /
+   * validForStudy false. Returns the life, or null if unknown.
+   */
+  interrupt(lifeId: string, f: (i: LifeInterruptions) => void, now: number): LifeCore | null {
+    const l = this.lives.get(lifeId);
+    if (!l) return null;
+    const i = (l.interruptions ??= emptyInterruptions());
+    f(i);
+    if (i.reasons.length) {
+      l.outage = true;
+      l.validForStudy = false;
+    }
+    l.updatedAt = Math.max(l.updatedAt, now);
+    return l;
+  }
+
   markOutage(runId: string, from: number, to: number): LifeCore[] {
     const out: LifeCore[] = [];
     for (const l of this.lives.values()) {
@@ -606,7 +846,9 @@ export class LifeBook {
           o !== dup && !ren.has(o.lifeId) && o.runId === dup.runId && o.playerId === dup.playerId && o.agentId === dup.agentId &&
           o.bornAt < dup.bornAt && o.diedAt == null && o.lostAt != null && Math.abs(o.lostAt - dup.bornAt) <= 120_000 &&
           (dup.ageAtBirth == null || o.ageAtBirth == null ||
-            Math.abs(dup.ageAtBirth - Math.min(LIFESPAN_YEARS, o.ageAtBirth + (dup.bornAt - o.bornAt) / yearMsOf(o))) <= 3),
+            Math.abs(dup.ageAtBirth - Math.min(LIFESPAN_YEARS, o.ageAtBirth + (dup.bornAt - o.bornAt) / yearMsOf(o))) <= 3) &&
+          // (a body born at another game time is another body: a recycled player id, not a split)
+          (dup.bornGame == null || o.bornGame == null || sameBirth(o.bornGame, dup.bornGame, GAME_S_PER_YEAR)),
       );
       if (!orig) continue;
       ren.set(dup.lifeId, orig.lifeId);
@@ -679,7 +921,7 @@ export class LifeBook {
  * that life is still open, in the same slot, and the reported age matches the
  * age it should have reached by now (a recycled id comes with a newborn/Eve age).
  */
-function sameBody(l: LifeCore, agentId: string, t: number, age: number | null, gameClockLags = false): boolean {
+function sameBody(l: LifeCore, agentId: string, t: number, age: number | null, gameClockLags = false, bornGame: number | null = null): boolean {
   if (l.diedAt != null || l.agentId !== agentId) return false;
   // with a reported age the age test below decides: a ghost (allowGhosts) stays at 60 past the usual end
   if (age == null && t > presumedEndAt(l) + 5 * 60_000) return false;
@@ -688,7 +930,27 @@ function sameBody(l: LifeCore, agentId: string, t: number, age: number | null, g
     // turn clock: anywhere from the age at birth up to the wall-time expectation
     if (gameClockLags ? age < l.ageAtBirth - 0.5 || age > expected + 3 : Math.abs(age - expected) > 3) return false;
   }
+  // turn clock: the age test above lets a newborn or a fresh Eve pass for an open life with the same start age (a player id
+  // the game server hands out again after a restart without its saves); the birth instant on the game clock does not
+  if (gameClockLags && bornGame != null && l.bornGame != null && !sameBirth(l.bornGame, bornGame, GAME_S_PER_YEAR)) return false;
   return true;
+}
+
+/**
+ * A life's genotype in `names` order: genome.g, or for records from before genomes (legacy traits, which
+ * were the clipped genotype) the traits themselves; null if a trait is missing.
+ */
+export function genotypeOf(l: Pick<LifeCore, "genome" | "traits">, names: string[], legacyTraits = true): number[] | null {
+  const g = l.genome;
+  if (g && names.every((n, i) => g.traits[i] === n) && g.traits.length === names.length) return g.g;
+  if (g) {
+    const out = names.map((n) => g.g[g.traits.indexOf(n)]);
+    return out.every((x) => Number.isFinite(x)) ? out : null;
+  }
+  // records from before genomes: their traits were the (clipped) legacy genotype; only the legacy model reads them
+  if (!l.traits || !legacyTraits) return null;
+  const out = names.map((n) => l.traits![n]);
+  return out.every((x) => Number.isFinite(x)) ? out : null;
 }
 
 /** Lineages derived from lives. Pure; extinction depends on `now` because lost characters may still be alive. */

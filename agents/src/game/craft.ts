@@ -106,7 +106,7 @@ export class CraftPlanner {
     const gd = this.gd;
     if (t.actor === -1) {
       // timed change of something lying on the ground (Smoldering Tinder -> Burning Tinder)
-      if (!(t.target > 0) || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= MAX_DECAY_WAIT_S)) return false;
+      if (!(t.target > 0) || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= MAX_DECAY_WAIT_S * gd.timerScale(t.target))) return false;
     } else if (t.actor < 0) return false;
     if (t.actor === 0 && t.target <= 0) return false;
     if (t.target === 0 || t.target < -1) return false;
@@ -141,7 +141,8 @@ export class CraftPlanner {
   /** true if the object turns into something else on its own within 30 s */
   decaysFast(id: number): boolean {
     if (!(id > 0)) return false;
-    return this.gd.transition(-1, id) != null && this.gd.transition(-1, id)!.autoDecaySeconds > 0 && this.gd.transition(-1, id)!.autoDecaySeconds <= 30;
+    const seconds = this.gd.transition(-1, id)?.autoDecaySeconds ?? 0;
+    return seconds > 0 && seconds <= 30 * this.gd.timerScale(id);
   }
 
   plan(goal: number, inv: Inventory): PlanResult {

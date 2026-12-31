@@ -70,6 +70,17 @@ test("the action catalogue is the prompt's own list and matches the parser", () 
   assert.deepEqual(actionCatalogue(cfg()).find((a) => a.type === "pick_up_baby")!.fields, ["person"]);
 });
 
+test("pilot spec describes the exclusive reply, thinking and all four non-physical actions", () => {
+  const c = cfg({ exclusiveActions: true, actionList: false, actionListMax: 1, turnClock: true, thinkTurn: true, goalWording: "owner", rememberWording: "examples" });
+  const s = buildAgentSpec(c, null);
+  assert.match(s.userSuffix, /^Choose one action/);
+  assert.deepEqual(s.replyFields.map((f) => f.name), ["thought", "action"]);
+  for (const type of ["say", "goal", "remember", "forget", "think"]) {
+    const a = s.actions.find((a) => a.type === type)!;
+    assert.ok(s.validActionTypes.includes(type) && s.systemPrompt.includes(`${a.template}  ${a.meaning}`), type);
+  }
+});
+
 test("response shape: settings, interventions, limits, say limits", () => {
   const c = cfg({ timeScale: 2, decisionCycleMs: 4700, craftMacro: true, recipeHints: false, actionListMax: 3 });
   const s = buildAgentSpec(c, null, { env: {}, runId: "r1" });
@@ -86,7 +97,8 @@ test("response shape: settings, interventions, limits, say limits", () => {
   assert.equal(by["recipe-hints"].on, false);
   assert.equal(by["time-scale"].on, true);
   assert.equal(by["action-lists"].category, "human-ui");
-  for (const i of s.interventions) assert.ok(["human-ui", "wiki", "beyond-human", "game-setting"].includes(i.category), i.id);
+  for (const i of s.interventions) assert.ok(["human-ui", "wiki", "beyond-human", "less-than-human", "game-setting"].includes(i.category), i.id);
+  assert.equal(by["names"].category, "less-than-human", "hidden names are a deliberate restriction, not the client's screen");
   assert.equal(new Set(s.interventions.map((i) => i.id)).size, s.interventions.length);
   for (const { age, letters } of s.sayLimits) assert.equal(letters, sayLimit(age));
   assert.ok(s.replyFields.length === REPLY_FIELDS.length);
@@ -141,14 +153,15 @@ test("server settings: OHOL_SETTING_ wins, then the shipped .ini, else unknown",
 test("mirrored constants match observe.ts, salience.ts, agent.ts and prompt.ts", () => {
   const o = src("agent/observe.ts");
   const L = OBSERVATION_LIMITS;
-  assert.match(src("game/world.ts"), new RegExp(`const VIEW_RADIUS = ${L.viewRadius};`));
+  // radii and caps come from config.ts itself (env settings; defaults 8, 12, 60, 30)
+  assert.match(src("config.ts"), /VIEW_RADIUS = OBS_LEGACY \? 12 : int\("VIEW_RADIUS", 8\)/);
+  assert.match(src("config.ts"), /PEOPLE_RADIUS = OBS_LEGACY \? 16 : int\("PEOPLE_RADIUS", 12\)/);
   assert.match(o, new RegExp(`const RESOURCE_RADIUS = ${L.resourceRadius};`));
-  assert.match(o, new RegExp(`const MAX_KINDS = ${L.maxThingKinds};`));
+
   assert.match(o, new RegExp(`const MAX_HINTS = ${L.maxHints};`));
   assert.match(o, new RegExp(`const HISTORY_SHOWN = ${L.historyShown};`));
-  assert.equal(L.peopleRadius, L.viewRadius + 4);
-  assert.match(o, /<= VIEW_RADIUS \+ 4\)/);
-  assert.match(o, new RegExp(`people\\.slice\\(0, ${L.maxPeople}\\)`));
+  assert.match(o, /<= PEOPLE_RADIUS\)/);
+  assert.deepEqual([L.viewRadius, L.peopleRadius, L.maxThingKinds, L.maxPeople], [8, 12, 60, 30], "defaults (no env set in tests)");
   // windows in wall s (turn clock: the same number of 8 s turns, see observe.ts shownMs)
   assert.match(o, new RegExp(`const HEARD_SHOWN_MS = ${L.heardWindowS}_000;`));
   assert.match(o, new RegExp(`now - h\\.t < shownMs\\(HEARD_SHOWN_MS, clock\\)\\)\\.slice\\(-${L.heardMax}\\)`));
@@ -161,7 +174,9 @@ test("mirrored constants match observe.ts, salience.ts, agent.ts and prompt.ts",
   assert.match(m, new RegExp(`MEMORY_LINE_CHARS = ${L.memoryLineChars};`));
   assert.match(src("agent/salience.ts"), new RegExp(`const HEAR_RADIUS = ${L.wakeSpeechRadius};`));
   const a = src("agent/agent.ts");
-  assert.ok(a.includes(`obs + "\\n\\n${USER_SUFFIX}"`), "user suffix");
+  // the observation, then (THINK_HINT=1 only) the hint line, then the suffix
+  assert.ok(a.includes("decisionQuestion(this.cfg.exclusiveActions)"), "the game uses the same user suffix");
+  assert.equal(USER_SUFFIX, "What do you do next? Reply with JSON only.");
   assert.match(a, new RegExp(`world\\.food <= ${L.reflexFood} &&`));
 });
 

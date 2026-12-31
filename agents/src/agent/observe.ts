@@ -4,14 +4,16 @@
 // Order: what changes rarely first (identity, home), what changes every turn
 // last, so consecutive prompts share a long prefix. Durations are in turns.
 
-import { HOMESICK_LINE, VIEW_RADIUS, type World, type Player, type Since, type SeenEvent } from "../game/world.ts";
+import { HOMESICK_LINE, STOCK_SECONDS_PER_YEAR, type MapMark, type World, type Player, type Since, type SeenEvent } from "../game/world.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
-import { DEFAULT_FOOD_BONUS_S, drainSecondsPerPip, newbornWindowSeconds } from "./prompt.ts";
-import { sayLimit } from "../game/body.ts";
+import type { OldGrave } from "../protocol/types.ts";
+import { drainSecondsPerPip } from "./prompt.ts";
+import { noFoodNextStep, sayLimit } from "../game/body.ts";
 import { takenList } from "./naming.ts";
 import { NOTE_HEADINGS, yearLabel, type YearLine } from "./memory.ts";
 import { keptLines, type KeptEntry } from "./kept.ts";
-import { turnsAgo, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
+import { gameSecondsFor, realMs, turnsAgo, turnsForWall, turnsText, turnsTextWall, type TurnClock } from "./turns.ts";
+import { ACTION_CHUNK, layoutV2, RECENT_TURNS } from "./layout.ts";
 import { ageText, playerLabel, PeopleView, type Acquaintances } from "./people.ts";
 import { testTaskLine } from "./tester.ts";
 
@@ -20,7 +22,11 @@ export const BIOMES: Record<number, string> = {
 };
 
 const RESOURCE_RADIUS = 20;
-const MAX_KINDS = 20;
+// radii and listing caps (env settings) and the legacy switch: config.ts
+import { fullSpeechAt } from "../game/speech.ts";
+import { DANGER_RADIUS, DEATH_STAGGER_S, HINT_RADIUS, MAX_KINDS, MAX_PEOPLE, OBS_LEGACY, PEOPLE_RADIUS, VIEW_RADIUS } from "../config.ts";
+/** lines and marks added by the human-parity work; off with OBS_LEGACY=1 (config.ts) */
+const PARITY = !OBS_LEGACY;
 const MAX_HINTS = 8;
 /** lines from the held object's hint list (the client's hint pane) */
 const HELD_HINTS = 4;
@@ -28,8 +34,13 @@ const HELD_HINTS = 4;
 const MADE_HINTS = 3;
 /** recent action results shown (an actions list adds one line per step) */
 export const HISTORY_SHOWN = 30;
-/** recent thoughts shown back each turn (agent.ts keeps this many; dated, in full up to the 400-char thought limit) */
+/** recent thoughts shown back each turn by default (OBS_THOUGHTS; dated, in full up to the 400-char thought limit) */
 export const THOUGHTS_SHOWN = 10;
+/** recent thoughts agent.ts keeps: with OBS_COMPACT the page shows OBS_THOUGHTS different ones out of these */
+export const THOUGHTS_KEPT = 40;
+/** a person in a thinking turn, as others see them in PEOPLE (like someone visibly standing still, lost in thought) */
+export const THINKING_MARK = "standing still, deep in thought";
+import { BABY_FEEDING_LEVEL, fedSecondsLeft, nurses, trackBabyCare } from "./babycare.ts";
 const FERTILE_MIN = 14, FERTILE_MAX = 40;
 /** timers are shown for things that change on their own within this many game seconds */
 const TIMER_MAX_S = 300;
@@ -44,10 +55,24 @@ export interface FoodSource {
 
 export interface ObservationOptions {
   recipeHints: boolean;
+  /** OBS_TRIMS=1: shorter descriptions of people and resources, independent of the action format. */
+  obsTrims?: boolean;
   /** tester mode: this family's task list (tester.ts), shown first; null/absent = no section */
   testTask?: string | null;
-  /** recent action results, newest last */
-  history: { t: number; action: string; result: string }[];
+  /** recent action results, newest last (n: a running count of this life's entries, for the v2 window) */
+  history: { t: number; action: string; result: string; n?: number }[];
+  /** OBS_LAYOUT: "current" (default) or "v2" (agent/layout.ts) */
+  layout?: "current" | "v2";
+  /** v2: the world time (ms, the clock of `now`) of this life's turn 0 (turn = age x 25) */
+  lifeTurn0?: number | null;
+  /** OBS_ACTIONS: actions shown in YOUR LAST ACTIONS (default HISTORY_SHOWN) */
+  actionsShown?: number;
+  /** OBS_YOU_COULD=0: no YOU COULD section (default shown when recipeHints) */
+  youCould?: boolean;
+  /** PERSON_NAMES=1: no "#N" player numbers; people by name, or by sex, age and flower (people.ts PeopleView.noIds) */
+  personNames?: boolean;
+  /** RESULT_HINTS=1: a person carrying a baby they can't nurse (a man, a girl under 14, a woman over 40) says so (PEOPLE line) */
+  resultHints?: boolean;
   /** the latest hint search's steps (search.ts searchSection), shown until the next search */
   search?: { title: string; lines: string[] } | null;
   pastLifeNotes: string[];
@@ -59,6 +84,10 @@ export interface ObservationOptions {
   years?: YearLine[];
   /** MEMORY_YEAR_LINES when year lines are on; 0/absent = off (no section, no mention) */
   yearLinesShown?: number;
+  /** MEMORY_YEAR_BLOCKS=1: `years` holds blocks of several years (the note says so) */
+  yearBlocks?: boolean;
+  /** OBS_THOUGHTS: thoughts the page shows (the note's count; default THOUGHTS_SHOWN). The caller passes the thoughts to show */
+  thoughtsShown?: number;
   goal: string | null;
   /** when the goal was last set or changed (the clock of `now`); shown as its age in turns */
   goalSetAt?: number | null;
@@ -87,6 +116,10 @@ export interface ObservationOptions {
    * Absent: everyone is shown with #id and name (tools and older tests).
    */
   people?: Acquaintances | null;
+  /** thinking turns (THINK_TURN=1): this person is in one now (shown as THINKING_MARK); absent = nobody is */
+  thinking?: (playerId: number) => boolean;
+  /** how graves name the dead; default config.ts GRAVE_NAMES */
+  graveNames?: "shown" | "as-heard";
 }
 
 const DEFAULT_CLOCK: TurnClock = { cycleMs: 8000, timeScale: 1 };
@@ -168,12 +201,13 @@ function nursedBy(w: World, p: Player): Player | null {
 }
 
 /** The food line: "Food: 9/20, hungry. 1 pip per ~1 turn (cold); lasts about 9 turns." */
-export function foodLine(w: World, clock: TurnClock, pv?: PeopleView): string {
+export function foodLine(w: World, clock: TurnClock, pv?: PeopleView, concise = false, resultHints = false): string {
   const me = w.self!;
   const baby = w.currentAge(me) < 3;
-  const label = w.food <= (baby ? 2 : 3) ? (baby ? ", STARVING - say F so a woman picks you up" : ", STARVING - EAT NOW") : w.food <= w.foodCapacity * 0.4 ? ", hungry" : "";
   const nurse = nursedBy(w, me);
-  if (nurse && w.currentAge(me) < 3) return `Food: ${w.food}/${w.foodCapacity}${label}. You are being nursed by ${pv ? pv.ref(nurse.id) : `#${nurse.id}`}: your food doesn't drain while she holds you.`;
+  const label = w.food <= (baby ? 2 : 3) ? (baby ? ", STARVING - say F so a woman picks you up" : ", STARVING - EAT NOW") : w.food <= w.foodCapacity * 0.4 ? ", hungry" : "";
+  if (nurse && concise) return `Food: ${w.food}/${w.foodCapacity}. Your food doesn't drain while she holds you.`;
+  if (nurse && baby) return `Food: ${w.food}/${w.foodCapacity}${label}. You are being nursed by ${pv ? pv.ref(nurse.id) : `#${nurse.id}`}: your food doesn't drain while she holds you.`;
   // right after birth the server hasn't sent our drain time yet; don't guess optimistically
   if (!(w.foodTime > 0)) return `Food: ${w.food}/${w.foodCapacity}${label}. Drain rate not known yet.`;
   // all wall seconds: the server already applied TIME_SCALE (don't scale again)
@@ -190,7 +224,10 @@ export function foodLine(w: World, clock: TurnClock, pv?: PeopleView): string {
     const left = Math.max(0, per * (w.yumBonus + 1) - since);
     return `Food: 0/${w.foodCapacity}${label}: empty; you starve to death in ${turnsTextWall(left, clock)} unless you eat (at the next drain; it drains ${rate}${why}).`;
   }
-  return `Food: ${w.food}/${w.foodCapacity}${label}. Drains ${rate}${why}; it runs out in ${turnsTextWall(per * w.food, clock)}.`;
+  const estimate = concise ? "" : `; it runs out in ${turnsTextWall(per * w.food, clock)}`;
+  // RESULT_HINTS: a fed baby on the ground is told so (a woman's pick-up nurses it only at 2 or lower: agent/babycare.ts)
+  const fed = resultHints && baby && w.food > BABY_FEEDING_LEVEL ? ` On the ground you are fine for ${turnsTextWall(per * (w.food - BABY_FEEDING_LEVEL), clock)}.` : "";
+  return `Food: ${w.food}/${w.foodCapacity}${label}. Drains ${rate}${why}${estimate}.${fed}`;
 }
 
 export function buildObservation(w: World, gd: GameData, o: ObservationOptions): string {
@@ -204,13 +241,20 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   const here = w.cell(pos[0], pos[1]);
   const isEve = me.ancestors.length === 0;
   // how this character sees people: strangers without #id or name (people.ts)
-  const pv = new PeopleView(w, gd, o.people ?? null, o.flowerOf);
+  const pv = new PeopleView(w, gd, o.people ?? null, o.flowerOf, o.obsTrims, !!o.personNames);
+  if (o.graveNames) pv.graveNames = o.graveNames;
 
   // tester mode: the family's task list, first so it isn't lost (tester.ts)
   if (o.testTask) L.push(testTaskLine(o.testTask), "");
   // --- identity and home: stable for a whole life
   L.push(`== YOU ==`);
-  L.push(`${playerLabel(w, gd, me)}, ${isEve ? "an Eve (first of a family)" : `generation ${me.ancestors.length + 1}`}.`);
+  let lineage = isEve ? "an Eve (first of a family)" : `generation ${me.ancestors.length + 1}`;
+  const assignedSurname = w.founderSurnames.get(me.id);
+  if (isEve && (o.obsTrims || assignedSurname)) {
+    const family = w.familySurname(me);
+    lineage = family ? `the first of the ${family[0]}${family.slice(1).toLowerCase()} family` : "the first of your family";
+  }
+  L.push(o.personNames ? `You: ${playerLabel(w, gd, me, null, true)}, ${lineage}.` : `${playerLabel(w, gd, me)}, ${lineage}.`);
   const myFlower = o.flowerOf?.(me.id);
   if (myFlower) L.push(`You wear ${withArticle(myFlower)} in your hair.`);
   // leadership, as the client shows it with badges: who you follow and who follows you
@@ -218,60 +262,103 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   const myLeader = w.leaders.get(me.id);
   if (myLeader) L.push(`You follow ${nameOf(myLeader)}.`);
   const myFollowers = [...w.leaders].filter(([, l]) => l === me.id).map(([f]) => f);
-  if (myFollowers.length) L.push(`Your followers: ${myFollowers.slice(0, 8).map(nameOf).join(", ")}${myFollowers.length > 8 ? `, and ${myFollowers.length - 8} more` : ""}.`);
-  if (me.name) L.push(`Your name is ${me.name}.`);
-  if (!me.name) L.push(isEve ? `You have no name yet, and neither does your family: name yourself and your family now, this turn, by saying "I AM <FIRST NAME> <FAMILY NAME>" (once only; your children carry the family name).${o.takenSurnames?.length ? ` Family names already taken (pick a new one): ${takenList(o.takenSurnames)}.` : ""}` : `No name yet; usually your mother names you.`);
-  if (o.goal) L.push(`Your current goal${goalAge(o.goalSetAt, now, clock)}: ${o.goal}`);
+  if (myFollowers.length) {
+    const known = myFollowers.filter(id => pv.known(id)).slice(0, 8);
+    const labels = known.map(nameOf);
+    const others = myFollowers.length - known.length;
+    if (others) labels.push(`${others} other${others === 1 ? "" : "s"}`);
+    L.push(`Your followers: ${labels.join(", ")}.`);
+  }
+  if (me.name && !o.obsTrims) L.push(`Your name is ${me.name}.`);
+  if (!me.name) {
+    const family = w.familySurname(me);
+    if (assignedSurname) L.push(`Your surname is ${assignedSurname}. Choose your first name by saying "I AM" followed by just your chosen first name, one word.`);
+    else if (isEve) L.push(`You have no name yet, and neither does your family: name yourself and your family now, this turn, by saying "I AM <FIRST NAME> <FAMILY NAME>" (once only; your children carry the family name).${o.takenSurnames?.length ? ` Family names already taken (pick a new one): ${takenList(o.takenSurnames)}.` : ""}`);
+    else L.push(family && !OBS_LEGACY ? `Your surname is ${family}. Usually your mother chooses your first name.` : "No name yet; usually your mother names you.");
+  }
+  // v2 (agent/layout.ts): history older than RECENT_TURNS, notes and the goal carry the turn of this life they date from
+  const v2 = o.layout === "v2" && o.lifeTurn0 != null;
+  const lifeTurn = (t: number) => Math.round((t - (o.lifeTurn0 ?? 0)) / clock.cycleMs);
+  const old = (t: number) => (now - t) / clock.cycleMs > RECENT_TURNS + 0.5;
+  const stamp = (t: number) => (v2 && old(t) ? `turn ${lifeTurn(t)}` : turnsAgo(t, now, clock));
+  if (o.goal) L.push(`Your current goal${v2 && o.goalSetAt != null && old(o.goalSetAt) ? ` (set at turn ${lifeTurn(o.goalSetAt)})` : goalAge(o.goalSetAt, now, clock)}: ${o.goal}`);
   L.push(homeLine(w, pos, isEve));
+  // the client's second arrow, set by the latest monument call (a Bell Tower rung, the rocket launch site found)
+  if (PARITY && w.monument) L.push(`Arrow labelled "${w.monument.label}": points to (${w.monument.x}, ${w.monument.y}), ${direction(pos, [w.monument.x, w.monument.y])}.`);
   if (w.homesick) L.push(HOMESICK_LINE);
 
   // --- body state
-  if (age < 3) L.push(`You are a baby: you can't feed yourself or walk far, and can barely talk. A woman must carry you.`);
+  if (age < 3) L.push(o.obsTrims ? "You are a baby. You can't feed yourself or walk far." : `You are a baby: you can't feed yourself or walk far, and can barely talk. A woman must carry you.`);
   const carrier = w.carrierOf(me);
   L.push(`Age ${ageText(age, 1)} of at most 60. At (${pos[0]}, ${pos[1]})${carrier ? `, carried by ${pv.ref(carrier.id)}` : ""}, ${here ? BIOMES[here.biome] ?? `biome ${here.biome}` : "unknown biome"}${here && here.floor ? `, on ${gd.name(here.floor)}` : ""}.`);
-  L.push(foodLine(w, clock, pv));
+  L.push(foodLine(w, clock, pv, o.obsTrims, !!o.resultHints));
+  // the client's yum slips: "+N" bonus food beside the food bar, and the "Nx" chain slip
+  const yum = [w.yumBonus > 0 ? `Bonus food stored: +${w.yumBonus}.` : "", w.yumMultiplier > 0 ? `Yum chain: ${w.yumMultiplier}x.` : ""].filter(Boolean).join(" ");
+  if (yum && PARITY) L.push(yum);
   L.push(`Heat ${w.heat.toFixed(2)} (0.5 ideal; ${w.heat < 0.35 ? "too cold" : w.heat > 0.65 ? "too hot" : "ok"}).`);
   const worn = me.clothing.map((c, i) => (c.id ? `${["hat", "tunic", "front shoe", "back shoe", "bottom", "backpack"][i]}: ${gd.describeStack(c)}` : null)).filter(Boolean);
   const cond = conditionLine(w, gd, me, clock);
   if (cond) L.push(cond);
   const heldTimer = me.held.id > 0 && w.heldSince && !gd.condition(me.held.id) ? decayTimer(gd, me.held.id, w.heldSince, now, clock) : null;
-  L.push(`Holding: ${heldText(w, gd, me, pv)}${heldTimer ? ` (${heldTimer})` : ""}. Wearing: ${worn.length ? worn.join(", ") : "nothing"}.`);
+  // the client's YUM / MEH slip for food in hand
+  const yumMark = PARITY && me.held.id > 0 && gd.isFood(me.held.id) ? (w.heldYum ? " (YUM)" : " (MEH)") : "";
+  L.push(`Holding: ${heldText(w, gd, me, pv)}${yumMark}${me.held.id > 0 ? writingMark(gd, me.held.id) : ""}${heldTimer ? ` (${heldTimer})` : ""}. Wearing: ${worn.length ? worn.join(", ") : "nothing"}.`);
   // your own baby in your arms without a name: ask for it (the user's rule: mothers name their babies)
   // your own nameless baby in your arms or within 3 tiles: ask for the name (naming works held or nearby)
   const unnamedOwn = [...w.players.values()].find((b) => b.id !== me.id && !b.name && !w.names.get(b.id) && b.ancestors[0] === me.id && (me.held.id === -b.id || dist(w.posOf(me, now), w.posOf(b, now)) <= 3));
-  if (unnamedOwn) L.push(`Your baby #${unnamedOwn.id} has no name yet: name her or him now by saying "YOU ARE <FIRST NAME>".`);
+  if (unnamedOwn) L.push(`Your baby ${o.personNames ? `(${pv.ref(unnamedOwn.id)}) ` : `#${unnamedOwn.id} `}has no name yet: name her or him now by saying "YOU ARE <FIRST NAME>".`);
   // the official client's speech box stops accepting letters at this length (getSayLimit)
-  if (age < 20) L.push(`Speech: at your age you can say at most ${sayLimit(age)} letters.`);
+  if (age < 20 && !fullSpeechAt(age)) L.push(`Speech: at your age you can say at most ${sayLimit(age)} ${o.obsTrims ? "characters" : "letters"}.`);
   if (w.craving) L.push(`Craving: ${gd.name(w.craving)} (bonus food if eaten).`);
   const under = w.objAt(pos[0], pos[1]);
-  if (under.id) L.push(`Under you: ${thingName(w, gd, pv, pos[0], pos[1])}.`);
+  if (under.id) L.push(`Under you: ${thingName(w, gd, pv, pos[0], pos[1])}${writingMark(gd, under.id)}.`);
 
   // --- resources: water, warmth, food
-  L.push(...resourceLines(w, gd, pos, o.foodSources ?? [], now, clock));
+  L.push(...resourceLines(w, gd, pos, o.foodSources ?? [], now, clock, o.obsTrims, !!o.resultHints));
   const danger = dangerLine(w, gd, pos);
   if (danger) L.push(danger);
 
   // --- people
-  const people = [...w.players.values()].filter((p) => p.id !== me.id && dist(pos, w.posOf(p, now)) <= VIEW_RADIUS + 4);
-  people.sort((a, b) => dist(pos, w.posOf(a, now)) - dist(pos, w.posOf(b, now)));
+  const people = peopleNear(w, now);
   L.push(``);
-  L.push(`== PEOPLE ==`);
+  L.push(o.obsTrims ? "== PEOPLE NEAR YOU ==" : "== PEOPLE ==");
   if (!people.length) L.push(`Nobody in sight.`);
-  for (const p of people.slice(0, 10)) {
-    const rel = relation(w, p);
-    const held = p.held.id && !gd.condition(p.held.id) ? `, holding ${heldText(w, gd, p, pv)}` : "";
+  for (const p of people.slice(0, MAX_PEOPLE)) {
+    let rel = relation(w, p);
+    // the client's hover on someone of another family: "AT WAR" / "AT PEACE" (WR)
+    const war = PARITY && rel === "other family" ? w.warWith(p.eveId) : null;
+    if (war) rel = `${rel}, at ${war}`;
+    else if (o.obsTrims && rel === "other family") rel = null;
+    // RESULT_HINTS: a person carrying a baby who can't nurse it (a man, a girl under 14, a woman over 40) says so
+    const cantNurse = o.resultHints && p.held.id < 0 && !(p.female && w.currentAge(p) >= FERTILE_MIN && w.currentAge(p) <= FERTILE_MAX) ? " (can't nurse it: only a woman aged 14 to 40 can)" : "";
+    const held = p.held.id && !gd.condition(p.held.id) ? `, holding ${heldText(w, gd, p, pv)}${cantNurse}` : "";
     const by = w.carrierOf(p);
     const pp = w.posOf(p, now);
-    L.push(`- ${pv.label(p, true, true)}${rel ? ` [${rel}]` : ""} at (${pp[0]}, ${pp[1]}), ${dist(pos, pp)} away${held}${by ? `, carried by ${pv.ref(by.id)}` : w.isWalking(p, now) ? `, walking to (${p.x}, ${p.y})` : ""}${othersCondition(gd, p)}`);
+    // clothing is on their body for anyone to see
+    const wears = p.clothing.filter((c) => c.id > 0).map((c) => gd.name(c.id));
+    const wearing = PARITY && wears.length ? `, wearing ${wears.join(", ")}` : "";
+    const thinking = o.thinking?.(p.id) ? `, ${THINKING_MARK}` : "";
+    const distance = o.obsTrims ? "" : `, ${dist(pos, pp)} away`;
+    L.push(`- ${pv.label(p, true, true)}${rel ? ` [${rel}]` : ""} at (${pp[0]}, ${pp[1]})${distance}${held}${wearing}${by ? `, carried by ${pv.ref(by.id)}` : w.isWalking(p, now) ? `, walking to (${p.x}, ${p.y})` : ""}${othersCondition(gd, p)}${thinking}`);
   }
-  if (people.length > 10) L.push(`- ...and ${people.length - 10} more`);
-  const myBabies = [...w.players.values()].filter((p) => p.ancestors[0] === me.id && w.currentAge(p) < 3);
-  if (myBabies.length && me.female) {
+  if (people.length > MAX_PEOPLE) L.push(`- ...and ${people.length - MAX_PEOPLE} more`);
+  const myBabies = babiesShown(w);
+  if (myBabies.length) {
+    if (o.resultHints) trackBabyCare(w);
     const parts = myBabies.map((b) => {
       const c = w.carrierOf(b);
-      return `#${b.id} ${c ? (c.id === me.id ? "in your arms" : `held by ${pv.ref(c.id)}`) : `on the ground at (${w.posOf(b)[0]}, ${w.posOf(b)[1]})`}`;
+      // RESULT_HINTS: the baby's food as far as we know it (agent/babycare.ts): in our arms it doesn't drain; on the
+      // ground, time until hungry after our last pick-up, or hungry; and how a hungry baby says so
+      let state = "";
+      if (o.resultHints && c && c.id === me.id && nurses(w, me)) state = " (its food doesn't drain while you hold it)";
+      else if (o.resultHints && !nurses(w, c) && nurses(w, me)) {
+        const left = fedSecondsLeft(w, b.id);
+        if (left == null) state = ` (it cries "F" when hungry)`;
+        else state = left > 0 ? ` (may get hungry in ${turnsTextWall(left, clock)} and cry "F")` : " (hungry now: pick it up to feed it)";
+      }
+      return `${o.personNames ? pv.ref(b.id) : `#${b.id}`} ${c ? (c.id === me.id ? "in your arms" : `held by ${pv.ref(c.id)}`) : `on the ground at (${w.posOf(b)[0]}, ${w.posOf(b)[1]})`}${state}`;
     });
-    L.push(`Your babies: ${parts.join("; ")}. Unheld, a newborn dies within ~${turnsText(newbornWindowSeconds(o.foodBonusS ?? DEFAULT_FOOD_BONUS_S), clock).replace("about ", "")}; held by a woman aged 14-40, a baby is nursed and its food doesn't drain.`);
+    L.push(`Your babies: ${parts.join("; ")}.`);
   }
   // our children out of range: where we last saw them (World.children)
   const gone = [...w.children.values()].filter((c) => !w.players.has(c.id)).sort((a, b) => b.t - a.t);
@@ -279,7 +366,8 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
     const parts = gone.slice(0, 6).map((c) => {
       const a = w.childAge(c);
       const sex = c.female == null ? "child" : a < 3 ? (c.female ? "baby girl" : "baby boy") : c.female ? "girl" : "boy";
-      return `#${c.id}${c.name ? ` ${c.name}` : ""} (${sex}, ${ageText(a)}) last seen at (${c.x},${c.y}), ${dist(pos, [c.x, c.y])} tiles away, ${turnsAgo(c.t, now, clock)}`;
+      const f = o.personNames && !c.name ? o.flowerOf?.(c.id) : null;
+      return `${o.personNames ? (c.name ?? "no name") : `#${c.id}${c.name ? ` ${c.name}` : ""}`} (${sex}, ${ageText(a)}${f ? `, ${f}` : ""}) last seen at (${c.x},${c.y}), ${dist(pos, [c.x, c.y])} tiles away, ${turnsAgo(c.t, now, clock)}`;
     });
     L.push(`Your children out of sight: ${parts.join("; ")}${gone.length > 6 ? `; and ${gone.length - 6} more` : ""}.`);
   }
@@ -288,44 +376,38 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   const seen = w.seen.filter((e) => now - e.t < (SEEN_TURNS + 0.5) * clock.cycleMs).slice(-SEEN_SHOWN);
   if (seen.length) {
     L.push(``);
-    L.push(`== WHAT YOU SAW NEARBY ==`);
+    L.push(o.obsTrims ? "== SEEN RECENTLY ==" : "== WHAT YOU SAW NEARBY ==");
     for (const e of seen) L.push(`- ${turnsAgo(e.t, now, clock)}: ${seenText(w, gd, e, pv)}`);
   }
 
   // --- speech
   const heard = w.heard.filter((h) => now - h.t < shownMs(HEARD_SHOWN_MS, clock)).slice(-10);
   L.push(``);
-  L.push(`== HEARD ==`);
+  L.push(o.obsTrims ? "== HEARD RECENTLY ==" : "== HEARD ==");
   if (!heard.length) L.push(`Nothing.`);
   for (const h of heard) {
     if (h.notice) {
       L.push(`- ${turnsAgo(h.t, now, clock)}, notice from the game: "${h.text}"`);
       continue;
     }
-    const who = h.speakerId == null ? `written words at (${h.x}, ${h.y})` : h.speakerId === me.id ? "you" : (() => {
+    const who = h.speakerId == null ? locationSpeaker(w, gd, h.x, h.y) : h.speakerId === me.id ? "you" : (() => {
       const p = w.players.get(h.speakerId!);
-      const other = p && relation(w, p) === "other family" && speechLooksScrambled(w, h.speakerId!, h.spoken ?? h.text, o.speechScrambled) ? " [other family: their language differs from yours]" : "";
+      const other = p && relation(w, p) === "other family" && speechLooksScrambled(w, h.speakerId!, h.spoken ?? h.text, o.speechScrambled)
+        ? (o.obsTrims ? " [their language differs from yours]" : " [other family: their language differs from yours]") : "";
       return p ? `${pv.label(p)}${other}` : pv.ref(h.speakerId!);
     })();
-    L.push(`- ${turnsAgo(h.t, now, clock)}, ${who}: "${pv.tags(h.text)}"`);
+    if (h.read) {
+      // read aloud from a written thing (the server makes the reader say it); a map we read also marks a place
+      L.push(`- ${turnsAgo(h.t, now, clock)}, ${who} read aloud${h.readFrom ? ` from the ${h.readFrom}` : ""}: ${pv.quotedSpeech(h)}${h.map ? mapMarkText(w, pos, h.map) : ""}`);
+      continue;
+    }
+    L.push(`- ${turnsAgo(h.t, now, clock)}, ${who}: ${pv.quotedSpeech(h)}`);
   }
 
   // --- things
   L.push(``);
-  L.push(`== THINGS (within ${VIEW_RADIUS}, nearest first) ==`);
-  const groups = new Map<string, { d: number; pos: [number, number][] }>();
-  for (let dy = -VIEW_RADIUS; dy <= VIEW_RADIUS; dy++)
-    for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
-      const c = w.cell(pos[0] + dx, pos[1] + dy);
-      if (!c || !c.obj.id) continue;
-      const name = thingName(w, gd, pv, pos[0] + dx, pos[1] + dy);
-      const d = Math.max(Math.abs(dx), Math.abs(dy));
-      const g = groups.get(name) ?? { d, pos: [] };
-      g.d = Math.min(g.d, d);
-      g.pos.push([pos[0] + dx, pos[1] + dy]);
-      groups.set(name, g);
-    }
-  const sorted = [...groups].sort((a, b) => a[1].d - b[1].d);
+  L.push(o.obsTrims ? "== THINGS NEAR YOU ==" : `== THINGS (within ${VIEW_RADIUS}, nearest first) ==`);
+  const sorted = groupThings(w, gd, pv, pos, VIEW_RADIUS);
   for (const [name, g] of sorted.slice(0, MAX_KINDS)) {
     g.pos.sort((a, b) => dist(pos, a) - dist(pos, b));
     const shown = g.pos.slice(0, 2).map((p) => `(${p[0]}, ${p[1]})`).join(" ");
@@ -333,9 +415,12 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
     L.push(`- ${name}${g.pos.length > 1 ? ` x${g.pos.length}` : ""}: ${shown}${timer ? ` (${g.pos.length > 1 ? "nearest " : ""}${timer})` : ""}`);
   }
   if (sorted.length > MAX_KINDS) L.push(`- ...and ${sorted.length - MAX_KINDS} more kinds`);
+  if (PARITY) L.push(...groundLines(w, gd, pos));
 
-  if (o.recipeHints) {
-    const hints = recipeHints(w, gd, sorted.map(([, g]) => g.pos[0]), now, clock);
+  if (o.recipeHints && o.youCould !== false) {
+    // every kind within HINT_RADIUS (listed or not), nearest of each, in listing order
+    const forHints = HINT_RADIUS === VIEW_RADIUS ? sorted : groupThings(w, gd, pv, pos, HINT_RADIUS);
+    const hints = recipeHints(w, gd, forHints.map(([, g]) => g.pos[0]), now, clock);
     if (hints.length) {
       L.push(``);
       L.push(`== YOU COULD (with what you hold) ==`);
@@ -352,12 +437,29 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   if (o.history.length || o.lastThought || o.recentThoughts?.length) {
     L.push(``);
     L.push(`== YOUR LAST ACTIONS ==`);
-    L.push(shortTermNote(o.yearLinesShown ?? 0));
+    const shown = o.actionsShown ?? HISTORY_SHOWN;
+    L.push(shortTermNote(o.yearLinesShown ?? 0, shown, v2, o.thoughtsShown ?? THOUGHTS_SHOWN, !!o.yearBlocks));
     if (o.recentThoughts?.length) {
       L.push(`Your recent thoughts:`);
       for (const th of o.recentThoughts) L.push(`- ${turnsAgo(th.t, now, clock)}: "${th.text}"`);
     } else if (o.lastThought) L.push(`Your previous thought: "${o.lastThought}"`);
-    for (const h of o.history.slice(-HISTORY_SHOWN)) L.push(`- ${turnsAgo(h.t, now, clock)}: ${h.action} -> ${h.result}`);
+    // v2: the window starts at a multiple of ACTION_CHUNK entries, so it drops old entries ten at a time (shown..shown+9)
+    const last = o.history.length ? o.history[o.history.length - 1].n : undefined;
+    const hist = v2 && last != null ? o.history.filter((h) => h.n != null && h.n >= Math.floor((last - shown + 1) / ACTION_CHUNK) * ACTION_CHUNK) : o.history.slice(-shown);
+    for (const h of hist) {
+      // The active goal already appears in YOU. Preserve old goals, failed attempts and all quoted speech.
+      let { action, result } = h;
+      if (o.obsTrims && o.goal) {
+        if (action === `goal "${o.goal}"` && (result === "goal set" || result === "already your goal")) action = "goal";
+        if (action === "think") result = result.replace(`goal set: "${o.goal}"`, "goal set");
+      }
+      // Point to the current numbered memory only while that exact text is still visible below.
+      if (o.obsTrims && o.kept?.length && action.startsWith('remember "')) {
+        const i = o.kept.findIndex((note) => action === `remember "${note.text}"`);
+        if (i >= 0) action = `remember (see memory ${i + 1})`;
+      }
+      L.push(`- ${stamp(h.t)}: ${action} -> ${result}`);
+    }
   }
 
   if (o.pastLifeNotes.length) {
@@ -373,7 +475,7 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
   if (o.kept?.length) {
     L.push(``);
     L.push(`== THINGS YOU CHOSE TO REMEMBER ==`);
-    L.push(...keptLines(o.kept, now, clock));
+    L.push(...keptLines(o.kept, now, clock, v2 ? stamp : undefined));
   }
   const years = o.yearLinesShown ? (o.years ?? []).slice(-o.yearLinesShown) : [];
   if (years.length) {
@@ -381,13 +483,14 @@ export function buildObservation(w: World, gd: GameData, o: ObservationOptions):
     L.push(`== YOUR PAST YEARS ==`);
     for (const y of years) L.push(`- ${yearLabel(y)}: ${y.text}`);
   }
-  return L.join("\n");
+  return v2 ? layoutV2(L.join("\n"), lifeTurn(now)) : L.join("\n");
 }
 
 /** How much of the past the observation shows (under YOUR LAST ACTIONS); yearLines = MEMORY_YEAR_LINES when year lines are on, else 0. */
-export function shortTermNote(yearLines: number): string {
-  const years = yearLines > 0 ? ` A one-line summary of each past year of this life is kept; the last ${yearLines === 1 ? "one is" : `${yearLines} are`} shown under YOUR PAST YEARS.` : "";
-  return `(You see your last ${HISTORY_SHOWN} actions and last ${THOUGHTS_SHOWN} thoughts; older ones fade unless you chose to remember them.${years})`;
+export function shortTermNote(yearLines: number, shown = HISTORY_SHOWN, v2 = false, thoughts = THOUGHTS_SHOWN, blocks = false): string {
+  const years = yearLines <= 0 ? "" : blocks ? " Your earlier years are summed up under YOUR PAST YEARS." : ` A one-line summary of each past year of this life is kept; the last ${yearLines === 1 ? "one is" : `${yearLines} are`} shown under YOUR PAST YEARS.`;
+  // v2: the window drops old actions ten at a time, so it shows between `shown` and `shown + 9`
+  return `(You see your last ${v2 ? `${shown} or more` : shown} actions${thoughts > 0 ? ` and last ${thoughts} thoughts` : ""}; older ones fade unless you chose to remember them.${years})`;
 }
 
 /** One WHAT YOU SAW NEARBY line: {0}, {1}... become the people as labelled elsewhere ("you" for ourselves). */
@@ -397,12 +500,15 @@ export function seenText(w: World, gd: GameData, e: SeenEvent, pv: PeopleView = 
     if (!p) return "someone";
     if (p.id === w.selfId) return "you";
     if (!("age" in p)) return pv.ref(p.id);
+    // the dead on their grave: named as graves name them (GRAVE_NAMES)
+    if ((p as Player).onGrave && PARITY && pv.graveNames === "shown") return new PeopleView(w, gd, null, pv.flowerOf).label(p as Player);
     const lin = w.players.get(p.id) ?? w.lineage.get(p.id);
     const q: Player = { ...p, name: w.names.get(p.id) ?? p.name, ancestors: lin?.ancestors ?? p.ancestors, eveId: lin?.eveId ?? p.eveId };
     const rel = relation(w, q);
+    const show = rel && !(pv.hideOtherFamily && rel === "other family");
     // someone in view: as they look now (a stranger's description is unique among those in view)
     const live = w.players.get(p.id);
-    return `${pv.label(live && !pv.known(p.id) ? live : q)}${rel ? ` [${rel}]` : ""}`;
+    return `${pv.label(live && !pv.known(p.id) ? live : q)}${show ? ` [${rel}]` : ""}`;
   });
   const times = e.times && e.times > 1 ? ` (${e.times} times)` : "";
   const more = e.more ? ` (and ${e.more} more change${e.more === 1 ? "" : "s"} by them)` : "";
@@ -416,12 +522,134 @@ export function seenText(w: World, gd: GameData, e: SeenEvent, pv: PeopleView = 
  */
 export function thingName(w: World, gd: GameData, pv: PeopleView, x: number, y: number): string {
   const obj = w.objAt(x, y);
-  const s = gd.describeStack(obj);
+  const s = gd.describeStack(obj) + ownerLabel(w, gd, pv, x, y, obj.id);
   const e = gd.isFreshGrave(obj.id) ? w.graveBook.at(x, y) : undefined;
-  if (!e) return s;
+  if (!e) {
+    const g = PARITY && gd.isGrave(obj.id) ? w.oldGraves.get(`${x},${y}`) : undefined;
+    if (!g) return s;
+    const name = gd.name(obj.id);
+    const shown = pv.graveNames === "shown" ? g.name : pv.visibleName(g.id, g.name, g);
+    const who = oldGraveLabel(w, shown === g.name ? g : { ...g, name: shown }, pv.graveNames === "shown" || pv.known(g.id));
+    return s.startsWith(name) ? `${name} of ${who}${s.slice(name.length)}` : `${s} of ${who}`;
+  }
   const name = gd.name(obj.id);
-  const who = pv.deadLabel(e.person, relationTo(w, e.person.id, e.person.ancestors, e.person.eveId));
+  // GRAVE_NAMES=shown (config.ts): the dead person's name, as the client's hover shows it; as-heard (and OBS_LEGACY): the name rules
+  const dv = PARITY && pv.graveNames === "shown" ? new PeopleView(w, gd, null, pv.flowerOf, pv.hideOtherFamily) : pv;
+  const who = dv.deadLabel(e.person, relationTo(w, e.person.id, e.person.ancestors, e.person.eveId));
   return s.startsWith(name) ? `${name} of ${who}${s.slice(name.length)}` : `${s} of ${who}`;
+}
+
+/**
+ * " (a map: it marks (3, -4), 12 tiles NE; made 2 years ago)": the client's arrow and its
+ * "N METERS AWAY - MADE N YEARS AGO" (LivingLifePage.cpp, *map in our own speech).
+ * Years rounded down, none under 1. The server stamps maps with Time::timeSec(), which
+ * time-scale.patch makes game seconds, so the age is game seconds: 60 per year at any TIME_SCALE.
+ */
+export function mapMarkText(_w: World, pos: [number, number], m: MapMark): string {
+  const years = m.ageS != null ? Math.floor(m.ageS / STOCK_SECONDS_PER_YEAR) : 0;
+  return ` (a map: it marks (${m.x}, ${m.y}), ${direction(pos, [m.x, m.y])}${years > 0 ? `; made ${years} year${years === 1 ? "" : "s"} ago` : ""})`;
+}
+
+/** Speech that comes out at a place (LS: a radio's speaker relaying speech from elsewhere): what is there, and where */
+export function locationSpeaker(w: World, gd: GameData, x: number, y: number): string {
+  if (!PARITY) return `written words at (${x}, ${y})`;
+  const id = w.objAt(x, y).id;
+  return `speech from ${id > 0 ? `the ${gd.name(id)}` : "a spot"} at (${x}, ${y})`;
+}
+
+/** " (can be written on)" / " (has writing)" from the game data's &writable / &written tags; "" otherwise */
+export function writingMark(gd: GameData, id: number): string {
+  if (!PARITY) return "";
+  const o = id > 0 ? gd.get(id) : undefined;
+  return o?.writable ? " (can be written on)" : o?.written ? " (has writing)" : "";
+}
+
+/**
+ * Who lies in a grave, as the client's hover label says it (LivingLifePage.cpp GRAVE_OLD):
+ * "LIRA STONE - your mother - died 3 years ago"; without a name "your mother", "no relation",
+ * "nameless person" or "forgotten person" (nobody known); no years under 1 or when unknown.
+ * The name is shown as the server gives it, also for strangers, unless GRAVE_NAMES=as-heard (showName false).
+ */
+export function oldGraveLabel(w: World, g: OldGrave & { t: number }, showName = true): string {
+  const rel = relationTo(w, g.id, g.ancestors, g.eveId);
+  if (!showName) g = { ...g, name: null };
+  const des = rel ?? (g.name || (!showName && g.id) ? "no relation" : g.id === 0 ? "forgotten person" : "nameless person");
+  const rate = w.self?.ageRate ?? 0;
+  const years = g.yearsDead < 0 ? 0 : Math.round(g.yearsDead + (rate > 0 ? (w.now() - g.t) / 1000 / rate : 0));
+  return `${g.name ? `${g.name} - ` : ""}${des}${years > 0 ? ` - died ${years} year${years === 1 ? "" : "s"} ago` : ""}`;
+}
+
+/**
+ * The ground in view, as the screen shows it: other biomes (nearest tile of each) and floors
+ * (roads, wooden and stone floors; grouped like THINGS, also under things). Nothing when the
+ * view is all one biome with no floors.
+ */
+export function groundLines(w: World, gd: GameData, pos: [number, number]): string[] {
+  const here = w.cell(pos[0], pos[1])?.biome;
+  const biomes = new Map<number, { d: number; e: number; p: [number, number] }>();
+  const floors = new Map<string, { d: number; pos: [number, number][] }>();
+  for (let dy = -VIEW_RADIUS; dy <= VIEW_RADIUS; dy++)
+    for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
+      const c = w.cell(pos[0] + dx, pos[1] + dy);
+      if (!c) continue;
+      const d = Math.max(Math.abs(dx), Math.abs(dy));
+      const p: [number, number] = [pos[0] + dx, pos[1] + dy];
+      if (c.biome >= 0 && c.biome !== here) {
+        const b = biomes.get(c.biome);
+        const e = dx * dx + dy * dy; // ties: the straighter way
+        if (!b || d < b.d || (d === b.d && e < b.e)) biomes.set(c.biome, { d, e, p });
+      }
+      if (c.floor > 0) {
+        const n = gd.name(c.floor);
+        const f = floors.get(n) ?? { d, pos: [] };
+        f.d = Math.min(f.d, d);
+        f.pos.push(p);
+        floors.set(n, f);
+      }
+    }
+  const out: string[] = [];
+  if (biomes.size)
+    out.push(`Ground in view: ${[...biomes].sort((a, b) => a[1].d - b[1].d).map(([b, v]) => `${BIOMES[b] ?? `biome ${b}`} nearest at (${v.p[0]}, ${v.p[1]}), ${direction(pos, v.p)}`).join("; ")}.`);
+  if (floors.size)
+    out.push(`Floors in view: ${[...floors].sort((a, b) => a[1].d - b[1].d).map(([n, f]) => {
+      f.pos.sort((a, b) => dist(pos, a) - dist(pos, b));
+      return `${n}${f.pos.length > 1 ? ` x${f.pos.length}` : ""} ${f.pos.slice(0, 2).map((p) => `(${p[0]}, ${p[1]})`).join(" ")}`;
+    }).join("; ")}.`);
+  return out;
+}
+
+/** Things within `radius` grouped by how they are named (with writing marks), nearest kind first; positions in scan order. */
+function groupThings(w: World, gd: GameData, pv: PeopleView, pos: [number, number], radius: number): [string, { d: number; pos: [number, number][] }][] {
+  const groups = new Map<string, { d: number; pos: [number, number][] }>();
+  for (let dy = -radius; dy <= radius; dy++)
+    for (let dx = -radius; dx <= radius; dx++) {
+      const c = w.cell(pos[0] + dx, pos[1] + dy);
+      if (!c || !c.obj.id) continue;
+      const name = thingName(w, gd, pv, pos[0] + dx, pos[1] + dy) + writingMark(gd, c.obj.id);
+      const d = Math.max(Math.abs(dx), Math.abs(dy));
+      const g = groups.get(name) ?? { d, pos: [] };
+      g.d = Math.min(g.d, d);
+      g.pos.push([pos[0] + dx, pos[1] + dy]);
+      groups.set(name, g);
+    }
+  return [...groups].sort((a, b) => a[1].d - b[1].d);
+}
+
+/**
+ * " (owned by you)" / " (owned by <person>)" on an owned thing, as the client's hover says it
+ * ("... OWNED BY <name|YOU>", LivingLifePage.cpp): us if we are an owner, else the nearest owner in
+ * view, named by this character's name rules (a stranger described, as everywhere else), else
+ * "an unknown person". Nothing until the server has answered OWNER x y, or with no owner.
+ */
+export function ownerLabel(w: World, gd: GameData, pv: PeopleView, x: number, y: number, id: number): string {
+  if (!PARITY || !gd.isOwnable(id)) return "";
+  const owners = w.owners.get(`${x},${y}`);
+  if (!owners?.length) return "";
+  if (w.selfId != null && owners.includes(w.selfId)) return " (owned by you)";
+  const me = w.self;
+  const seen = owners.map((o) => w.players.get(o)).filter((p): p is Player => !!p && !!me);
+  seen.sort((a, b) => dist(w.posOf(me!), w.posOf(a)) - dist(w.posOf(me!), w.posOf(b)));
+  return ` (owned by ${seen.length ? pv.ref(seen[0].id) : "an unknown person"})`;
 }
 
 /** The notes as shown: heading lines ("What worked:") as they are, facts as "- fact". */
@@ -442,12 +670,12 @@ function goalAge(setAt: number | null | undefined, now: number, clock: TurnClock
  */
 function homeLine(w: World, pos: [number, number], isEve: boolean): string {
   if (w.home) return `Home (your family's Home Marker): (${w.home.x}, ${w.home.y}), ${direction(pos, [w.home.x, w.home.y])}.`;
-  if (w.birthPos) return `No Home Marker known. You ${isEve ? "appeared" : "were born"} at (${w.birthPos[0]}, ${w.birthPos[1]}), ${direction(pos, w.birthPos)}.`;
+  if (w.birthPos) return `No Home Marker known. You ${isEve ? OBS_LEGACY ? "appeared" : "originally appeared" : "were born"} at (${w.birthPos[0]}, ${w.birthPos[1]}), ${direction(pos, w.birthPos)}.`;
   return `No Home Marker known.`;
 }
 
 /** Nearest water and heat, and how much hand-pickable food is left nearby. */
-function resourceLines(w: World, gd: GameData, pos: [number, number], food: FoodSource[], now: number, clock: TurnClock): string[] {
+function resourceLines(w: World, gd: GameData, pos: [number, number], food: FoodSource[], now: number, clock: TurnClock, concise = false, nextStep = false): string[] {
   let water: { id: number; p: [number, number]; d: number } | null = null;
   let heat: { id: number; p: [number, number]; d: number } | null = null;
   for (let dy = -RESOURCE_RADIUS; dy <= RESOURCE_RADIUS; dy++)
@@ -464,8 +692,14 @@ function resourceLines(w: World, gd: GameData, pos: [number, number], food: Food
   const heatTimer = heat ? cellTimer(w, gd, heat.p, now, clock) : null;
   // a fire is shown when there is one (a human sees it); "no fire" every turn read like a to-do item
   out.push(`Water: ${water ? at(water) : `none within ${RESOURCE_RADIUS} tiles`}.${heat ? ` Fire/heat: ${at(heat)}${heatTimer ? ` (${heatTimer})` : ""}.` : ""}`);
-  if (!food.length) out.push(`Food by hand: none within ${RESOURCE_RADIUS} tiles.`);
+  // RESULT_HINTS: say what to do next (food seen farther off earlier, or new ground)
+  if (!food.length) out.push(`Food by hand: none within ${RESOURCE_RADIUS} tiles.${nextStep ? ` ${noFoodNextStep(w, gd, pos, RESOURCE_RADIUS)}` : ""}`);
   else {
+    const near = food.slice(0, 3).map((f) => `${gd.name(f.id)} (${f.x}, ${f.y}) ${f.d} away`);
+    if (concise) {
+      out.push(`Nearest food by hand: ${near.join("; ")}.`);
+      return out;
+    }
     const totals = new Map<number, { n: number; src: number }>();
     for (const f of food) {
       const t = totals.get(f.gives) ?? { n: 0, src: 0 };
@@ -474,10 +708,17 @@ function resourceLines(w: World, gd: GameData, pos: [number, number], food: Food
       totals.set(f.gives, t);
     }
     const sum = [...totals].sort((a, b) => b[1].n - a[1].n).slice(0, 4).map(([id, t]) => `${t.n} ${gd.name(id)}${t.src > 1 ? ` (${t.src} spots)` : ""}`);
-    const near = food.slice(0, 3).map((f) => `${gd.name(f.id)} (${f.x}, ${f.y}) ${f.d} away`);
     out.push(`Food by hand within ${RESOURCE_RADIUS}: ${sum.join(", ")}. Nearest: ${near.join("; ")}.`);
   }
   return out;
+}
+
+// Use the same set of visible countdowns for observations and remembered places.
+export function timedDecay(gd: GameData, id: number) {
+  const t = id > 0 ? gd.transition(-1, id) : undefined;
+  if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S * gd.timerScale(id)) || t.move !== 0) return null;
+  if (t.newTarget > 0 && gd.name(t.newTarget) === gd.name(id)) return null;
+  return t;
 }
 
 /**
@@ -490,12 +731,34 @@ function resourceLines(w: World, gd: GameData, pos: [number, number], food: Food
  * when the object was already there when first seen (its true age unknown).
  * Moving animals and things that only cycle into themselves get no timer.
  */
-export function decayTimer(gd: GameData, id: number, since: Since, now: number, clock: TurnClock): string | null {
-  const t = id > 0 ? gd.transition(-1, id) : undefined;
-  if (!t || !(t.autoDecaySeconds > 0 && t.autoDecaySeconds <= TIMER_MAX_S) || t.move !== 0) return null;
-  if (t.newTarget > 0 && gd.name(t.newTarget) === gd.name(id)) return null;
-  const left = Math.max(0, t.autoDecaySeconds - Math.max(0, now - since.t) / 1000 / clock.timeScale);
-  const when = since.exact ? `in ${turnsText(left, clock)}` : `within ${turnsText(t.autoDecaySeconds, clock).replace("about ", "")}`;
+export function decayTimer(gd: GameData, id: number, since: Since, now: number, clock: TurnClock, details = false): string | null {
+  const t = timedDecay(gd, id);
+  if (!t) return null;
+  // A client can lose track of the age of a moved item. Once the estimate
+  // expires, a still-visible item is no longer evidence of an imminent change.
+  const leftMs = realMs(t.autoDecaySeconds, clock) - Math.max(0, now - since.t);
+  if (leftMs <= 0) return null;
+  if (details) {
+    // Scaled seconds can leave a floating point residue at exact turn boundaries.
+    const turns = Number((leftMs / clock.cycleMs).toFixed(9));
+    if (turns <= 0) return null;
+    const change = t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)}` : "gone";
+    if (!since.exact) {
+      const bound = Math.ceil(turns);
+      return `${change} within ${bound} ${bound === 1 ? "turn" : "turns"}, possibly sooner`;
+    }
+    if (turns < 1) {
+      const s = gameSecondsFor(leftMs, clock);
+      return `${change} in less than 1 turn (${s < 0.1 ? "<0.1" : "about " + s.toFixed(1)} game s)`;
+    }
+    if (turns === 1) return `${change} in 1 turn`;
+    if (gd.timerScale(id) === 2) {
+      const rounded = Math.round(turns * 10) / 10;
+      return `${change} in about ${rounded} ${rounded === 1 ? "turn" : "turns"}`;
+    }
+  }
+  if (leftMs <= clock.cycleMs) return t.newTarget > 0 ? `may become ${gd.name(t.newTarget)} soon` : "may disappear soon";
+  const when = since.exact ? `in ${turnsTextWall(leftMs / 1000, clock)}` : `within ${Math.ceil(leftMs / clock.cycleMs)} turns`;
   return t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)} ${when}` : `gone ${when}`;
 }
 
@@ -510,30 +773,31 @@ function cellTimer(w: World, gd: GameData, p: [number, number], now: number, clo
  */
 export function dangerLine(w: World, gd: GameData, pos: [number, number]): string | null {
   const found: { id: number; p: [number, number]; d: number }[] = [];
-  for (let dy = -VIEW_RADIUS; dy <= VIEW_RADIUS; dy++)
-    for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
+  for (let dy = -DANGER_RADIUS; dy <= DANGER_RADIUS; dy++)
+    for (let dx = -DANGER_RADIUS; dx <= DANGER_RADIUS; dx++) {
       const id = w.objAt(pos[0] + dx, pos[1] + dy).id;
       if (id > 0 && gd.dangerRadius(id) > 0) found.push({ id, p: [pos[0] + dx, pos[1] + dy], d: Math.max(Math.abs(dx), Math.abs(dy)) });
     }
   if (!found.length) return null;
   found.sort((a, b) => a.d - b.d);
   const list = found.slice(0, 4).map((f) => `${gd.name(f.id)} at (${f.p[0]}, ${f.p[1]}), ${direction(pos, f.p)}`);
-  return `DANGER: ${list.join("; ")}${found.length > 4 ? ` (and ${found.length - 4} more)` : ""} (they move up to 4 tiles at a jump; a bite wounds).`;
+  return `DANGER: ${list.join("; ")}${found.length > 4 ? ` (and ${found.length - 4} more)` : ""} ${OBS_LEGACY ? "(they move up to 4 tiles at a jump; a bite wounds)" : "(they usually jump up to 4 tiles, sometimes farther; a bite wounds)"}.`;
 }
 
 function heldText(w: World, gd: GameData, p: Player, pv: PeopleView): string {
   if (p.held.id < 0) {
     const b = w.players.get(-p.held.id);
-    if (!b) return pv.known(-p.held.id) ? `baby #${-p.held.id}` : "a baby";
-    return pv.known(b.id) ? `baby ${pv.label(b)}` : pv.label(b);
+    if (!b) return pv.known(-p.held.id) && !pv.noIds ? `baby #${-p.held.id}` : "a baby";
+    const l = pv.label(b);
+    return pv.known(b.id) && !(pv.noIds && /^an? /.test(l)) ? `baby ${l}` : l;
   }
   const c = gd.condition(p.held.id);
   if (c) return `nothing (hands taken by ${c.kind === "mark" ? "the" : "a"} ${c.kind === "mark" ? "" : `${c.kind}: `}${gd.name(p.held.id)})`;
   return gd.describeStack(p.held);
 }
 
-/** Server: deathStaggerTime (20 game s) from a wound to death unless healed. */
-const WOUND_DEATH_SECONDS = 20;
+/** Server: deathStaggerTime (config.ts DEATH_STAGGER_S, 60 game s stock) from a wound to death unless healed. */
+const WOUND_DEATH_SECONDS = DEATH_STAGGER_S;
 
 /**
  * Your own wound, sickness or dying state, as the client shows it on your
@@ -548,9 +812,10 @@ export function conditionLine(w: World, gd: GameData, me: Player, clock: TurnClo
   if (c?.kind === "wound") {
     const h = gd.healers(me.held.id);
     const heal = h.length ? ` heals you (only ${h.slice(0, 3).map(withArticle).join(" or ")} used on you treats ${withArticle(name)})` : " heals you";
-    const dying = me.dying ? ` You are bleeding: you die within ~${turnsText(WOUND_DEATH_SECONDS, clock).replace("about ", "")} unless someone${heal}.` : "";
+    const dying = me.dying ? ` You are bleeding: you die within ~${turnsText(WOUND_DEATH_SECONDS, clock).replace("about ", "")} unless someone${heal}; another wound halves the time left.` : "";
     return `You are WOUNDED: ${name}${from}. A wound fills your hands; it can't be dropped or eaten.${dying}`;
   }
+  if (me.dying && me.dyingSick) return "You are very SICK and may die of it.";
   if (me.dying) return `You are DYING unless someone heals you (within ~${turnsText(WOUND_DEATH_SECONDS, clock).replace("about ", "")}).`;
   return null;
 }
@@ -563,7 +828,39 @@ function othersCondition(gd: GameData, p: Player): string {
     return `, WOUNDED (${gd.name(p.held.id)}; hands taken${h.length ? `; treated only by ${h.slice(0, 3).map(withArticle).join(" or ")}` : ""})${p.dying ? ", bleeding" : ""}`;
   }
   if (c?.kind === "sickness") return `, SICK (${gd.name(p.held.id)}; hands taken)`;
-  return p.dying ? ", DYING" : "";
+  return p.dying ? (p.dyingSick ? ", SICK" : ", DYING") : "";
+}
+
+/** the PEOPLE list's people: everyone else within PEOPLE_RADIUS, nearest first (the list shows the first MAX_PEOPLE) */
+function peopleNear(w: World, now: number): Player[] {
+  const me = w.self;
+  if (!me) return [];
+  const pos = w.posOf(me, now);
+  const people = [...w.players.values()].filter((p) => p.id !== me.id && dist(pos, w.posOf(p, now)) <= PEOPLE_RADIUS);
+  return people.sort((a, b) => dist(pos, w.posOf(a, now)) - dist(pos, w.posOf(b, now)));
+}
+
+/** the "Your babies" line's babies (a mother's own under 3, wherever they are) */
+function babiesShown(w: World): Player[] {
+  const me = w.self;
+  if (!me || !me.female) return [];
+  return [...w.players.values()].filter((p) => p.ancestors[0] === me.id && w.currentAge(p) < 3);
+}
+
+/**
+ * Exactly the people an observation built at `now` shows: the PEOPLE list (within PEOPLE_RADIUS, the first MAX_PEOPLE),
+ * the speaker's own babies on the "Your babies" line, and a baby it holds. PERSON_NAMES actions resolve a name among
+ * these only (agent.ts targetPerson), nearest first.
+ */
+export function peopleShown(w: World, now = w.now()): Player[] {
+  const me = w.self;
+  if (!me) return [];
+  const out = new Map<number, Player>();
+  for (const p of peopleNear(w, now).slice(0, MAX_PEOPLE)) out.set(p.id, p);
+  for (const p of babiesShown(w)) out.set(p.id, p);
+  const held = me.held.id < 0 ? w.players.get(-me.held.id) : undefined;
+  if (held && held.id !== me.id) out.set(held.id, held);
+  return [...out.values()];
 }
 
 function dist(a: [number, number], b: [number, number]) {
@@ -571,7 +868,7 @@ function dist(a: [number, number], b: [number, number]) {
 }
 
 /** what a use does, from the hand's point of view: "get Ember Leaf, it becomes Long Straight Shaft" */
-function useResult(gd: GameData, t: { newActor: number; newTarget: number }, held: number, target: number): string {
+export function useResult(gd: GameData, t: { newActor: number; newTarget: number }, held: number, target: number): string {
   const results: string[] = [];
   if (t.newActor !== held) results.push(t.newActor ? `get ${gd.name(t.newActor)}` : held ? `uses up ${gd.name(held)}` : "");
   // "it becomes Maple Tree" (same name, branch gone) says nothing; skip it

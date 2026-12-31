@@ -1,11 +1,12 @@
 import { test } from "node:test";
+import { legacyGenome } from "./test-helpers.ts";
 import assert from "node:assert/strict";
 import { LifeBook, classifyAction, computeLineages, presumedEndAt, toDeath, toRecord, yearMsOf } from "./lives.ts";
 import { seededRng } from "./traits.ts";
 import { FakeEvents } from "./test-helpers.ts";
 
 const DIMS = ["a", "b"];
-const book = () => new LifeBook({ dims: DIMS, mutationSd: 0.15, traitSource: "mock", rng: seededRng(1) });
+const book = () => new LifeBook({ genome: legacyGenome(DIMS, 0.15, 1), traitSource: "mock" });
 const R = "run1";
 
 test("Eve, child of our agent, child of an unknown mother", () => {
@@ -231,7 +232,7 @@ test("age at death is capped at 60 (live data had 82 and 84 after a server stall
 
 test("time scale: each life keeps the k it was born under; presumedEnd and reconnect ages use it; old records = 1", () => {
   const f = new FakeEvents();
-  const slow = new LifeBook({ dims: DIMS, mutationSd: 0.15, traitSource: "mock", rng: seededRng(1), timeScale: 3 });
+  const slow = new LifeBook({ genome: legacyGenome(DIMS, 0.15, 1), traitSource: "mock", timeScale: 3 });
   slow.apply("slowRun", f.eve("a01", 10));
   const eve = slow.get("slowRun:10")!;
   assert.equal(eve.timeScale, 3);
@@ -243,7 +244,7 @@ test("time scale: each life keeps the k it was born under; presumedEnd and recon
   assert.equal(toRecord(eve).presumedEndAt, eve.bornAt + 46 * 180_000);
 
   // reconnect 10 wall minutes later at k=3: 14 + 3.33 years (k=1 would expect 24)
-  const b = new LifeBook({ dims: DIMS, mutationSd: 0.15, traitSource: "mock", rng: seededRng(1), timeScale: 3 });
+  const b = new LifeBook({ genome: legacyGenome(DIMS, 0.15, 1), traitSource: "mock", timeScale: 3 });
   b.apply(R, f.eve("a01", 20));
   f.wait(10 * 60_000);
   b.apply(R, f.ev("birth", "a01", 20, { playerId: 20, motherId: null, eve: true, generation: 1, age: 17.4 }));
@@ -265,7 +266,7 @@ test("time scale: each life keeps the k it was born under; presumedEnd and recon
 test("turn clock: a resumed body's age may lag wall time (never run ahead of it)", () => {
   for (const lags of [true, false]) {
     const f = new FakeEvents();
-    const b = new LifeBook({ dims: DIMS, mutationSd: 0.15, traitSource: "mock", rng: seededRng(1), gameClockLags: lags });
+    const b = new LifeBook({ genome: legacyGenome(DIMS, 0.15, 1), traitSource: "mock", gameClockLags: lags });
     b.apply(R, f.eve("a01", 10));
     b.apply(R, f.child("a02", 20, 10));
     // 20 wall minutes later (20 years by wall time), the baby is 3 by the game clock
@@ -325,6 +326,59 @@ test("flowers: distinct among living relatives, stable for life, a dead relative
     b.apply(R, f.death(`r${i}`, id));
   }
   assert.ok(reused, "a later baby can wear a dead relative's flower");
+});
+
+test("flowers: no two living people share one, across families, through births, deaths and a restart", () => {
+  const b = book();
+  const f = new FakeEvents();
+  const key = (l: { flower?: { shape: string; color: string } | null }) => `${l.flower!.shape}|${l.flower!.color}`;
+  const livingKeys = (bk: LifeBook) => [...bk.lives.values()].filter((l) => l.diedAt == null && l.lostAt == null).map(key);
+  // 6 founders (6 families), then births and deaths with 24 alive at a time, many generations
+  for (let i = 0; i < 6; i++) b.apply(R, f.eve(`e${i}`, 10 + i));
+  const alive: number[] = [10, 11, 12, 13, 14, 15];
+  let pid = 100;
+  for (let step = 0; step < 300; step++) {
+    if (alive.length >= 24) {
+      const dead = alive.splice(step % alive.length, 1)[0];
+      b.apply(R, f.death(`s${dead}`, dead));
+    }
+    const mother = alive[step % alive.length];
+    b.apply(R, f.child(`s${pid}`, pid, mother));
+    alive.push(pid++);
+    const keys = livingKeys(b);
+    assert.equal(new Set(keys).size, keys.length, `step ${step}: ${keys.length} living, all flowers distinct`);
+  }
+  assert.equal(livingKeys(b).length, 24);
+
+  // a restart: a fresh book loaded from the stored records keeps every flower and counts the restored lives
+  const b2 = book();
+  for (const l of b.lives.values()) b2.load(structuredClone(l));
+  b2.rebuildEpochs();
+  assert.equal(b2.assignMissingFlowers().length, 0);
+  for (const l of b.lives.values()) assert.deepEqual(b2.get(l.lifeId)!.flower, l.flower);
+  for (let i = 0; i < 30; i++) {
+    const dead = alive.splice(0, 1)[0];
+    b2.apply(R, f.death(`s${dead}`, dead));
+    b2.apply(R, f.child(`s${pid}`, pid, alive[i % alive.length]));
+    alive.push(pid++);
+    const keys = livingKeys(b2);
+    assert.equal(new Set(keys).size, keys.length, `after restart, birth ${i}`);
+  }
+});
+
+test("flowers: a lost life that may still be alive is avoided too", () => {
+  const b = book();
+  const f = new FakeEvents();
+  b.apply(R, f.eve("a01", 10));
+  b.apply(R, f.eve("a02", 20));
+  b.apply(R, f.eve("a02", 21)); // the slot moved on: run1:20 is lost, possibly still alive
+  assert.equal(toRecord(b.get("run1:20")!).status, "lost");
+  const lostKey = `${b.get("run1:20")!.flower!.shape}|${b.get("run1:20")!.flower!.color}`;
+  for (let i = 0; i < 40; i++) {
+    b.apply(R, f.eve(`x${i}`, 100 + i));
+    const g = b.get(`run1:${100 + i}`)!.flower!;
+    assert.notEqual(`${g.shape}|${g.color}`, lostKey);
+  }
 });
 
 test("assignMissingFlowers: old records get flowers distinct among contemporaries, valid ones untouched", () => {
@@ -414,7 +468,7 @@ test("lastLifeIndex: the slot's highest lifeIndex in the run, so a restarted pro
 });
 
 test("turn clock: an open life stays findable past its wall-clock lifespan (viewer look, mother of a new baby)", () => {
-  const b = new LifeBook({ dims: DIMS, mutationSd: 0.15, traitSource: "mock", rng: seededRng(1), gameClockLags: true });
+  const b = new LifeBook({ genome: legacyGenome(DIMS, 0.15, 1), traitSource: "mock", gameClockLags: true });
   const f = new FakeEvents();
   b.apply(R, f.eve("a01", 10));
   f.wait(60 * 60_000); // an hour of wall time: past 46 wall-minutes, but under the turn clock she is ~35
@@ -423,7 +477,7 @@ test("turn clock: an open life stays findable past its wall-clock lifespan (view
   assert.equal(b.get("run1:11")!.motherLifeId, "run1:10", "the baby has its mother");
   assert.equal(b.get("run1:11")!.lineageId, "run1:10", "and her family");
   // without the turn clock the old wall-clock cut-off still applies
-  const n = new LifeBook({ dims: DIMS, mutationSd: 0.15, traitSource: "mock", rng: seededRng(1) });
+  const n = new LifeBook({ genome: legacyGenome(DIMS, 0.15, 1), traitSource: "mock" });
   const g = new FakeEvents();
   n.apply(R, g.eve("a01", 10));
   g.wait(60 * 60_000);
@@ -484,4 +538,20 @@ test("relinkOrphans: stored orphans and their descendants rejoin the mother's li
   orphan.motherPlayerId = 12;
   b.relinkOrphans();
   assert.equal(orphan.motherLifeId, null);
+});
+
+test("turn clock: a recycled player id with the same start age is told apart by its birth instant on the game clock (bornGame)", () => {
+  const book = new LifeBook({ gameClockLags: true, traitSource: "mock" } as never);
+  const t0 = 1_800_000_000_000;
+  book.apply("r", { t: t0, kind: "birth", agentId: "a01", playerId: 2, text: "", data: { playerId: 2, eve: true, age: 14, bornGame: 1000 } } as never);
+  assert.equal(book.get("r:2")!.bornGame, 1000);
+  // the same body after a restore that rolled back a round: the same life
+  assert.equal(book.reconnectOf("r", "a01", 2, t0 + 600_000, 20, 1002.4)?.lifeId, "r:2");
+  // a fresh Eve with the old id after a restart without saves, born 6 game years later: another body
+  assert.equal(book.reconnectOf("r", "a01", 2, t0 + 600_000, 14, 1360), null);
+  book.apply("r", { t: t0 + 600_000, kind: "birth", agentId: "a01", playerId: 2, text: "", data: { playerId: 2, eve: true, age: 14, bornGame: 1360 } } as never);
+  assert.equal(book.get("r:2")!.lostAt, t0 + 600_000, "the old life is lost");
+  assert.equal(book.get("r.2:2")!.bornGame, 1360, "a new record");
+  // records without it (no turn clock, older records): the age test alone, as before
+  assert.ok(book.reconnectOf("r", "a01", 2, t0 + 600_001, 14, null));
 });

@@ -1,0 +1,78 @@
+{
+ "format": "ohol-scaling/3",
+ "version": "v3-2026-12-05",
+ "status": "v2's numbers with a continuous floor fallback (review, 2026-12-05)",
+ "set": "raw",
+ "floor_at": 0.3,
+ "rule": "c = |p| on the high pole for p > 0, the low pole for p < 0. Per pole the top m (weight at c = 1) and the floor (weight at c = floor_at = 0.3, founder strength; the smallest weight at which the pole's effect is detectable), piecewise linear: c <= 0.3: w = floor * c / 0.3; c > 0.3: w = floor + (m - floor) * (c - 0.3) / 0.7. The cap protects the floors: base_i = min(w_i, floor_i), excess_i = w_i - base_i; if sum_i cost_i * w_i > total_cap, w_i = base_i + s * excess_i with s such that the cost-weighted total equals the cap; if the bases alone exceed the cap, every excess is dropped (s = 0) and only the floors are scaled: w_i = base_i * total_cap / sum_i cost_i * base_i (the floor fallback, recorded with floor_scale); this is continuous with the case above, so a small genome change never makes a weight jump. Implementation: serving/lora_mix/scaling.py (harness port: agents/src/agent/scaling.ts).",
+ "total_cap": 4.5,
+ "poles": {
+  "O_high": {
+   "multiplier": 1.4,
+   "floor": 0.66,
+   "cost": 1.47,
+   "note": "top 1.4 at genome 1.0, floor 0.66 at genome 0.3. 0.27 at 1.32, 0.46 at 2.2; coherence 0.88 at 2.2 and 0.976 at 1.5; detectable at 0.66"
+  },
+  "O_low": {
+   "multiplier": 2.5,
+   "floor": 0.75,
+   "cost": 1.0,
+   "note": "top 2.5 at genome 1.0, floor 0.75 at genome 0.3. 0.21 at 2.2, 0.25 at 3, no sustained degradation to 4; floor 0.75"
+  },
+  "C_high": {
+   "multiplier": 2.5,
+   "floor": 1.1,
+   "cost": 1.0,
+   "note": "top 2.5 at genome 1.0, floor 1.1 at genome 0.3. 0.15 at 2.2, 0.20 at 3; a cliff between 3 and 4 and never benchmarked above 2.2, so the top is 2.5; detectable from 1.1"
+  },
+  "C_low": {
+   "multiplier": 2.2,
+   "floor": 1.1,
+   "cost": 1.0,
+   "note": "top 2.2 at genome 1.0, floor 1.1 at genome 0.3. 0.28 at 2.2; degradation at 4; detectable from 1.1"
+  },
+  "E_high": {
+   "multiplier": 1.5,
+   "floor": 0.66,
+   "cost": 1.0,
+   "note": "top 1.5 at genome 1.0, floor 0.66 at genome 0.3. effect saturates by 1.32 (0.23 at 1.32, 0.27 at 2.2); detectable at 0.66"
+  },
+  "E_low": {
+   "multiplier": 1.8,
+   "floor": 0.66,
+   "cost": 1.0,
+   "note": "top 1.8 at genome 1.0, floor 0.66 at genome 0.3. 0.32 at 2.2, saturates from 3; degradation at 4; detectable at 0.66"
+  },
+  "A_high": {
+   "multiplier": 2.2,
+   "floor": 0.66,
+   "cost": 1.0,
+   "note": "top 2.2 at genome 1.0, floor 0.66 at genome 0.3. 0.23 at 2.2; length flag at 3.0; detectable at 0.66"
+  },
+  "A_low": {
+   "multiplier": 2.2,
+   "floor": 0.66,
+   "cost": 1.0,
+   "note": "top 2.2 at genome 1.0, floor 0.66 at genome 0.3. 0.13 at 2.2, 0.20 at 3; coherence benchmarked only at 2.2, so the top is 2.2; detectable at 0.66"
+  },
+  "N_high": {
+   "multiplier": 1.8,
+   "floor": 0.9,
+   "cost": 1.32,
+   "note": "top 1.8 at genome 1.0, floor 0.9 at genome 0.3. 0.34 at 2.2 and accelerating; coherence 0.905 at 2.2 in the benchmarks, so the top is 1.8; detectable from 0.9"
+  },
+  "N_low": {
+   "multiplier": 1.6,
+   "floor": 0.9,
+   "cost": 1.0,
+   "note": "top 1.6 at genome 1.0, floor 0.9 at genome 0.3. saturates near 0.15 (0.12 at 2.2), so the top is 1.6; degradation at 4; detectable from 0.9"
+  }
+ },
+ "provenance": {
+  "source": "transfer/reports/check3_b600.md and transfer/reports/check3off_vs_on.md (single-pole effects, saturation, degradation, detectability), bench/runs/dose_curve.md (stacked genomes against total weight); each pole's basis is in its note.",
+  "review": "Changed from v1 after review: piecewise linear instead of a power law (the power law has infinite slope at zero and gave C_low 0.39 at |p| 0.05); the cap scales only the part above each floor; C_high top 2.5 (a cliff between 3 and 4, never benchmarked above 2.2); A_low top 2.2 (coherence benchmarked only at 2.2); N_high top 1.8 (coherence 0.905 at 2.2 and an accelerating effect); N_low top 1.6 (saturates near 0.15). v3: the floor fallback is continuous (v2 scaled every weight by total_cap / total, so a genome change of 0.001 could halve a trait's weight at the boundary); the numbers are v2's.",
+  "cost": "1.0 except O_high 1.47 and N_high 1.32: the composition fit in bench/runs/dose_curve.md (O_high -0.028, N_high -0.019 per unit weight) read against the hinge slope (-0.059 per unit total weight above 3.92): 1 + 0.028/0.059 and 1 + 0.019/0.059.",
+  "total_cap": "4.5 on the cost-weighted sum: bench/runs/dose_curve.md, no loss to about 3.9, about 5% at 4.6.",
+  "conditions": "Every number comes from measurements with thinking on at a 600-token budget, while the study runs ordinary turns with thinking off. The thinking-off spot check (check3off_vs_on.md) found effects of the same size for E and C, and smaller for A_high, N_high and O_high. Degradation with thinking off has not been measured."
+ }
+}

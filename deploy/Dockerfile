@@ -29,12 +29,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /repo
 COPY server/ server/
-# Pinned upstream refs (build.sh reads them from the environment; keep in
-# sync with build.sh / server/Dockerfile defaults).
-ARG ONELIFE_REF=OneLife_liveServer
-ARG MINORGEMS_REF=OneLife_v438
-ARG DATA_REF=OneLife_v437
-ARG SERVER_CODE_VERSION=438
+# The upstream sources are pinned by commit in server/sources.env (copied with server/), which build.sh reads.
 # build.sh also runs the fresh binary once to dump game-data.json (unused here:
 # the agents read the committed data/game-data.json.gz). Afterwards keep only
 # what the server needs at runtime: OneLife/server without sources/objects and
@@ -82,6 +77,11 @@ RUN apt-get update \
 COPY --from=ohol /opt/ohol /opt/ohol
 COPY server/run.sh   /app/server/run.sh
 COPY server/settings /app/server/settings
+COPY server/contentSettings /app/server/contentSettings
+# the study launch (deploy/study/launch-checks.sh) checks that /opt/ohol was built from exactly these patches
+COPY server/patches /app/server/patches
+# and from exactly these pinned sources (launch-checks.sh reads server/sources.env; without it every start refuses)
+COPY server/sources.env /app/server/sources.env
 
 COPY --from=agents /app/agents/node_modules /app/agents/node_modules
 # package-lock.json: hot updates (deploy/app-switch.sh) reuse these node_modules only if their lockfile matches
@@ -91,11 +91,18 @@ COPY data/ /app/data/
 COPY --from=viewer /app/viewer/dist /app/viewer/dist
 
 COPY deploy/start.sh deploy/app-switch.sh /app/deploy/
-RUN chmod +x /app/server/run.sh /app/deploy/start.sh /app/deploy/app-switch.sh && mkdir -p /data
+# the study worlds start through deploy/study/run-world.sh <arm> (fly.toml entrypoint); it runs the arm check
+# (agents/src/tools/study-config.ts reads deploy/study/, server/settings/ and server/contentSettings/)
+COPY deploy/study /app/deploy/study
+RUN chmod +x /app/server/run.sh /app/deploy/start.sh /app/deploy/app-switch.sh /app/deploy/study/*.sh && mkdir -p /data
 # Identifies this image. A hot-update override on the volume (/data/app/current)
 # records the stamp of the image it was installed on; start.sh ignores and
 # unlinks an override from another image, so a full deploy always runs its own code.
 RUN date -u +%Y%m%dT%H%M%SZ > /app/IMAGE_STAMP
+# The commit this image was built from (no .git in the image): the study launch records it (launch-checks.sh).
+# deploy/study/fly-deploy.sh passes it and refuses a checkout with uncommitted changes; the build fails without it.
+ARG STUDY_COMMIT
+RUN test -n "$STUDY_COMMIT" && printf '%s\n' "$STUDY_COMMIT" > /app/STUDY_COMMIT
 
 # 8787: HTTP (viewer + /api). The game port 8005 stays internal (127.0.0.1 only).
 EXPOSE 8787

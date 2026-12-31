@@ -21,15 +21,67 @@ const clock = { cycleMs: 8000, timeScale: 1 };
 test("parse: remember kept as written (cleaned, up to 200 chars); forget as a number or text", () => {
   const r = parseReply('{"remember":"  the BIG pond\\nis at (5, 10)!  ","forget":"3","action":{"type":"eat"}}');
   assert.ok(r.ok);
-  assert.equal(parseRemember(r.value), "the BIG pond is at (5, 10)!");
-  assert.equal(parseRemember({ remember: "z".repeat(500) }).length, 200);
-  assert.equal(parseForget(r.value), 3);
-  assert.equal(parseForget({ forget: 2 }), 2);
-  assert.equal(parseForget({ forget: "#4." }), 4);
-  assert.equal(parseForget({ forget: " the pond is at (5, 10) " }), "the pond is at (5, 10)");
-  assert.equal(parseForget({ forget: "" }), null);
-  assert.equal(parseForget({}), null);
-  assert.equal(parseForget({ forget: { n: 1 } }), null);
+  assert.deepEqual(parseRemember(r.value).texts, ["the BIG pond is at (5, 10)!"]);
+  assert.equal(parseRemember({ remember: "z".repeat(500) }).texts[0].length, 200);
+  assert.deepEqual(parseForget(r.value), [3]);
+  assert.deepEqual(parseForget({ forget: 2 }), [2]);
+  assert.deepEqual(parseForget({ forget: "#4." }), [4]);
+  assert.deepEqual(parseForget({ forget: " the pond is at (5, 10) " }), ["the pond is at (5, 10)"]);
+  assert.deepEqual(parseForget({ forget: { n: 1 } }), []);
+});
+
+test("forget: 0 and its neighbours mean nothing to forget (the shakedown's 154 \"forget\":0); a list forgets several", () => {
+  for (const none of [0, "0", -1, null, false, "", "  ", [], [0], "none", "None", "nothing", "N/A", "-", undefined]) {
+    assert.deepEqual(parseForget(none === undefined ? {} : { forget: none }), [], JSON.stringify(none));
+  }
+  assert.deepEqual(parseForget({ forget: [2, "#3", 0, "the pond"] }), [2, 3, "the pond"]);
+  assert.deepEqual(parseForget({ forget: [2, 2] }), [2]);
+});
+
+test("agent: \"forget\":0 does nothing and records nothing; a list forgets each, by the numbers as listed", async () => {
+  const replies = [
+    '{"thought":"a","remember":"one","action":{"type":"wait","turns":1}}',
+    '{"thought":"b","remember":"two","action":{"type":"wait","turns":1}}',
+    '{"thought":"c","remember":"three","action":{"type":"wait","turns":1}}',
+    '{"thought":"d","forget":0,"action":{"type":"wait","turns":1}}',
+    '{"thought":"e","forget":[1,3],"action":{"type":"wait","turns":1}}',
+  ];
+  const { a, A } = agent({}, () => replies.shift() ?? '{"action":{"type":"wait","turns":1}}');
+  for (let i = 0; i < 4; i++) await A.turn();
+  assert.deepEqual(a.kept.texts, ["one", "two", "three"]);
+  assert.ok(!A.history.some((h: { action: string }) => /^forget/.test(h.action)), "no 'there is no memory 0' line");
+  await A.turn();
+  assert.deepEqual(a.kept.texts, ["two"]);
+});
+
+test("remember: a list (the shakedown's 236 list replies) or an object keeps every text; empty values keep nothing; non-text is reported", () => {
+  // recorded in the 2026-12-04 shakedown
+  assert.deepEqual(parseRemember({ remember: ["Chose family name Poppyfield", "My name is Sera"] }), { texts: ["Chose family name Poppyfield", "My name is Sera"], unusable: false });
+  assert.deepEqual(parseRemember({ remember: { "1": "Family name: Thornwood. First priority: secure seeds for farming." } }).texts, ["Family name: Thornwood. First priority: secure seeds for farming."]);
+  for (const none of [[], "", "   ", null, {}, [""]]) assert.deepEqual(parseRemember({ remember: none }), { texts: [], unusable: false }, JSON.stringify(none));
+  assert.deepEqual(parseRemember({ remember: ["a", "a", ["b"]] }).texts, ["a", "b"]);
+  assert.deepEqual(parseRemember({ remember: ["a", 7] }), { texts: ["a"], unusable: true });
+  assert.deepEqual(parseRemember({ remember: true }), { texts: [], unusable: true });
+});
+
+test("remember as an object keeps only its text: {text, importance} never stores the importance; a numbered object is a list", () => {
+  assert.deepEqual(parseRemember({ remember: { text: "the pond is east", importance: "high" } }), { texts: ["the pond is east"], unusable: false });
+  assert.deepEqual(parseRemember({ remember: { importance: "high", memory: "my name is Sera" } }), { texts: ["my name is Sera"], unusable: false });
+  assert.deepEqual(parseRemember({ remember: [{ text: "a", priority: 1 }, { note: "b", tag: "x" }] }).texts, ["a", "b"]);
+  assert.deepEqual(parseRemember({ remember: { "1": "first", "2": "second" } }).texts, ["first", "second"]);
+  // an object without a text key and not a numbered list: nothing stored, the agent is told
+  assert.deepEqual(parseRemember({ remember: { importance: "high", where: "east" } }), { texts: [], unusable: true });
+  assert.deepEqual(parseRemember({ remember: { text: 5 } }), { texts: [], unusable: true });
+});
+
+test("agent: a remembered list keeps each entry; a non-text one is told \"not kept\"", async () => {
+  const replies = ['{"remember":["the pond is east","my name is Sera"],"action":{"type":"wait","turns":1}}', '{"remember":5,"action":{"type":"wait","turns":1}}'];
+  const { a, A } = agent({}, () => replies.shift() ?? '{"action":{"type":"wait","turns":1}}');
+  await A.turn();
+  assert.deepEqual(a.kept.texts, ["the pond is east", "my name is Sera"]);
+  await A.turn();
+  const h = A.history.map((e: { action: string; result: string }) => `${e.action} -> ${e.result}`).filter((l: string) => /^remember/.test(l));
+  assert.deepEqual(h, ['remember "the pond is east" -> kept', 'remember "my name is Sera" -> kept', "remember -> not kept: no words to keep"]);
 });
 
 test("KeptMemory: verbatim, oldest first; duplicates not added; past the cap the oldest goes", () => {

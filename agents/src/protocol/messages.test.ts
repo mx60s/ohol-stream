@@ -150,7 +150,7 @@ test("PO, DY, HE, BW parse id lists", () => {
   assert.deepEqual(po, { type: "PO", ids: [1, 22, 333] });
   // DY lines may carry an optional isSick flag; only the id is kept
   const dy = parseMessage(raw("DY", ["4 1", "5"]));
-  assert.deepEqual(dy, { type: "DY", ids: [4, 5] });
+  assert.deepEqual(dy, { type: "DY", ids: [4, 5], sick: [4] }, "isSick kept");
   const he = parseMessage(raw("HE", ["4", "5"]));
   assert.deepEqual(he, { type: "HE", ids: [4, 5] });
   const bw = parseMessage(raw("BW", ["6"]));
@@ -343,4 +343,26 @@ test("malformed input yields OTHER instead of throwing", () => {
 test("MS (server notice) parses: underscores are spaces, ** is a line break", () => {
   assert.deepEqual(parseMessage(raw("MS", ["YOU_ALMOST_LEARNED_THE_SHOVEL**REPEAT_TO_LEARN_IT"])), { type: "MS", text: "YOU ALMOST LEARNED THE SHOVEL / REPEAT TO LEARN IT" });
   assert.equal(parseMessage(raw("MS", [])).type, "OTHER");
+});
+
+test("GO: who lies in a grave, in the server's format (server.cpp GRAVE: name with _, lineage, eve=; '~' and 0 for nobody)", () => {
+  const m = parseMessage(raw("GO", ["12 -40 57 19 3.250000 LIRA_STONE 31 8 8 eve=8"]));
+  assert.deepEqual(m, { type: "GO", graves: [{ x: 12, y: -40, id: 57, displayId: 19, yearsDead: 3.25, name: "LIRA STONE", ancestors: [31, 8, 8], eveId: 8 }] });
+  const nobody = parseMessage(raw("GO", ["1 2 0 0 -1.000000 ~ 0 eve=0"]));
+  assert.deepEqual(nobody, { type: "GO", graves: [{ x: 1, y: 2, id: 0, displayId: 0, yearsDead: -1, name: null, ancestors: [], eveId: null }] });
+  assert.equal(parseMessage(raw("GO", ["1 2"])).type, "OTHER");
+});
+
+test("MN, RR and FD: monument calls, rocket rides and flight landings (were dropped as OTHER)", () => {
+  assert.deepEqual(parseMessage(raw("MN", ["-120 450 4998"])), { type: "MN", x: -120, y: 450, id: 4998 });
+  assert.deepEqual(parseMessage(raw("RR", ["7 4996"])), { type: "RR", playerId: 7, objectId: 4996 });
+  assert.deepEqual(parseMessage(raw("FD", ["7 30 -40"])), { type: "FD", playerId: 7, x: 30, y: -40 });
+  assert.equal(parseMessage(raw("MN", ["1 2"])).type, "OTHER");
+});
+
+test("WR and OW: war and peace between families, owners of a tile (were dropped as OTHER)", () => {
+  assert.deepEqual(parseMessage(raw("WR", ["5 9 war", "5 12 peace", ""])), { type: "WR", pairs: [{ a: 5, b: 9, status: "war" }, { a: 5, b: 12, status: "peace" }] });
+  assert.deepEqual(parseMessage(raw("WR", [])), { type: "WR", pairs: [] });
+  assert.deepEqual(parseMessage(raw("OW", ["10 -3 4 7"])), { type: "OW", x: 10, y: -3, owners: [4, 7] });
+  assert.deepEqual(parseMessage(raw("OW", ["10 -3"])), { type: "OW", x: 10, y: -3, owners: [] });
 });

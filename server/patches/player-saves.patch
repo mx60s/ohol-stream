@@ -9,69 +9,21 @@ loop exits (SIGTSTP). Living players are written to playerSaves.txt in the
 run dir (temp file + rename); at startup they are rebuilt as disconnected
 players, and the stock reconnect path gives the same life back to the same
 email. Game-clock timestamps are shifted so the outage doesn't age anyone.
+A restored player may end itself with DIE at any age (a sixth hook, in the
+DIE handler): the agents service ends a body it was given back whose life
+it saw die before the restored save (a rollback after kill -9).
+mtsPlayerSavesRoundEnd() saves at each pause of the turn clock (called
+from turn-clock.patch's main-loop hook; mtsPlayerSavesAtRoundEnd, default
+1); without the turn clock it is never called.
 Uses MTSGameTime from time-scale.patch. See the header comment and
 docs/research/game-saves.md.
 
---- a/server/server.cpp
-+++ b/server/server.cpp
-@@ -9537,6 +9537,10 @@
-     return hit;
-     }
-     
-+
-+
-+// MTS patch: living players survive restarts (setting mtsPlayerSaves)
-+#include "mtsPlayerSaves.h"
- 
- 
- // inAllowOrForceReconnect is 0 for forbidden reconnect, 1 to allow, 
-@@ -12111,6 +12115,18 @@
- 
-     newObject.numToolSlots = -1;
-     
-+    // MTS patch: a restored life takes its saved fields and skips the
-+    // rest of birth (language is re-registered, no notices or logs)
-+    if( mtsRestoring != NULL ) {
-+        mtsApplyRestore( &newObject, mtsRestoring );
-+        players.push_back( newObject );
-+        mtsRestoreLanguage( &newObject );
-+        AppLog::infoF( "MTS player saves: restored player %d (%s) at "
-+                       "(%d,%d), waiting for reconnect",
-+                       newObject.id, newObject.email,
-+                       newObject.xd, newObject.yd );
-+        return newObject.id;
-+        }
- 
-     if( newObject.isTutorial ) {
-         AppLog::infoF( "New player %s pending tutorial load (tutorial=%d)",
-@@ -20383,9 +20399,14 @@
- 
-     double  longestStepTime = 0;
-     
-+    // MTS patch: bring back the players of the last run (mtsPlayerSaves)
-+    mtsRestorePlayers();
-+
-     while( !quit ) {
- 
-         double curStepTime = Time::getCurrentTime();
-+
-+        mtsPlayerSavesStep(); // MTS patch: periodic save
-         
-         // flush past players hourly
-         if( curStepTime - lastPastPlayerFlushTime > 3600 ) {
-@@ -34148,6 +34169,9 @@
-         clearTimeLog();
-         }   // end of   while( !quit ) {
-     
-+    // MTS patch: final save on graceful quit (SIGTSTP)
-+    mtsSavePlayers( "shutdown" );
-+
-     // stop listening on server socket immediately, before running
-     // cleanup steps.  Cleanup may take a while, and we don't want to leave
-     // server socket listening, because it will answer reflector and player
+diff --git a/server/mtsPlayerSaves.h b/server/mtsPlayerSaves.h
+new file mode 100644
+index 0000000..c125d34
 --- /dev/null
 +++ b/server/mtsPlayerSaves.h
-@@ -0,0 +1,1273 @@
+@@ -0,0 +1,1343 @@
 +// MTS patch (player-saves.patch): living players survive server restarts.
 +//
 +// Setting mtsPlayerSaves (default 0 = stock: nothing here runs).
@@ -79,7 +31,12 @@ docs/research/game-saves.md.
 +// With 1, every mtsPlayerSavesIntervalSeconds (real, default 30) and when
 +// the main loop exits (SIGTSTP), all living non-ghost, non-tutorial players
 +// are written to playerSaves.txt in the run dir (via playerSaves.txt.tmp +
-+// rename, so a crash mid-write keeps the previous save).
++// rename, so a crash mid-write keeps the previous save). With the turn
++// clock on (turn-clock.patch) they are also written each time the clock
++// pauses at its target, the end of a round (mtsPlayerSavesAtRoundEnd,
++// default 1; 0 = the periodic save only), so a kill -9 loses at most the
++// round in progress, and the save matches the agents' own saved state of
++// that pause. Without the turn clock there are no such pauses.
 +//
 +// At startup, before the first connection is handled, every saved player
 +// is rebuilt as a real LiveObject (through processLoggedInPlayer with a
@@ -238,8 +195,15 @@ docs/research/game-saves.md.
 +static double mtsLastSaveRealTime = 0;
 +static double mtsMaxWait = 900;
 +static double mtsRestoreRealTime = 0;
++// mtsPlayerSavesAtRoundEnd, and the round-end saves' timing (logged now
++// and then: they run in the main loop while the clock is paused)
++static char mtsRoundEndSaves = true;
++static int mtsRoundSaves = 0;
++static double mtsRoundSaveMs = 0, mtsRoundSaveMaxMs = 0;
 +// ids of restored players that haven't reconnected yet
 +static SimpleVector<int> mtsAwaitingReconnect;
++// ids of every player restored from a save in this process (mtsEndRestored)
++static SimpleVector<int> mtsRestoredIDs;
 +
 +
 +static double mtsRealNow() {
@@ -516,7 +480,7 @@ docs/research/game-saves.md.
 +        return;
 +        }
 +
-+    if( strcmp( inWhy, "periodic" ) != 0 ) {
++    if( strcmp( inWhy, "periodic" ) != 0 && strcmp( inWhy, "round" ) != 0 ) {
 +        AppLog::infoF( "MTS player saves: saved %d living players (%s)",
 +                       count, inWhy );
 +        }
@@ -1114,6 +1078,8 @@ docs/research/game-saves.md.
 +        }
 +    mtsMaxWait = SettingsManager::getFloatSetting(
 +        "mtsPlayerSavesMaxWaitSeconds", 900 );
++    mtsRoundEndSaves = SettingsManager::getIntSetting(
++        "mtsPlayerSavesAtRoundEnd", 1 ) != 0;
 +    double maxDowntime = SettingsManager::getFloatSetting(
 +        "mtsPlayerSavesMaxDowntimeSeconds", 1800 );
 +    char pause = SettingsManager::getIntSetting(
@@ -1264,6 +1230,7 @@ docs/research/game-saves.md.
 +        if( id > 0 ) {
 +            numRestored++;
 +            mtsAwaitingReconnect.push_back( id );
++            mtsRestoredIDs.push_back( id );
 +            }
 +        }
 +
@@ -1311,6 +1278,29 @@ docs/research/game-saves.md.
 +
 +
 +
++// DIE from a player restored from a save, at any age (stock DIE is a baby's
++// SIDS only): the agents service sends it when the body it was given back
++// belongs to a life it saw die before the save was restored (a rollback
++// after a crash). The player dies as a disconnected player would (no
++// lineage ban, no SIDS list). Returns true if it handled the message.
++static char mtsEndRestored( LiveObject *inPlayer ) {
++    if( ! mtsSavesEnabled || inPlayer == NULL || inPlayer->error ) {
++        return false;
++        }
++    if( mtsRestoredIDs.getElementIndex( inPlayer->id ) == -1 ) {
++        return false;
++        }
++    AppLog::infoF( "MTS player saves: restored player %d (%s) ended by "
++                   "its client (DIE)", inPlayer->id, inPlayer->email );
++    setDeathReason( inPlayer, "disconnected" );
++    inPlayer->error = true;
++    inPlayer->errorCauseString = "Restored player ended by its client";
++    mtsRestoredIDs.deleteElementEqualTo( inPlayer->id );
++    return true;
++    }
++
++
++
 +// top of every main-loop step
 +static void mtsPlayerSavesStep() {
 +    if( ! mtsSavesEnabled ) {
@@ -1344,4 +1334,107 @@ docs/research/game-saves.md.
 +    }
 +
 +
++
++// round-end saves are on (turn-clock.patch then reports a pause only after
++// its save is written)
++static char mtsPlayerSavesRoundEndOn() {
++    return mtsSavesEnabled && mtsRoundEndSaves;
++    }
++
++
++// the turn clock paused at its target (turn-clock.patch: called at the top
++// of the main-loop pass after the one that paused it, so everything due up
++// to the target has been handled; the clock is still paused): save
++static void mtsPlayerSavesRoundEnd() {
++    if( ! mtsSavesEnabled || ! mtsRoundEndSaves ) {
++        return;
++        }
++    double t0 = mtsRealNow();
++    mtsSavePlayers( "round" );
++    double ms = ( mtsRealNow() - t0 ) * 1000;
++    mtsRoundSaves++;
++    mtsRoundSaveMs += ms;
++    if( ms > mtsRoundSaveMaxMs ) {
++        mtsRoundSaveMaxMs = ms;
++        }
++    if( mtsRoundSaves == 1 || mtsRoundSaves == 50 ||
++        mtsRoundSaves % 500 == 0 ) {
++        AppLog::infoF( "MTS player saves: %d round-end saves, last %.2f ms, "
++                       "mean %.2f ms, max %.2f ms", mtsRoundSaves, ms,
++                       mtsRoundSaveMs / mtsRoundSaves, mtsRoundSaveMaxMs );
++        }
++    }
++
++
 +#endif
+diff --git a/server/server.cpp b/server/server.cpp
+index fc29d03..d70e2d8 100644
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -9570,6 +9570,10 @@ char isAccountSpecial( char *inEmail ) {
+     
+ 
+ 
++// MTS patch: living players survive restarts (setting mtsPlayerSaves)
++#include "mtsPlayerSaves.h"
++
++
+ // inAllowOrForceReconnect is 0 for forbidden reconnect, 1 to allow, 
+ // 2 to require
+ // returns ID of new player,
+@@ -12193,6 +12197,18 @@ int processLoggedInPlayer( int inAllowOrForceReconnect,
+ 
+     newObject.numToolSlots = -1;
+     
++    // MTS patch: a restored life takes its saved fields and skips the
++    // rest of birth (language is re-registered, no notices or logs)
++    if( mtsRestoring != NULL ) {
++        mtsApplyRestore( &newObject, mtsRestoring );
++        players.push_back( newObject );
++        mtsRestoreLanguage( &newObject );
++        AppLog::infoF( "MTS player saves: restored player %d (%s) at "
++                       "(%d,%d), waiting for reconnect",
++                       newObject.id, newObject.email,
++                       newObject.xd, newObject.yd );
++        return newObject.id;
++        }
+ 
+     if( newObject.isTutorial ) {
+         AppLog::infoF( "New player %s pending tutorial load (tutorial=%d)",
+@@ -20904,9 +20920,14 @@ int main( int inNumArgs, const char **inArgs ) {
+ 
+     double  longestStepTime = 0;
+     
++    // MTS patch: bring back the players of the last run (mtsPlayerSaves)
++    mtsRestorePlayers();
++
+     while( !quit ) {
+ 
+         double curStepTime = Time::getCurrentTime();
++
++        mtsPlayerSavesStep(); // MTS patch: periodic save
+         
+         // flush past players hourly
+         if( curStepTime - lastPastPlayerFlushTime > 3600 ) {
+@@ -23318,7 +23339,10 @@ int main( int inNumArgs, const char **inArgs ) {
+                     delete [] message;
+                     }
+                 else if( m.type == DIE ) {
+-                    if( computeAge( nextPlayer ) < 2 ) {
++                    // MTS patch: a restored player may end itself
++                    if( mtsEndRestored( nextPlayer ) ) {
++                        }
++                    else if( computeAge( nextPlayer ) < 2 ) {
+                         
+                         // killed self
+                         // SID triggers a lineage ban
+@@ -34716,6 +34740,9 @@ int main( int inNumArgs, const char **inArgs ) {
+         clearTimeLog();
+         }   // end of   while( !quit ) {
+     
++    // MTS patch: final save on graceful quit (SIGTSTP)
++    mtsSavePlayers( "shutdown" );
++
+     // stop listening on server socket immediately, before running
+     // cleanup steps.  Cleanup may take a while, and we don't want to leave
+     // server socket listening, because it will answer reflector and player

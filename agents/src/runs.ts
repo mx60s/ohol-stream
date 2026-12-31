@@ -4,7 +4,10 @@
 // CONTINUOUS: the run id survives process restarts (runstate.ts), so a
 // restarted service logs back into its still-living characters.
 
+import { runAlert } from "./runalert.ts";
+import { backedUpChecker } from "./backup/backup.ts";
 import { EventEmitter } from "node:events";
+import { writeRunSettings } from "./runsettings.ts";
 import type { Config } from "./config.ts";
 import type { GameData } from "./game/gameData.ts";
 import { EventLog } from "./events.ts";
@@ -88,7 +91,7 @@ export class RunController extends EventEmitter {
     mkdirSync(researchDir, { recursive: true });
     this.spend = new SpendLedger({ file: path.join(researchDir, "spend.jsonl") });
     this.spend.load();
-    this.lives = new LifeStore({ logDir: cfg.logDir, dims: cfg.traitDims, mutationSd: cfg.traitMutationSd, traitSource: cfg.traitSource, timeScale: cfg.timeScale, gameClockLags: cfg.turnClock });
+    this.lives = new LifeStore({ logDir: cfg.logDir, genome: cfg.genome, traitSource: cfg.traitSource, timeScale: cfg.timeScale, gameClockLags: cfg.turnClock });
     let decision: RunDecision | null = null;
     let prev: RunRecord | null = null;
     let regenerated: ReturnType<typeof parseWorldRegenerated> = null;
@@ -114,7 +117,7 @@ export class RunController extends EventEmitter {
       {
         llm: () => (this.cfg.overheadApiKey ? this.pop.overheadLlm : null),
         canSpend: () =>
-          this.pop.started && !this.pop.halted && !this.pop.outage && !(this.cfg.maxTotalCostUsd > 0 && this.totalCost >= this.cfg.maxTotalCostUsd) &&
+          this.pop.started && !this.pop.halted && !this.pop.outage && !this.pop.ownerPause && !(this.cfg.maxTotalCostUsd > 0 && this.totalCost >= this.cfg.maxTotalCostUsd) &&
           !this.spend.blocked(this.cfg.dailyCostUsd),
         runId: () => this.runId,
         agents: () => this.pop.state().agents,
@@ -139,7 +142,7 @@ export class RunController extends EventEmitter {
       {
         llm: () => (this.cfg.overheadApiKey ? this.pop.overheadLlm : null),
         canSpend: () =>
-          this.pop.started && !this.pop.halted && !this.pop.outage && !(this.cfg.maxTotalCostUsd > 0 && this.totalCost >= this.cfg.maxTotalCostUsd) &&
+          this.pop.started && !this.pop.halted && !this.pop.outage && !this.pop.ownerPause && !(this.cfg.maxTotalCostUsd > 0 && this.totalCost >= this.cfg.maxTotalCostUsd) &&
           !this.spend.blocked(this.cfg.dailyCostUsd),
         runId: () => this.runId,
         runStartedAt: () => (this.pop.started ? this.pop.startedAt : null),
@@ -180,8 +183,22 @@ export class RunController extends EventEmitter {
     const startSeq = resume ? readLastSeq(resume.eventsDir) + RunController.SEQ_GAP : 0;
     this.log = new EventLog(cfg.logDir, runId, Math.max(0, cfg.logMaxFileMb) * 1024 * 1024, startSeq, Math.max(0, cfg.logMaxTotalMb) * 1024 * 1024);
     this.log.on("event", (e: RunEvent) => this.emit("event", e));
+    this.log.onPrune = (deleted, total) =>
+      void runAlert(cfg.logDir, runId, `log files deleted: LOG_MAX_TOTAL_MB (${cfg.logMaxTotalMb}) reached`,
+        `${deleted.length} rotated log file(s) older than 24 h were deleted to stay under LOG_MAX_TOTAL_MB (${cfg.logMaxTotalMb} MB); ${(total / 1e6).toFixed(0)} MB remain. Back the logs up (deploy/backup-logs.sh) and check the volume.`,
+        { deleted: deleted.map((d) => ({ file: path.basename(d.path), mb: +(d.bytes / 1e6).toFixed(1) })) });
+    // the off-site backup (BACKUP=hf, docs/backup.md): the cap deletes only files the backup has verified on the Hub
+    if (cfg.backup?.mode === "hf") {
+      this.log.backedUp = backedUpChecker(cfg.logDir);
+      this.log.onPruneBlocked = (kept, total) =>
+        void runAlert(cfg.logDir, runId, "log cap reached, but the old files are not backed up",
+          `LOG_MAX_TOTAL_MB (${cfg.logMaxTotalMb} MB) is reached (${(total / 1e6).toFixed(0)} MB), but ${kept.length} rotated file(s) older than 24 h are not yet verified on the backup repo, so none was deleted. Check the backup (/api/state stats.backup, LOG_DIR/backup.out) and the volume.`,
+          { kept: kept.slice(0, 20).map((d) => ({ file: path.basename(d.path), mb: +(d.bytes / 1e6).toFixed(1) })) });
+    }
     // what serves the agents' model (host, model ids, /v1/models), for replaying llm.jsonl; fire and forget
     void writeServing(this.log.dir, cfg);
+    // the run's effective settings as launched (runsettings.ts; compared across worlds by study-config.ts runs)
+    void writeRunSettings(this.log.dir, cfg);
     this.lives.attach(this.log, runId);
     const resumeSlots = resume ? this.lives.book.resumeRun(runId) : [];
     if (resume) console.log(`run ${runId}: resumed; reconnecting ${resumeSlots.length ? resumeSlots.join(", ") : "nobody (no open lives)"}; event seq from ${startSeq}`);
@@ -345,11 +362,12 @@ export class RunController extends EventEmitter {
     return "halted";
   }
 
-  shutdown() {
+  async shutdown() {
     // CONTINUOUS: a running run is resumed by the next start, so its characters are not lost, just unplayed for a moment
     const resumable = this.runState != null && !this.pop.halted;
     this.log.emitEvent("system", { text: resumable ? "process stopping (characters stay in the world; a restart reconnects)" : "process stopping" });
-    this.pop.stop();
+    // (waits until the game clock reports paused, at most about a second, so the saved bodies are exact)
+    await this.pop.stop();
     this.stopWatch();
     this.narrator?.stop();
     this.director?.stop();
