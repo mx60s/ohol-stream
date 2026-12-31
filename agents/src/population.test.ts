@@ -254,7 +254,7 @@ test("family room respects the early birth cap; an Eve outside the burst holds j
       get: (id: string) => (id in kids ? { lifeId: id, generation, childLifeIds: kids[id] } : null),
     };
     const pop = new Population(cfg, { name: () => "Stone" } as unknown as GameData, new EventLog(dir, "t"), { lives: lives as never });
-    const woman = (id: number) => ({ status: "alive", world: { self: { id, female: true }, currentAge: () => 22 } });
+    const woman = (id: number) => ({ status: "alive", world: { self: { id, female: true }, currentAge: () => 28 } });
     pop.agents.push(woman(1) as never, { status: "alive", world: { self: { id: 7, female: false }, currentAge: () => 1 } } as never);
     // the only fertile woman is capped: she isn't counted, so it's "no mother at all" and a new Eve is welcome
     assert.equal(pop.familyRoom(), true);
@@ -307,7 +307,7 @@ test("family room with the server's mtsBirthReady.txt: no ready mother but one o
     const cfg: Config = { ...config, logDir: dir, runId: "t", narratorIntervalMs: 0, earlyMaxBabies: 0, eveMinGapMs: 0 };
     let br: BirthReady | null = null;
     const pop = new Population(cfg, { name: () => "Stone" } as unknown as GameData, new EventLog(dir, "t"), { birthReady: () => br });
-    const woman = (id: number) => ({ status: "alive", world: { self: { id, female: true }, currentAge: () => 22 } });
+    const woman = (id: number) => ({ status: "alive", world: { self: { id, female: true }, currentAge: () => 28 } });
     pop.agents.push(woman(1) as never, woman(2) as never, woman(3) as never);
     assert.equal(pop.familyRoom(), true, "no file: today's rule (3 mothers, no babies)");
     br = { ready: 0, soonest: 1795052853 };
@@ -415,6 +415,8 @@ test("no new Eves (NO_NEW_EVES or the live flag file): a login that would be an 
     assert.equal(pop.familyRoom(), false, "server says no mother ready or coming: still wait");
     pop.agents.push({ status: "alive", world: { self: { id: 2, female: true }, currentAge: () => 22 } } as never);
     br = { ready: 1, soonest: 0 };
+    assert.equal(pop.familyRoom(), false, "a 22-year-old can nurse but cannot give birth");
+    pop.agents[1].world!.currentAge = () => 25;
     assert.equal(pop.familyRoom(), true, "a mother can take a baby: log in");
   } finally {
     rmSync(dir, { recursive: true, force: true });

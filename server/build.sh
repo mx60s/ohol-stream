@@ -50,6 +50,14 @@ fetch OneLife "$ONELIFE_COMMIT"
 fetch OneLifeData7 "$DATA_COMMIT" objects transitions categories tutorialMaps contentSettings
 
 echo "== applying patches"
+if [ "${OHOL_LOCAL_ONLY:-0}" = 1 ]; then
+  if git -C minorGems apply --unidiff-zero --check "$HERE/loopback.patch" 2>/dev/null; then
+    git -C minorGems apply --unidiff-zero "$HERE/loopback.patch"
+  fi
+  git -C minorGems apply --unidiff-zero --check --reverse "$HERE/loopback.patch"
+  rm -f minorGems/network/linux/SocketServerLinux.o
+fi
+rm -f "$BUILD/loopback.sha256"
 git -C OneLife checkout -q -- .
 rm -f OneLife/server/mtsGameTime.h  # created by time-scale.patch (untracked)
 rm -f OneLife/server/mtsPlayerSaves.h  # created by player-saves.patch
@@ -79,6 +87,10 @@ make -j"$JOBS" > /dev/null 2>&1 || make  # rerun serially to show errors
 [ -x OneLifeServer ] || { echo "build produced no OneLifeServer" >&2; exit 1; }
 { cat "$BUILD/mtsPatches.pending"; echo "digest $(filesha "$BUILD/mtsPatches.pending")"; echo "binary $(filesha OneLifeServer)"; } > "$LIST.tmp"
 mv "$LIST.tmp" "$LIST"
+if [ "${OHOL_LOCAL_ONLY:-0}" = 1 ]; then
+  [ "$(filesha "$BUILD/minorGems/network/linux/SocketServerLinux.cpp")" = 7e14a15510f952b394ea263a8a7f20125d156f953ce21b0fe48eb83b08f0dee5 ]
+  filesha OneLifeServer > "$BUILD/loopback.sha256"
+fi
 rm -f "$BUILD/mtsPatches.pending"
 echo "$SERVER_CODE_VERSION" > serverCodeVersionNumber.txt
 

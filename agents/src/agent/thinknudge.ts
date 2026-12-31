@@ -40,7 +40,7 @@ export interface NudgeAssignment {
   share: number;
 }
 
-export type NudgeCfg = { thinkNudge?: boolean; thinkNudgeEveryTurns?: number; thinkNudgeShare?: number; thinkNudgeText?: string };
+export type NudgeCfg = { identitySeed?: string; thinkNudge?: boolean; thinkNudgeEveryTurns?: number; thinkNudgeShare?: number; thinkNudgeText?: string };
 
 /** a number in [0, 1) from the first 6 bytes of sha256(text) */
 export function unitHash(text: string): number {
@@ -58,6 +58,7 @@ export function nudgeAssignment(cfg: NudgeCfg, runId: string, playerId: number):
   if (!cfg.thinkNudge) return null;
   const every = Math.max(2, Math.floor(cfg.thinkNudgeEveryTurns ?? 50));
   const share = Math.min(1, Math.max(0, cfg.thinkNudgeShare ?? 1));
+  runId = cfg.identitySeed || runId;
   const lifeId = nudgeLifeId(runId, playerId);
   const u = unitHash(`nudge-group|${runId}|${lifeId}`);
   const offset = Math.floor(unitHash(`nudge-offset|${lifeId}`) * every);

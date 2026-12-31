@@ -96,10 +96,10 @@ test("life stages: the facts behind the lines (carry < 5 by 10+, fed by women 14
   assert.equal(stageLine(at(3), true), stageLine(at(3), false));
   assert.deepEqual(STAGE_STEPS.filter((s) => s.kind === "child").map((s) => s.age), [3], "only 3 clears");
   assert.match(stageLine(at(5), true)!, /^Today, you are no longer a baby\. Nobody can pick you up, carry you or feed you any more/);
-  assert.match(stageLine(at(14), true)!, /^Today, you grew from a child into an adult\. From now on you can have children/);
+  assert.match(stageLine(at(14), true)!, /You can nurse a baby you carry\. You can have children from age 25 until your 37th birthday\./);
   assert.equal(stageLine(at(14), false), "Today, you grew from a child into an adult.", "a man is never told he will have children");
   assert.equal(stageLine(at(40), false), null);
-  assert.equal(stageLine(at(40), true), "Today you turned 40. You can no longer have babies or nurse them; a younger woman must hold a hungry baby.");
+  assert.equal(stageLine(at(40), true), "Today you turned 40. You can no longer nurse a baby.");
 });
 
 test("LIFE_STAGES=1: at 3 the line comes under JUST HAPPENED once, the goal is cleared, earlier thoughts hidden; notes cleared unless CLEAR_NOTES=0", async () => {

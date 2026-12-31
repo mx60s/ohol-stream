@@ -7,7 +7,7 @@ import { recallTopic } from "./traceview.ts";
 
 test("writing topics find physical stationery, preserving the personal notebook", () => {
   const gd=new GameData();
-  const { A,game }=traceRig({gd,players:[{ id:1,x:0,y:0,age:20,held:0,female:true }],over:{traceRecipeOnly:true,traceCraftingHelp:true,traceWorkingMemory:true}});
+  const { A,game }=traceRig({gd,decisions:[],players:[{ id:1,x:0,y:0,age:20,held:0,female:true }],over:{traceRecipeOnly:true,traceCraftingHelp:true,traceWorkingMemory:true}});
   const c=A.recallCtx(A.viewCtx(game.world));
   for(const topic of ["write","how do I write a note?", "writing","note","public notes","message","leave a message","how to write on paper"]) {
     const s=recallTopic(topic,c,20);

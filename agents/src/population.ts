@@ -307,6 +307,9 @@ export class Population implements SpeechSink {
   readonly logins: LoginScheduler;
   /** TURN_CLOCK=1: paces every agent in lockstep turns (turnclock.ts) */
   turns: TurnCoordinator | null = null;
+  readyForTurns?: () => boolean;
+  onDecisionFrame?: (agents: Agent[], turn: number, gameTime: number | null) => void;
+  onRoundSaved?: (round: number) => void;
   /** thinking turns (THINK_TURN=1 with the turn clock): the world's thinkers and their counts (agent/thinkturn.ts) */
   thinkGate: ThinkGate | null = null;
   /** per-life model routing for the study arm (agent/router.ts); null without a life store */
@@ -431,7 +434,7 @@ export class Population implements SpeechSink {
         agentCount: c.agentCount, model: c.llmModelName, decisionCycleMs: c.decisionCycleMs, babyDecisionIntervalMs: c.babyDecisionIntervalMs,
         initialEves: c.initialEves, joinStaggerMs: admission.joinStaggerMs, joinJitter: c.joinJitter,
         admissionClock: c.turnClock ? "game" : "wall", familyRoomMaxHoldMs: admission.familyRoomMaxHoldMs, eveMinGapMs: admission.eveMinGapMs,
-        ...(c.turnClock ? { admissionSeed: c.genome?.seed ?? 0 } : {}),
+        ...(c.turnClock ? { admissionSeed: c.admissionSeed ?? c.genome?.seed ?? 0 } : {}),
         respawnDelayMs: [admission.respawnDelayMinMs, admission.respawnDelayMaxMs], llmOutagePauseMs: c.llmOutagePauseMs,
         llmMaxTokens: c.llmMaxTokens, llmReasoningEffort: c.llmReasoningEffort || null, llmProviderSort: c.llmProviderSort || null,
         llmProviderOrder: c.llmProviderOrder, llmStream: c.llmStream, llmPromptCache: c.llmPromptCache,
@@ -456,7 +459,7 @@ export class Population implements SpeechSink {
         timeScale: c.timeScale ?? 1,
         decideTimeoutMs: c.turnDecideTimeoutMs,
         babyIdleTurns: c.babyIdleTurns,
-        paused: () => !this.playing,
+        paused: () => !this.playing || this.readyForTurns?.() === false,
         // the model failing for everyone: hold the world instead of letting it run unplayed
         // (starving reflexes alone don't count as playing)
         holdWhen: holdRule(() => this.llm.health.status().ok),
@@ -473,7 +476,11 @@ export class Population implements SpeechSink {
         // the provider answered since t: the last success of any call (another agent's decision, a probe)
         serverAnswersSince: (t) => (this.llm.health.lastSuccessAt ?? 0) > t,
         onOwnCause: (a, on) => void ((a as Agent).ownCauseCalls = on),
-        onPhase: (phase) => this.writeTurnState(phase),
+        onPhase: (phase) => {
+          this.writeTurnState(phase);
+          if (phase === "decide" && this.turns)
+            this.onDecisionFrame?.(this.agents, this.turns.n, this.turns.gameTimeNow());
+        },
         onAdmissionBoundary: async gameTime => {
           try { return await this.logins.admissionBoundary(gameTime); }
           finally { this.admissionReport = undefined; }
@@ -491,6 +498,7 @@ export class Population implements SpeechSink {
                 eventsDir: this.log.dir, agents: this.agents, lives: this.extras.lives.book.lives.values(),
                 turn: this.turnState("idle"),
               });
+              this.onRoundSaved?.(n);
             } catch (e) {
               console.warn("Round checkpoint skipped", n, (e as Error).message);
             }

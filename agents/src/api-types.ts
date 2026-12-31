@@ -490,7 +490,7 @@ export interface RunEvent {
 // +-2.5; a child = mother + N(0, TRAIT_MUTATION_SD)).
 // ---------------------------------------------------------------------------
 
-export type TraitSource = "mock" | "adapter" | "steered";
+export type TraitSource = "mock" | "adapter" | "steered" | "unsteered";
 /** dimension name -> value (the trait setting p). Names come from StateResponse.traitDims. */
 export type Traits = Record<string, number>;
 

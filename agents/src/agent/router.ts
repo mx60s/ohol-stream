@@ -492,7 +492,7 @@ export class LifeRouter {
       this.deps.lives.setAdapter(e.lifeId, { arm, coefficients: {}, set: "", pod: route.pod, model: route.model, status: "base", routeKind: "control", ...(fixed ? { controlAdapter: fixed } : {}) });
       // without CONTROL_ADAPTER the record says so: controlAdapter null (plain base). LLM_MODEL may itself name an adapter
       // the pod serves (the pilots do this): then the record does not call it plain base
-      this.log("base", e.lifeId, { pod: route.pod, model: route.model, reason: this.cfg.genomeRelay ? "single endpoint, per-life activation vectors at relay" : controlReason(!!fixed, route.model), controlAdapter: fixed });
+      this.log("base", e.lifeId, { pod: route.pod, model: route.model, reason: this.cfg.genomeRelay ? "life identity verified for relay" : controlReason(!!fixed, route.model), controlAdapter: fixed });
       e.route = route;
       e.resolve(route);
       void this.genomeOf(e.lifeId);

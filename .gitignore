@@ -22,3 +22,8 @@ agents/logs-dev/
 docs/private/
 deploy/gpu/pods.txt
 __pycache__/
+
+# Local experiment artifacts
+/.colonies/
+/.native/
+/.venv/

@@ -65,6 +65,7 @@ export interface LoginPlanConfig {
   eveMinGapMs?: number;
   turnClock?: boolean;
   genome?: { seed: number };
+  admissionSeed?: number;
   gameAdmissions?: { joinStaggerMs: number; respawnDelayMinMs: number; respawnDelayMaxMs: number; familyRoomMaxHoldMs: number; eveMinGapMs: number;
     populationCaps?: { untilMs: number; limit: number }[] };
 }
@@ -316,7 +317,7 @@ export class LoginScheduler {
   /** Each delay uses its own draw, independent of request arrival order, arm name, or process restart. */
   private gameDelay(id: string, respawn: boolean): number {
     const timing = this.plan.gameAdmissions ?? this.plan;
-    const u = unitHash(`admission|${this.plan.genome?.seed ?? 0}|${id}|${respawn ? "respawn" : "join"}|${this.births.get(id) ?? 0}`);
+    const u = unitHash(`admission|${this.plan.admissionSeed ?? this.plan.genome?.seed ?? 0}|${id}|${respawn ? "respawn" : "join"}|${this.births.get(id) ?? 0}`);
     if (respawn) return timing.respawnDelayMinMs + u * Math.max(0, timing.respawnDelayMaxMs - timing.respawnDelayMinMs);
     const jitter = Math.min(1, Math.max(0, this.plan.joinJitter));
     return Math.max(0, timing.joinStaggerMs * (1 + jitter * (2 * u - 1)));

@@ -233,6 +233,8 @@ export const config = {
   agentCount: num("AGENT_COUNT", 4),
   /** stable prefix for login emails; same prefix = same bodies after a restart */
   runId: env.RUN_ID ?? "pilot1",
+  identitySeed: env.IDENTITY_SEED || "",
+  admissionSeed: env.ADMISSION_SEED ? Number(env.ADMISSION_SEED) : undefined,
   memoryMode: (env.MEMORY_MODE === "persistent" ? "persistent" : "per-life") as "per-life" | "persistent",
   /**
    * 1 = the note-taker: a yearly summary of this life ("YOUR NOTES") rewritten in the background
@@ -508,7 +510,7 @@ export const config = {
   // The private single-endpoint relay mixes activation vectors per request.
   // The transport path stays distinct from the original shared-A mixer.
   genomeRelay: env.OHOL_GENOME_RELAY === "1",
-  traitSource: (env.OHOL_GENOME_RELAY === "1" ? "steered" : studyArm === "mixed" ? "adapter" : "mock") as "mock" | "adapter" | "steered",
+  traitSource: (env.OHOL_STEERING === "1" ? "steered" : env.OHOL_GENOME_RELAY === "1" ? "unsteered" : studyArm === "mixed" ? "adapter" : "mock") as "mock" | "adapter" | "steered" | "unsteered",
   /** STUDY_ARM: "mixed" | "control" | null */
   studyArm,
   /**

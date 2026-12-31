@@ -315,7 +315,7 @@ function rememberKey(text: string): string {
 }
 
 export interface YearMemoryOptions {
-  /** Store one direct record per five years. Do not recursively summarize these records. */
+  /** Store one direct record per block. Do not recursively summarize these records. */
   directPeriods?: boolean;
   /** "notes" (MEMORY_SUMMARY=1): rewrite the headed notes; "years" (MEMORY_SUMMARY=years): one line per completed year */
   mode?: "notes" | "years";
@@ -417,7 +417,7 @@ export class YearMemory {
     const l = cleanText(line, ENTRY_CHARS);
     if (!l) return;
     this.entries.push(l);
-    if (this.entries.length > LOG_MAX * (this.o.directPeriods ? 5 : 1)) this.entries.shift();
+    if (this.entries.length > LOG_MAX * (this.o.directPeriods ? this.o.blockYears || 5 : 1)) this.entries.shift();
   }
 
   /** an action of the agent and its result */
@@ -626,7 +626,7 @@ export class YearMemory {
     this.decisions++;
     this.turns++;
     if (this.lastAt == null) this.lastAt = now;
-    const interval = this.o.everyTurns * (this.o.directPeriods ? 5 : 1);
+    const interval = this.o.everyTurns * (this.o.directPeriods ? this.o.blockYears || 5 : 1);
     const due = this.o.lockstep ? now - this.lastAt >= interval * this.o.cycleMs : this.decisions >= interval;
     if (this.mode === "years") return this.tickYears(now, due, age);
     if (!due || this.inFlight || (!this.entries.length && !this.asked.length)) return null;
@@ -670,7 +670,7 @@ export class YearMemory {
   /** years per block (0 = no blocks) */
   private get blockLen(): number {
     const n = Math.floor(this.o.blockYears ?? 0);
-    return this.mode === "years" && n >= 2 ? n : 0;
+    return this.mode === "years" && n >= (this.o.directPeriods ? 1 : 2) ? n : 0;
   }
 
   /** the year lines a block is made of */

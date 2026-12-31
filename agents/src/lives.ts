@@ -257,16 +257,7 @@ export interface ApplyResult {
 const NOTHING: ApplyResult = { life: null, changed: [], important: false, loggable: false, created: false };
 
 export class LifeBook {
-  // Segments within a continuing run share life IDs. Only verified extinction
-  // starts a new trio. The pilot supplies this before accepting any births.
-  succession: { starts: number[]; cohorts: { tiles: string[]; profiles: number[] }[] } = {
-    starts: [1], cohorts: [{tiles: ["-513,257","-508,257","-509,253"],profiles: [3,4,5]}],
-  };
-  private cohortOf(playerId: number) {
-    const i = this.succession.starts.findLastIndex(pid => pid <= playerId);
-    if (i < 0 || !this.succession.cohorts[i]) throw Error("Missing player cohort");
-    return i;
-  }
+  founding?: { identitySeed: string; tiles: string[]; profiles: number[]; noiseSeeds: number[]; namespace: string };
 
   readonly lives = new Map<string, LifeCore>();
   private byPlayer = new Map<number, string[]>();
@@ -410,10 +401,10 @@ export class LifeBook {
     let founder: { index: number; vertex: number | null; block: number | null } | null = null;
     let fallback: LifeGenome["fallback"] = null;
     if (l.motherPlayerId == null) {
-      const group = this.succession.cohorts[this.cohortOf(l.playerId)];
-      const birthSlot = group.tiles.indexOf(l.birthX + "," + l.birthY);
+      const group = this.founding;
+      const birthSlot = group?.tiles.indexOf(l.birthX + "," + l.birthY) ?? 0;
       if (birthSlot < 0) throw Error("Unmatched founder position");
-      const index = group.profiles[birthSlot];
+      const index = group ? group.profiles[birthSlot] : this.nextFounderIndex(l.runId);
       const s = params.founders === "simplex" ? simplexFounder(params, index) : null;
       founder = { index, vertex: s?.vertex ?? null, block: s?.block ?? null };
       ctx = { kind: "founder", founderIndex: index };
@@ -424,16 +415,9 @@ export class LifeBook {
       ctx = { kind: "no-mother" };
       fallback = !mother ? "mother-unknown" : "mother-without-genotype";
     }
-    // Pair D/E/F with West 87's noise by tile, without reusing child seeds 5,6,7.
-    // Later cohorts and children still draw from the native player ID.
-    let seedPlayer = l.playerId;
-    if (founder && this.cohortOf(l.playerId) === 0) {
-      const slot = this.succession.cohorts[0].profiles.indexOf(founder.index);
-      if (slot < 0 || slot > 2 || founder.index !== slot + 3) throw Error("Unexpected initial founder");
-      seedPlayer = [3, 4, 2][slot];
-    }
-    if (!founder && seedPlayer < 5) throw Error("Unexpected descendant id");
-    const seed = lifeSeed(params.seed, "west81-pair-2:" + seedPlayer);
+    const plan = this.founding;
+    const seedId = plan && founder ? plan.noiseSeeds[plan.profiles.indexOf(founder.index)] : l.playerId;
+    const seed = lifeSeed(params.seed, plan ? plan.namespace + ":" + seedId : l.lifeId);
     const draw = drawGenome(params, ctx, seed);
     l.genome = {
       model: params.model, traits: [...names], kind: draw.kind, g: draw.g, e: draw.e, p: draw.p, seed,
@@ -481,7 +465,7 @@ export class LifeBook {
       }
       if (g.kind === "no-mother") out.push({ lifeId: l.lifeId, problem: `drawn without its mother's genotype (${g.fallback ?? "mother-unknown"})` });
       if (g.kind === "founder" && g.founderVertex != null) {
-        const k = `${this.cohortOf(l.playerId)}:${g.founderBlock ?? 0}:${g.founderVertex}`;
+        const k = `${g.founderBlock ?? 0}:${g.founderVertex}`;
         const other = vertices.get(k);
         if (other) out.push({ lifeId: l.lifeId, problem: `founder on the same simplex vertex as ${other}` });
         else vertices.set(k, l.lifeId);
@@ -734,7 +718,7 @@ export class LifeBook {
       diedAt: null, ageAtDeath: null, deathReason: null, lostAt: null,
       childLifeIds: [],
       activity: emptyActivity(),
-      flower: pickFlower(lifeId, taken, inUse),
+      flower: pickFlower(this.founding ? this.founding.identitySeed + ":" + playerId : lifeId, taken, inUse),
       updatedAt: ev.t,
       logPath: null,
       ...(d.thinkNudge && typeof d.thinkNudge === "object" ? { thinkNudge: d.thinkNudge as LifeCore["thinkNudge"] } : {}),
@@ -803,7 +787,7 @@ export class LifeBook {
         const end = o.diedAt ?? (o.lostAt != null ? presumedEndAt(o) : Infinity);
         if (end > l.bornAt) (o.lineageId === l.lineageId ? taken : living).push(o.flower);
       }
-      l.flower = pickFlower(l.lifeId, taken, { living });
+      l.flower = pickFlower(this.founding ? this.founding.identitySeed + ":" + l.playerId : l.lifeId, taken, { living });
       out.push(l);
     }
     return out;

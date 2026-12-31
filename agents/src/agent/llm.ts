@@ -384,6 +384,7 @@ function retryAfterMs(h: string | null): number | null {
 }
 
 export class Llm {
+  lifeHeader?: (id: string) => string;
   totalCost = 0;
   calls = 0;
   failures = 0;
@@ -516,7 +517,9 @@ export class Llm {
             "content-type": "application/json",
             authorization: `Bearer ${this.cfg.llmApiKey}`,
             "x-title": "ohol-agents",
-            ...(opts.relayLifeId ? { "x-ohol-life-id": opts.relayLifeId } : {}),
+            ...(opts.relayLifeId ? this.lifeHeader
+              ? { "x-ohol-life": this.lifeHeader(opts.relayLifeId) }
+              : { "x-ohol-life-id": opts.relayLifeId } : {}),
           },
           body: JSON.stringify(body),
           signal: ctl.signal,

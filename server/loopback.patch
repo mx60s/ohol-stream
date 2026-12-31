@@ -1,0 +1,7 @@
+diff --git a/network/linux/SocketServerLinux.cpp b/network/linux/SocketServerLinux.cpp
+index e07249d..9f813d6 100644
+--- a/network/linux/SocketServerLinux.cpp
++++ b/network/linux/SocketServerLinux.cpp
+@@ -143 +143 @@
+-	address.sin_addr.s_addr = INADDR_ANY;
++	address.sin_addr.s_addr = htonl( INADDR_LOOPBACK );
