@@ -190,8 +190,7 @@ export function foodRules(timers) {
     assert.equal(gd.transition(0,6953).newTarget,2145);
     for (const actor of [210,382]) assert.equal(gd.transition(actor,279).newTarget,3946);
     for (const [id, target, seconds] of [
-      ...edits.map(e=>[e.id,e.target,e.seconds]),[763,761,600],
-
+      ...edits.map(e => [e.id, e.target, e.seconds]), [763, 761, 300 * gd.timerScale(763)],
     ]) {
       const t = gd.transition(-1,id);
       assert.deepEqual([t.newTarget,t.autoDecaySeconds,t.move],[target,seconds,0],'invalid timer '+id);

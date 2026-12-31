@@ -94,7 +94,7 @@ def validate(c):
     if any(v <= 0 for v in [*g["wildFoodSeconds"].values(), g["foodIntervalScale"], g["checkpointRounds"],
                               g["logLimitMiB"], p["thinkTurns"], p["historyMax"], p["historyKeep"]]):
         raise ValueError("Game timers, log limits and history lengths must be positive")
-    if (p["thinkNudgeRounds"] <= 0 or p["thinkRepeatCount"] < 0 or p["historyKeep"] > p["historyMax"]
+    if (p["thinkNudgeRounds"] < 2 or p["thinkRepeatCount"] < 0 or p["historyKeep"] >= p["historyMax"]
             or g["emberSeconds"] not in (10, 16) or g["objectTimerMultiplier"] not in (1, 2)):
         raise ValueError("Invalid nudge interval, history length or object timer")
     if not 1 <= p["memoryYears"] <= 5 or not 0 <= g["foodBonusSeconds"] or g["founderGraceYears"] < 0:
@@ -139,6 +139,9 @@ def environment(c, name):
         OHOL_STEERING=t["gain"] > 0, TRAIT_SEED=t["seed"], TRAIT_FOUNDER_SD=t["founderSd"],
         TRAIT_W_MOTHER=t["motherWeight"], TRAIT_W_CIV=t["communityWeight"],
         TRAIT_MUTATION_SD=t["mutationSd"], TRAIT_NOISE_SD=t["noiseSd"])
+    capacity = int((ROOT / "server/settings/maxPlayers.ini").read_text())
+    if g["population"] > capacity:
+        env["OHOL_SETTING_maxPlayers"] = g["population"]
     return {k: str(int(v) if isinstance(v, bool) else v) for k, v in env.items()}
 
 
