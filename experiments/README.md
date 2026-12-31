@@ -57,6 +57,8 @@ Run `shasum -a 256 -c NAME.tar.gz.sha256` in the storage directory after copying
 
 ## Checks
 
+With the native build present, the first command runs two isolated mock games and compares founder traits, reminder schedules and request hashes.
+
 ```sh
 .venv/bin/python -B -m unittest discover -s experiments
 .venv/bin/python -B -m unittest discover -s deploy/relay

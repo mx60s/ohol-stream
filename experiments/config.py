@@ -1,8 +1,10 @@
 """Resolve one experiment without using the shell's game settings."""
 import hashlib
+import importlib.metadata
 import json
 import math
 import os
+import platform
 from pathlib import Path
 import re
 import subprocess
@@ -173,14 +175,6 @@ def build_id():
     return dict(patches=expected, binary=actual)
 
 
-def python_runtime():
-    names = [line.split("==")[0] for line in (HERE / "requirements.lock").read_text().splitlines()]
-    script = ("import json,sys,platform,importlib.metadata as m;"
-              "installed={d.name.lower().replace('_','-'):d.version for d in m.distributions()};"
-              "print(json.dumps(dict(version=platform.python_version(),packages={k:installed.get(k) for k in sys.argv[1:]})))")
-    return json.loads(output(PYTHON, "-B", "-c", script, *names, env=BASE))
-
-
 def resolve(c, name, mock, rounds=None):
     validate(c)
     route = c["route"]
@@ -200,7 +194,8 @@ def resolve(c, name, mock, rounds=None):
     prompts["roles"] = read(HERE / "roles.json") if c["player"]["roles"] else {}
     src = source(ROOT, RUNTIME)
     plan = dict(schema=1, name=name, mock=mock, settings=c, source=src, native=build_id(),
-                node=output("node", "-v"), python=python_runtime(), durationSeconds=c["durationSeconds"], route=route,
+                node=output("node", "-v"), python=json.loads(output(PYTHON, "-B", __file__, env=BASE)),
+                durationSeconds=c["durationSeconds"], route=route,
                 stream=c["stream"] | (dict(director="heuristic", narratorIntervalMs=0) if mock else {}),
                 env=env, effective=effective, prompts=prompts)
     if route["kind"] == "vllm":
@@ -215,3 +210,9 @@ def resolve(c, name, mock, rounds=None):
             raise ValueError("Mock rounds must be a positive multiple of game.checkpointRounds")
     plan["sha256"] = digest(plan)
     return plan
+
+
+if __name__ == "__main__":
+    versions = {d.name.lower().replace("_", "-"): d.version for d in importlib.metadata.distributions()}
+    names = [line.split("==")[0] for line in (HERE / "requirements.lock").read_text().splitlines()]
+    print(json.dumps(dict(version=platform.python_version(), packages={k: versions.get(k) for k in names})))
