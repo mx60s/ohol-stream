@@ -32,7 +32,7 @@
       "emptyBananaPlant": 720, "wateredWildBush": 120
     },
     "fullSpeech": true,
-    "checkpointRounds": 10,
+    "checkpointRounds": 1,
     "logLimitMiB": 393216
   },
   "player": {

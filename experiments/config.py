@@ -210,8 +210,9 @@ def resolve(c, name, mock, rounds=None, *, resume=None, storage=None):
     from openrouter import Policy
     Policy(plan)
     if mock:
-        plan["mockRounds"] = rounds or c["game"]["checkpointRounds"]
-        if plan["mockRounds"] < 1 or plan["mockRounds"] % c["game"]["checkpointRounds"]:
+        interval = c["game"]["checkpointRounds"]
+        plan["mockRounds"] = rounds if rounds is not None else (10 if interval == 1 else interval)
+        if plan["mockRounds"] < 1 or plan["mockRounds"] % interval:
             raise ValueError("Mock rounds must be a positive multiple of game.checkpointRounds")
     if resume:
         plan["resume"] = resume

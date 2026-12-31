@@ -44,7 +44,10 @@ def parser():
         sub.set_defaults(plan=cmd=="plan", prior=None, config=None, model=None, checkpoint=None)
         if cmd == "resume":
             sub.add_argument("prior", metavar="SOURCE")
-            sub.add_argument("--checkpoint", type=int, metavar="ROUND", help="default latest committed round")
+            turn = sub.add_mutually_exclusive_group()
+            turn.add_argument("--turn", dest="checkpoint", type=int, metavar="N",
+                              help="restore the end of turn N, then play N+1 (default latest save)")
+            turn.add_argument("--checkpoint", type=int, metavar="N", help="alias for --turn")
             sub.add_argument("--plan", action="store_true", help="preview without starting")
         else:
             sub.add_argument("--from", dest="prior", metavar="RUN", help="inherit settings in a fresh world")
@@ -57,7 +60,7 @@ def parser():
         mode.add_argument("--paid", action="store_true", help="use the configured provider instead of mock responses")
         mode.add_argument("--mock", action="store_true", help="use scripted replies")
         sub.add_argument("--backup", action="store_true", help="also back up this rehearsal to configured Modal volumes")
-        sub.add_argument("--rounds", type=int, help="additional rehearsal rounds, default one checkpoint interval")
+        sub.add_argument("--rounds", type=int, help="additional rehearsal turns, default 10 with per-turn saves")
         sub.add_argument("--json", action="store_true", help="print the resolved manifest without prompts")
         sub.add_argument("--expect", metavar="SHA256", help="require this exact plan and skip prompts")
     sub = actions.add_parser("diff", help="compare saved manifests and prompts")
@@ -120,8 +123,12 @@ def configure(args):
         folder(args.prior)
         if prior["mock"] != mock:
             raise ValueError("Match the original mode. Continuing a provider run requires --paid")
-        resume = checkpoints.select(prior, args.checkpoint)
+        prior, resume = checkpoints.branch(prior, args.checkpoint)
+        if args.plan:
+            checkpoints.check(resume)
+        interval = c["game"]["checkpointRounds"]
         merge(c, {k:v for k,v in prior["settings"].items() if k not in ("durationSeconds", "budgetUsd")})
+        c["game"]["checkpointRounds"] = interval
     elif args.prior:
         merge(c, prior["settings"])
     args.overlay = None
@@ -176,7 +183,7 @@ def preview(plan, prior, inherited):
     mode = "rehearsal" if mock else c["route"]["provider"]
     print(f"{plan['name']} · {mode} · {c['model']} · revision {revision}")
     if resume:
-        print(f"Continuing {resume['name']} at round {resume['round']} · new session limits")
+        print(f"Restoring {resume['name']} after turn {resume['round']} · next turn {resume['round'] + 1} · new limits")
     else:
         print(f"Fresh world · settings from {inherited or 'defaults.json'} · seed {g['seed']}")
     print(f"{len(g['founders'])} founders · {g['population']} slots · personality gain {c['personality']['gain']} · "
@@ -194,7 +201,8 @@ def preview(plan, prior, inherited):
         spend = f"Player cap ${c['budgetUsd']}" if c["budgetUsd"] else "Player cap off · all available credit may be used"
     print(f"Time limit {duration} · {spend}")
     destination = f"Modal copies · {volumes['runs']} + {volumes['backups']}" if volumes else "Local storage only"
-    print(f"Checkpoint every {g['checkpointRounds']} rounds · {destination}")
+    cadence = "Every turn saved" if g["checkpointRounds"] == 1 else f"Saving every {g['checkpointRounds']} turns (gaps between saves)"
+    print(f"{cadence} · {destination}")
     if prior:
         compare(prior, plan)
     elif c != read(HERE / "defaults.json"):
@@ -280,7 +288,7 @@ def execute(args):
     elif cmd == "restore":
         storage.restore(args.name, args.backup)
     elif cmd == "checkpoints":
-        print("Rounds", *sorted(checkpoints.rounds(record(args.name))))
+        checkpoints.describe(record(args.name))
     elif cmd in ("plan", "run", "resume"):
         start(args)
     elif cmd == "settings":

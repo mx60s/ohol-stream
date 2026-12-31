@@ -19,7 +19,7 @@ The launch rule is to ask about this session and show the rest. A terminal launc
 | Choice | Assumption |
 | --- | --- |
 | New record name | Ask if omitted. An existing name cannot be reused. |
-| Fresh or saved world | `run` starts fresh, even with `--from`. `resume SOURCE NEW` uses the latest completed checkpoint unless you choose `--checkpoint N`. |
+| Fresh or saved world | `run` starts fresh, even with `--from`. `resume SOURCE NEW` uses the latest completed checkpoint unless you choose `--turn N`. |
 | Inference | Scripted rehearsal unless you pass `--paid`. Resume requires the same mode as its parent. |
 | Time | Ask for wall time. Enter accepts the displayed value. Use `off`, `90m`, `2h`, `1d` or whole seconds. Default off. |
 | Player spending | Ask for USD on hosted paid games. Default off. Uncapped games can spend all available provider credit. Camera, narration, Modal storage and GPU rental are separate. Qwen does not meter GPU cost here. |
@@ -51,7 +51,7 @@ Configuration applies in order from defaults, optional `--from`, `--config`, `--
 | Player | Community, home base, founder/parent roles, edible labels and loop recovery are on. Memory uses five-year periods and reflection runs in the background. New games use the [session 010 clothing menu and searches](../deploy/west89/clothing-release.json). |
 | Personality | Seed, founder profile order, noise, inheritance and mutation are recorded. Hosted play uses gain 0. [qwen.json](qwen.json) selects a self-hosted model with gain 0.5. |
 | Stream | Jev every 10 seconds, 30-second minimum shot, four-minute maximum and eight-second death hold. Set `stream.director=heuristic` for a free camera. Set `stream.narratorIntervalMs=90000` to enable occasional captions. |
-| Run length | Rehearsals use one checkpoint by default. `--rounds 100` runs ten at the default interval. Both session limits use 0 for off. Extinction, provider credit, service or checkpoint failures and low disk space can still end play. The 384 GiB threshold applies only to eligible rotated logs older than 24 hours. The launcher stops near 2 GiB of free disk. |
+| Run length | Rehearsals last ten turns by default. Use `--rounds 100` for 100 turns. With a custom save interval above one, rehearsals default to one interval and must end on a save. Both session limits use 0 for off. Extinction, provider credit, service or checkpoint failures and low disk space can still end play. The 384 GiB threshold applies only to eligible rotated logs older than 24 hours. The launcher stops near 2 GiB of free disk. |
 
 ### What a player sees
 
@@ -96,16 +96,22 @@ A checkpoint contains the plan and launch arguments under `checkpoint/` alongsid
 
 ```sh
 ./ohol checkpoints trial
-./ohol resume trial branch --checkpoint 10 --plan
-./ohol resume trial branch --checkpoint 10 --rounds 20
+./ohol resume trial branch --turn 7 --rounds 3 --plan
+./ohol resume trial branch --turn 7 --rounds 3
 ./ohol diff trial branch
 ```
 
-This rehearsal continues from round 10 to round 30. `--rounds` counts additional rounds in whole checkpoint intervals. A paid continuation needs `--paid` instead. Only `durationSeconds` and `budgetUsd` are adjustable on resume. The new plan records the source plan and checkpoint hashes. A code change requires reviewing `--plan` and supplying its `--expect` hash. Incompatible native builds, player prompts and game settings are rejected even with a reviewed hash.
+Turn numbers refer to completed world turns, starting at 1. This example restores the end of turn 7 and plays turns 8, 9 and 10. To redo turn 7, select turn 6. To start over, use `run --from trial`. Omit `--turn` to select the latest save. The older spelling `--checkpoint` still works. A paid continuation needs `--paid` in place of `--rounds`.
+
+The default save interval is one turn. Choosing a larger `game.checkpointRounds` on a new game reduces disk usage and leaves gaps in recovery. `--from` inherits the original cadence. A continuation uses the current default interval going forward, including when the source saved less often. A failed or unfinished turn has no usable save. Missing turns cannot be reconstructed from positions or model replies. The launcher refuses to substitute a nearby turn.
+
+`./ohol checkpoints branch` shows the available ranges for each part of its history. A turn before the split comes from the parent. A later turn must come from the branch, even if the parent has a save with the same number. Restore the matching parent record if it is on another machine. A rollback leaves the original game and any running processes alone. A paid branch can run alongside a paid parent, with separate charges.
+
+`--plan` checks the checkpoint data and roster offline. It never starts a game. Only `durationSeconds` and `budgetUsd` are adjustable on resume. The new plan records the source plan and checkpoint hashes. A code change requires reviewing `--plan` and supplying its `--expect` hash. Incompatible native builds, player prompts and game settings are rejected even with a reviewed hash.
 
 The launcher checks the saved launch and plan, verifies each compressed object and restores into a new folder. It checks the world clock, players, memories and traits before play. `reconnected.json` records who came back and the server random epoch. An interrupted parent does not need a final report. A corrupt latest round fails explicitly. Choose an older intact round yourself.
 
-The server advances its random epoch and consumes new ID numbers while reconnecting saved players. Existing identities persist. Future births and outcomes can diverge from uninterrupted play. For paired continuations use the same parent round. The new viewer gets fresh observations. Older exploration and full prior request history remain with the parent. Recovery requires launcher checkpoints with embedded `resolved.json` and `launch.json`. Legacy hosted saves use their own controller.
+The server advances its random epoch and consumes new ID numbers while reconnecting saved players. Existing identities persist. A pending action or model response may be interrupted. Future births and outcomes can diverge from uninterrupted play. For paired continuations use the same parent round. The new viewer gets fresh observations. Older exploration and full prior request history remain with the parent. Recovery requires launcher checkpoints with embedded `resolved.json` and `launch.json`. Legacy hosted saves use their own controller.
 
 ## Private storage
 
@@ -120,7 +126,7 @@ The server advances its random epoch and consumes new ID numbers while reconnect
 
 The Modal connection lives in the chosen run directory's private `.modal.json`. For a new directory or computer, install and authenticate the Modal CLI and run `./ohol storage --enable PROFILE` against existing volumes. Defaults are environment `main`, `ohol-experiment-runs` and `ohol-experiment-backups`. Use `--environment`, `--runs` and `--backups` with `--enable` to specify others. Run this once per `OHOL_RUNS` directory. Switching directories without connecting storage gives local-only recording.
 
-On a connected launch, both upload destinations must accept the initial record before the game starts. A background worker copies completed checkpoints and logs as play proceeds. It catches up after slow transfers, retries failed copies and syncs again at shutdown. Closing the viewer also syncs its log when connected to the same destinations. Use `./ohol list` for the last round copied to both volumes. Check `backup.json` for the detailed result. Retry with `./ohol backup NAME`. The legacy `BACKUP=off` switch controls an older in-game uploader. The launcher handles Modal independently.
+On a connected launch, both upload destinations must accept the initial record before the game starts. The first checkpoint triggers a background upload. Further uploads combine new turns and logs, waiting 30 seconds between batches. A failed upload retries, and a final sync runs at shutdown. A sudden host loss can leave the remote copies behind the last local save. Closing the viewer also syncs its log when connected to the same destinations. Use `./ohol list` for the last round copied to both volumes. Check `backup.json` for the detailed result. Retry with `./ohol backup NAME`. The legacy `BACKUP=off` switch controls an older in-game uploader. The launcher handles Modal independently.
 
 Each volume holds compressed blocks and publishes a checksummed manifest last. Restore verifies the blocks and launch before exposing the directory. Old blocks can accumulate. Both copies share the same Modal workspace and access controls. The working files still live on the game host. Keep free space above the 2 GiB reserve. A checkpoint must fit the native archive reader's 1.5 GiB uncompressed and 8 MiB manifest limits. Per-run archives and both cloud copies contain private conversations and model replies. Keep them out of Git and off public sites.
 

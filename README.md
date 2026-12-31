@@ -14,7 +14,7 @@ Use Node 24, Python 3.12, uv, Git, Make and a C++ compiler on macOS or Linux. Th
 ./ohol stream trial
 ```
 
-The rehearsal uses scripted replies, a free camera and no credentials. It checks three founders and a ten-round checkpoint. The [OBS browser source](http://127.0.0.1:8790/stream.html) shows live play or the final frame. Run the stream in a second terminal to watch a longer game. Ctrl-C closes that process. [Camera, narration and hosting](deploy/spectator/README.md)
+The rehearsal uses scripted replies, a free camera and no credentials. It checks three founders and saves all ten turns. The [OBS browser source](http://127.0.0.1:8790/stream.html) shows live play or the final frame. Run the stream in a second terminal to watch a longer game. Ctrl-C closes that process. [Camera, narration and hosting](deploy/spectator/README.md)
 
 ## Change one thing
 
@@ -46,11 +46,11 @@ Use `OPENROUTER_API_KEY` for hosted play. Jev directs paid streams and narration
 
 ```sh
 ./ohol checkpoints trial
-./ohol resume trial continuation --plan
-./ohol resume trial continuation
+./ohol resume trial continuation --turn 7 --plan
+./ohol resume trial continuation --turn 7
 ```
 
-Use `--checkpoint 10` to pick a round. Otherwise the latest completed checkpoint wins. Add `--paid` for a paid parent. Every continuation gets its own name, receipts and limits. [Recovery and repeatability](experiments/README.md#continue-from-a-checkpoint)
+The example restores the end of turn 7 and starts with turn 8 in a new directory. Omit `--turn` for the latest save. New games save every completed turn by default. Older games can resume only at the turns they saved. Add `--paid` for a paid parent. Every continuation gets its own name, receipts and limits. [Recovery and repeatability](experiments/README.md#continue-from-a-checkpoint)
 
 ## Keep records private
 

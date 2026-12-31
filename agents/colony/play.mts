@@ -85,7 +85,7 @@ async function boot() {
     finally { socket.destroy(); }
   }, 60);
   const [clock, paused] = read("world/mtsClockNow.txt").trim().split(/\s+/).map(Number);
-  assert.equal(clock, plan.resume?.gameTime ?? config.studyGameStartS);
+  assert(Math.abs(clock - (plan.resume?.gameTime ?? config.studyGameStartS)) < 0.001);
   if (restore) {
     const boot = randomBoot(world, game.seed);
     assert(boot.epoch === restore.epoch && Math.abs(boot.gameTime - clock) < 0.001);
@@ -129,7 +129,8 @@ async function play(gd: GameData) {
       try {
         if (!reconnect(a, info)) return;
         assert.equal(pop.turns?.n, plan.resume.round);
-        assert.equal(pop.turns?.gameTimeNow(), plan.resume.gameTime);
+        const time = pop.turns?.gameTimeNow();
+        assert(time != null && Math.abs(time - plan.resume.gameTime) < 0.001);
         save("reconnected.json", {source: plan.resume, epoch, eventsDir: log.dir, previousSegment: segment,
           players: prior.filter(l => l.diedAt == null).map(l => l.playerId)});
         admitted = true;

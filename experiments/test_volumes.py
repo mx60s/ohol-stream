@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from config import digest
+from config import digest, sha
 import volumes
 
 
@@ -120,6 +120,65 @@ class VolumeTests(unittest.TestCase):
         self.assertEqual(len(self.volume.writes), 2)
         self.download()
         self.assertTrue((self.dest / "logs/llm.jsonl").read_text().endswith("partial tail\n"))
+
+    def test_v1_download_and_incremental_upgrade(self):
+        entries = {}
+        for f in self.game.rglob("*"):
+            if f.is_file():
+                raw = f.read_bytes()
+                entries[f.relative_to(self.game).as_posix()] = [len(raw), f.stat().st_mtime_ns, [sha(raw)]]
+                self.volume.data["/game/objects/" + sha(raw)] = zlib.compress(raw)
+        v1 = dict(schema=1, name="game", entries=entries)
+        self.volume.data["/game/launch.json"] = (self.game / "launch.json").read_bytes()
+        self.volume.data["/game/manifest.json"] = json.dumps(dict(v1, sha256=digest(v1))).encode()
+        self.assertEqual(self.download()["lastCheckpoint"], 10)
+        self.dest = self.root / "upgrade"
+        self.put("checkpoints/game-r1-a/round-00000011/manifest.sha256", "next")
+        self.upload()
+        self.assertEqual(self.download()["lastCheckpoint"], 11)
+        self.assertEqual((self.dest / "checkpoints/.objects/body.gz").read_bytes(), b"compressed")
+
+    def test_shards_bound_the_manifest_and_skip_unchanged_files(self):
+        for i in range(70):
+            self.put(f"checkpoints/.objects/{i}.gz", f"data {i}")
+        with patch.object(volumes, "SHARD_FILES", 32):
+            sent = self.upload()
+        first = json.loads(self.volume.data["/game/manifest.json"])
+        self.assertEqual(len(first["shards"]), 3)
+        self.assertFalse(any(k.startswith("checkpoints/") for k in first["entries"]))
+        self.assertLess(sent["uploadedBlocks"], 12)
+        with patch.object(volumes, "_blocks", side_effect=AssertionError("opened unchanged file")):
+            self.assertEqual(self.upload()["uploadedBlocks"], 0)
+        self.put("checkpoints/.objects/new.gz", "new")
+        self.assertEqual(self.upload()["uploadedBlocks"], 2)
+        second = json.loads(self.volume.data["/game/manifest.json"])
+        self.assertEqual(second["shards"][:-1], first["shards"])
+        self.assertEqual(self.download()["files"], sent["files"] + 1)
+        self.assertEqual((self.dest / "checkpoints/.objects/69.gz").read_text(), "data 69")
+        self.assertFalse((self.dest / ".volume-index").exists())
+
+    def test_packed_checkpoint_guards_and_remote_verification(self):
+        self.upload()
+        self.upload()
+        index = next((self.game / ".volume-index").iterdir())
+        index.write_bytes(zlib.compress(b"bad cache"))
+        self.assertEqual(self.upload()["uploadedBlocks"], 0)
+        self.put("checkpoints/.objects/body.gz", "changed data")
+        with self.assertRaisesRegex(ValueError, "Immutable"):
+            self.upload()
+        key = "/game/objects/" + index.name
+        self.volume.data[key] = zlib.compress(b"bad remote index")
+        with self.assertRaisesRegex(ValueError, "Corrupt"):
+            self.download()
+        self.assertFalse(self.dest.exists())
+
+    def test_split_checkpoint_packs_and_large_files(self):
+        for name, size in [("a", 600000), ("b", 600000), ("large", volumes.BLOCK + 7)]:
+            self.put(f"checkpoints/.objects/{name}.gz", name[0] * size)
+        self.upload()
+        self.download()
+        for path in (self.game / "checkpoints/.objects").iterdir():
+            self.assertEqual((self.dest / "checkpoints/.objects" / path.name).read_bytes(), path.read_bytes())
 
     def test_failed_publication_keeps_old_snapshot_and_can_retry(self):
         self.volume.interrupt = True

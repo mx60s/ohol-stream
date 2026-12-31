@@ -30,7 +30,8 @@ def transfer(config, volume, command, *args):
                MODAL_ENVIRONMENT=config["environment"], MODAL_PROFILE=config["profile"])
     cmd = [python, "-B", HERE / "volumes.py", command, *args[:1], config[volume], *args[1:]]
     try:
-        result = subprocess.run(cmd, env=env, text=True, stdout=subprocess.PIPE, timeout=90 if command in ("check", "list") else None, check=True)
+        timeout = {"check": 90, "list": 90, "upload": 3600}.get(command)
+        result = subprocess.run(cmd, env=env, text=True, stdout=subprocess.PIPE, timeout=timeout, check=True)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         raise ValueError(f"Modal {command} failed on {config[volume]}") from None
     return json.loads(result.stdout)
@@ -121,6 +122,7 @@ def watch_checkpoints(config, path):
                 if saved > last:
                     sync(config, path)
                     last = saved
+                    done.wait(30)
             except (ValueError, OSError) as exc:
                 print(f"Backup pending. {exc}", file=sys.stderr, flush=True)
                 done.wait(30)

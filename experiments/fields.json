@@ -30,7 +30,7 @@
   "game.wildFoodSeconds.emptyBananaPlant": "Game seconds for an empty banana plant to recover.",
   "game.wildFoodSeconds.wateredWildBush": "Game seconds from watered wild bush to fruiting.",
   "game.fullSpeech": "Allow up to 200 characters and coordinates from age five. Younger children still have age-based limits.",
-  "game.checkpointRounds": "Save every N completed rounds, N ≥ 1. A rehearsal lasts one interval unless --rounds selects a multiple.",
+  "game.checkpointRounds": "Save every completed turn by default. Set N > 1 to save only multiples of N and give up recovery between them.",
   "game.logLimitMiB": "Pruning threshold in MiB for eligible rotated logs over 24 hours old. Active files, checkpoints and world data are outside this threshold.",
   "player.roles": "Ask founders to choose roles during year one. Ask mothers to assign a role when a surviving child turns five. Each prompt lasts one year.",
   "player.clothing": "Offer wear and undress from age three on the ground, clothing searches and a worn-item list. Set false for the session 009 menu.",
