@@ -9,7 +9,7 @@ import { storeRound } from "./archive.ts";
 
 export const databases = "biome curseCount curses eve floor floorTime grave lookTime map mapTime meta playerStats statue statueTime trust".split(" ");
 export const state = "biomeRandSeed lastEveLocation mtsBirthReady mtsClockGame mtsFounderLanguages mtsFamilyNames mtsGameplayRandomEpoch mtsGameplayRandomLog mtsLanguageLearning mtsLineageFamilies mtsPeriodicPlacements playerSaves recentPlacements timeScaleEpoch mtsClockNow".split(" ");
-const extra = ["eveRadius", "landingLocations", "shutdownLongLineagePos", "mapDummyRecall"];
+export const extra = ["eveRadius", "landingLocations", "shutdownLongLineagePos", "mapDummyRecall"];
 const receipt = "mtsCheckpointReady.txt";
 const json = (data: unknown) => Buffer.from(JSON.stringify(data) + "\n");
 function check(ok: unknown, reason: string): asserts ok {

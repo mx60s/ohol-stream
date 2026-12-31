@@ -2,8 +2,8 @@
   "model": "deepseek/deepseek-v4.1-flash-1214",
   "reflectionModel": "",
   "memoryModel": "",
-  "budgetUsd": 120.0,
-  "durationSeconds": 43200,
+  "budgetUsd": 0.0,
+  "durationSeconds": 0,
   "route": {
     "kind": "openrouter",
     "provider": "wafer/us",

@@ -884,8 +884,10 @@ export class Agent implements TurnAgent<TurnPlan> {
     return this.awayFrom != null;
   }
 
-  expectBody(playerId: number) {
-    if (this.status !== "alive") this.awayFrom = playerId;
+  expectBody(playerId: number, children: number[] = []) {
+    if (this.status === "alive") return;
+    this.awayFrom = playerId;
+    this.knownKids = new Set(children);
   }
 
   stop() {
@@ -1150,7 +1152,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     this.acqLive = false;
     this.pending = [];
     this.lastSnap = null;
-    this.knownKids = new Set();
+    if (this.awayFrom == null) this.knownKids.clear();
     this.cryAlerted.clear();
     this.recallPointerRound = null;
     this.dangerAlerts = new Map();
@@ -1324,7 +1326,7 @@ export class Agent implements TurnAgent<TurnPlan> {
     const nudge = this.nudgeRecord(me.id);
     this.ev("birth", isEve ? `${this.id} appeared as an Eve (age ${age.toFixed(0)})` : `${this.id} was born to mother #${me.ancestors[0]}`, {
       playerId: me.id, motherId: me.ancestors[0] ?? null, eve: isEve, generation: me.ancestors.length + 1, lifeIndex: this.lifeIndex, x: me.x, y: me.y,
-      age: Math.round(age * 100) / 100, female: me.female, displayId: me.displayId, ...nudge,
+      age: Math.round(age * 100) / 100, female: me.female, displayId: me.displayId, ...nudge, ...this.roundField(),
       // turn clock: when this body was age 0 on the server's game clock (LifeBook tells a recycled player id apart by it)
       ...(born?.game ? { bornGame: Math.round(born.t * 1000) / 1000 } : {}),
     });

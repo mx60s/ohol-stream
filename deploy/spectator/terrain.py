@@ -6,7 +6,7 @@ import os
 import time
 
 from routes import _Body
-from source import position, regular
+from source import is_segment, position, regular
 
 
 class Terrain:
@@ -46,7 +46,7 @@ class Terrain:
         people = {r["playerId"]: r["agentId"] for r in current.lives}
         logs = self.source.root / "logs"
         for folder in sorted(logs.glob(self.source.run + "-*")):
-            if not folder.is_dir() or folder.resolve() != folder:
+            if not is_segment(self.source.run, folder.name) or not folder.is_dir() or folder.resolve() != folder:
                 continue
             for path in sorted(folder.glob("tiles*.jsonl*")):
                 stamp = regular(path)

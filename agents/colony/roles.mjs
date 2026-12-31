@@ -2,9 +2,9 @@ export function roleWindows(prompts, round, year) {
   const alive = new Set();
   const windows = [];
   return {
-    birth({playerId, motherId, eve}) {
+    birth({playerId, motherId, eve}, bornRound = round()) {
       alive.add(playerId);
-      const start = round() + (eve ? 0 : 5 * year);
+      const start = bornRound + (eve ? 0 : 5 * year);
       windows.push({player: eve ? playerId : motherId, child: eve ? null : playerId,
         kind: eve ? 'founder' : 'parent', start, end: start + year});
     },

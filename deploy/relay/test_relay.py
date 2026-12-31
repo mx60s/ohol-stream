@@ -2,6 +2,7 @@
 import asyncio
 from copy import deepcopy
 import json
+import math
 from pathlib import Path
 import tempfile
 import time
@@ -95,13 +96,30 @@ class PromptTests(unittest.TestCase):
                 policy.prepare(request(kind))
 
     def test_invalid_settings(self):
-        for value in (0, "nan", -1, 121):
+        for value in ("nan", "inf", -1):
             with self.assertRaises(ValueError):
                 microdollars(value)
+        self.assertEqual(microdollars("500.25"), 500_250_000)
+        self.assertEqual(microdollars("0.0000001"), 0)
         config = example()
         config["route"]["maxPromptPrice"] = float("inf")
         with self.assertRaises(ValueError):
             Policy(config)
+
+    def test_session_duration(self):
+        def deadline(seconds):
+            plan = dict(example(), durationSeconds=seconds)
+            return Relay(Path("."), plan, None, "", None).deadline
+
+        self.assertEqual(deadline(0), math.inf)
+        self.assertEqual(Relay(Path("."), example(), None, "", None).deadline, math.inf)
+        before = time.monotonic()
+        limit = deadline(86400)
+        self.assertLessEqual(before + 86400 + 145, limit)
+        self.assertLessEqual(limit, time.monotonic() + 86400 + 145)
+        for invalid in (-1, False, "0", None):
+            with self.assertRaises(ValueError):
+                deadline(invalid)
 
 
 class Reply:
@@ -160,15 +178,18 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(tmp.cleanup)
         self.folder = Path(tmp.name)
         self.receipts = self.folder / "receipts.jsonl"
-        file = self.receipts.open("xb")
-        self.addCleanup(file.close)
+        self.file = self.receipts.open("xb")
+        self.addCleanup(self.file.close)
         self.provider = Provider()
-        self.ledger = Ledger(file, microdollars("2"))
-        self.relay = Relay(self.folder, example(), self.provider, "private-upstream", self.ledger)
-        handshake = await self.relay.start()
-        self.addAsyncCleanup(self.relay.runner.cleanup)
         self.http = aiohttp.ClientSession(trust_env=False)
         self.addAsyncCleanup(self.http.close)
+        await self.connect(example())
+
+    async def connect(self, plan):
+        self.ledger = Ledger(self.file, microdollars(plan["env"]["MAX_COST_USD"]))
+        self.relay = Relay(self.folder, plan, self.provider, "private-upstream", self.ledger)
+        handshake = await self.relay.start()
+        self.addAsyncCleanup(self.relay.runner.cleanup)
         self.base = handshake["base"]
         self.headers = {"Authorization": "Bearer " + handshake["token"], "X-OHOL-Life-ID": "trial-r1-abc:1"}
 
@@ -226,6 +247,37 @@ class LoopbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post(request())).status, 402)
         self.assertEqual(len(self.provider.calls), 6)
         self.assertTrue(self.relay.stop.exists())
+
+    async def test_no_session_cap_still_enforces_provider_credit(self):
+        plan = dict(example(), durationSeconds=0)
+        plan["env"]["MAX_COST_USD"] = "0.0"
+        await self.connect(plan)
+        self.assertEqual(self.ledger.budget, math.inf)
+        self.assertEqual(self.relay.ceiling, 3_000_000)
+        self.ledger.used = 2_000_000
+        self.assertEqual((await self.post(request())).status, 200)
+        self.assertEqual(self.ledger.used, 2_000_007)
+        self.assertLessEqual(self.provider.calls[0][1]["timeout"].total, 90)
+        self.ledger.used = self.relay.ceiling - 1
+        self.assertEqual((await self.post(request())).status, 402)
+        self.assertEqual(len(self.provider.calls), 1)
+        self.assertTrue(self.relay.stop.exists())
+
+    async def test_resume_accepts_only_the_original_run(self):
+        plan = dict(example(), name="continuation", resume={"runId": "trial-r1-abc"})
+        plan["env"]["RUN_ID"] = "trial"
+        await self.connect(plan)
+        self.assertFalse(self.relay.life.fullmatch("trial-r1-other:1"))
+        self.assertFalse(self.relay.life.fullmatch("continuation-r1-abc:1"))
+        for life in ("trial-r1-abc:1", "trial-r1-abc.2:1", "trial-r1-abc:2"):
+            self.assertEqual((await self.post(request(), **{"X-OHOL-Life-ID": life})).status, 200)
+        self.assertEqual(self.relay.run_id, "trial-r1-abc")
+        self.assertEqual(self.ledger.count, 3)
+        self.assertEqual((await self.post(request(), **{"X-OHOL-Life-ID": "trial-r2-abc:1"})).status, 400)
+        self.assertEqual(len(self.provider.calls), 3)
+        plan["resume"]["runId"] = "other-r1-abc"
+        with self.assertRaises(ValueError):
+            await self.connect(plan)
 
     async def test_backoff_does_not_extend_or_reserve_when_already_busy(self):
         self.provider.status = 429

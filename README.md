@@ -27,11 +27,13 @@ The rehearsal uses scripted replies, a free camera and no credentials. It checks
 ./ohol archive variant
 ```
 
-Every run starts a **fresh world**. A unique name keeps its logs separate. `--from` inherits a previous run’s settings. Without it the launcher uses the versioned defaults and compares against the latest completed run in the same mode. Add `--expect SHA256` to the reviewed command with `run` in place of `plan` to refuse any change. [Settings and comparisons](experiments/README.md)
+`run` starts a **fresh world**. Use `resume` for a saved world. A unique name keeps its logs separate. `--from` inherits a previous run’s settings. Without it the launcher uses the versioned defaults and compares against the latest completed run in the same mode. Add `--expect SHA256` to the reviewed command with `run` in place of `plan` to refuse any change. [Settings and comparisons](experiments/README.md)
 
 ## Real model calls
 
-`plan` never calls a provider. `run --paid` needs clean runtime files and credentials in the shell. The West 89 player route uses DeepSeek V4.1 Flash 1214 via Wafer US with steering off. A session ends by 12 hours or the $120 player limit. Review a smaller budget first.
+`plan` never calls a provider. `run --paid` needs clean runtime files and credentials in the shell. The West 89 player route uses DeepSeek V4.1 Flash 1214 via Wafer US with steering off. The time and spending limits both default to **off**. Uncapped OpenRouter play can use all available provider credit.
+
+In a terminal, `./ohol run --paid` asks for the new name and any limits you haven't specified. Enter accepts the displayed values. Check the settings and changes before answering yes to start. For a scripted launch, use the same arguments as the preview and add `--expect` with the plan hash. Scripts, `--json` and `--expect` skip questions. [Launch choices](experiments/README.md#before-a-game)
 
 ```sh
 ./ohol plan pilot --paid --set budgetUsd=5 --set durationSeconds=1800
@@ -40,9 +42,21 @@ Every run starts a **fresh world**. A unique name keeps its logs separate. `--fr
 
 Use `OPENROUTER_API_KEY` for hosted play. Jev directs paid streams and narration is off. Stream calls bill separately. Qwen uses a separately provisioned worker with its own GPU costs. Both routes share the game and [prompt formatter](deploy/relay/prompts.py).
 
+## Continue a game
+
+```sh
+./ohol checkpoints trial
+./ohol resume trial continuation --plan
+./ohol resume trial continuation
+```
+
+Use `--checkpoint 10` to pick a round. Otherwise the latest completed checkpoint wins. Add `--paid` for a paid parent. Every continuation gets its own name, receipts and limits. [Recovery and repeatability](experiments/README.md#continue-from-a-checkpoint)
+
 ## Keep records private
 
-`OHOL_RUNS` selects a storage directory, defaulting to ignored `.colonies/`. Use the same absolute path in each terminal. Choose a volume with room for logs and checkpoints before a long run. `./ohol stop NAME` requests shutdown. After the game and stream have closed, `./ohol archive NAME` writes a private tarball and SHA-256 file beside the original. Keep these off Git and out of the public site.
+`OHOL_RUNS` selects a storage directory, defaulting to ignored `.colonies/`. Use the same absolute path in each terminal. Run `./ohol storage` to check free space and the two private Modal destinations. Once connected, paid games copy launch records, checkpoints and logs automatically. Rehearsals stay local unless started with `--backup`. The game still needs local disk space. [Backup and restore](experiments/README.md#private-storage)
+
+`./ohol stop NAME` requests shutdown. After the game and stream have closed, `./ohol archive NAME` writes a private tarball and SHA-256 file beside the original. Keep these off Git and out of the public site.
 
 ## West 89
 

@@ -12,11 +12,35 @@
 | Where do traits come from? | [Inheritance](../agents/src/traits.ts) and [assignment](../agents/src/lives.ts). The sibling `ohol-traits/steering` package projects traits onto the model. |
 | Who controls the camera? | [Spectator](../deploy/spectator/README.md) reads the logs and runs the [director](../agents/src/director.ts). The game has no second camera. |
 
+## Before a game
+
+The launch rule is to ask about this session and show the rest. A terminal launch asks only for missing choices.
+
+| Choice | Assumption |
+| --- | --- |
+| New record name | Ask if omitted. An existing name cannot be reused. |
+| Fresh or saved world | `run` starts fresh, even with `--from`. `resume SOURCE NEW` uses the latest completed checkpoint unless you choose `--checkpoint N`. |
+| Inference | Scripted rehearsal unless you pass `--paid`. Resume requires the same mode as its parent. |
+| Time | Ask for wall time. Enter accepts the displayed value. Use `off`, `90m`, `2h`, `1d` or whole seconds. Default off. |
+| Player spending | Ask for USD on hosted paid games. Default off. Uncapped games can spend all available provider credit. Camera, narration, Modal storage and GPU rental are separate. Qwen does not meter GPU cost here. |
+| Model, seeds, roles, traits, player tools, camera and checkpoints | Use the resolved settings and display changes. Launch the viewer separately with `./ohol stream NAME`. |
+| Storage | Show the destinations. Automatically sync paid games when connected. Rehearsals stay local unless you add `--backup`. |
+| Start | A terminal paid launch asks for a final yes after showing the plan. Enter cancels. |
+
+Explicit limits in `--config` or `--set` skip their questions. `--from` suggests the inherited limits. `resume` starts a new session with both limits off. Limits never carry forward spent dollars or elapsed time. Entered values go into `launch.json` and the resolved plan.
+
+`plan`, `resume --plan`, `--expect`, `--json` and non-interactive input skip all questions. Only a plan is a preview. A scripted `run --paid` can spend money immediately. To pin a script, preview it and pass that hash with identical settings, name and mode.
+
+```sh
+./ohol plan pilot --paid --set durationSeconds=5400 --set budgetUsd=5
+./ohol run pilot --paid --set durationSeconds=5400 --set budgetUsd=5 --expect SHA256
+```
+
 ## Controls
 
 `./ohol settings` lists every public field with its default and meaning. Filter by a group, such as `./ohol settings player`, or a nested field, such as `./ohol settings game.wildFoodSeconds`. Use `./ohol settings --run trial` for saved choices. Add `--json` to export a reusable configuration. This view shows requested values. Check `./ohol show trial` for the effective camera and other runtime adjustments.
 
-Configuration applies in order from defaults, optional `--from`, `--config`, `--model` and repeated `--set field=value` flags. Values use JSON types. The launcher rejects unknown keys. Shell game settings and local dotenv files are excluded. A paid run always requires `--paid`, even when inheriting from another paid run.
+Configuration applies in order from defaults, optional `--from`, `--config`, `--model` and repeated `--set field=value` flags. Values use JSON types. The launcher rejects unknown keys. Use `./ohol settings --runtime` to see fixed switches and `./ohol settings --runtime --run trial` for the saved game environment. Change shared switches in Git. Native game mechanics, intervention logic, request deadlines and validation rules also live in code. Shell game settings and local dotenv files are excluded. A paid run always requires `--paid`, even when inheriting from another paid run.
 
 | Change | Default and example |
 | --- | --- |
@@ -27,7 +51,15 @@ Configuration applies in order from defaults, optional `--from`, `--config`, `--
 | Player | Community, home base, founder/parent roles, edible labels and loop recovery are on. Memory uses five-year periods and reflection runs in the background. Set `player.clothing=true` for the [successor menu and searches](../deploy/west89/clothing-release.json). Session 009 used the original menu. |
 | Personality | Seed, founder profile order, noise, inheritance and mutation are recorded. Hosted play uses gain 0. [qwen.json](qwen.json) selects a self-hosted model with gain 0.5. |
 | Stream | Jev every 10 seconds, 30-second minimum shot, four-minute maximum and eight-second death hold. Set `stream.director=heuristic` for a free camera. Set `stream.narratorIntervalMs=90000` to enable occasional captions. |
-| Run length | Rehearsals use one checkpoint by default. `--rounds 100` runs ten at the default interval. The duration is a wall-clock limit. The 384 GiB threshold can prune rotated logs older than 24 hours. A fresh session is shorter, and checkpoints and world data are separate. The launcher stops near 2 GiB of free disk. |
+| Run length | Rehearsals use one checkpoint by default. `--rounds 100` runs ten at the default interval. Both session limits use 0 for off. Extinction, provider credit, service or checkpoint failures and low disk space can still end play. The 384 GiB threshold applies only to eligible rotated logs older than 24 hours. The launcher stops near 2 GiB of free disk. |
+
+### What a player sees
+
+Food gets the suffix `(edible)` on the item itself. A fruit-bearing bush stays a bush. `TRACE_HUNGER_ASSIST` offers separate advice and `AUTO_FORAGE` is off.
+
+The session 009 menu lets players dress a small child with `use_on_person`. The session 010 clothing option adds garment and material searches, a worn-items list and two tools from age three when on the ground. `wear` puts on a held item and returns anything it replaces. `undress` takes an item into empty hands from the hat, tunic, either shoe, bottom or backpack slot. Use `--set player.clothing=true` to enable this in a fresh experiment.
+
+Each player's active conversation counts completed turns. At 76 it drops the oldest 26 and carries forward a snapshot, active recipe and available year summaries. Token pressure can shorten it sooner. Private memories are per life and the research logs are separate. Loop recovery can clear a plan and force reflection. A third qualifying episode after two unsuccessful recoveries can end a life.
 
 ## Paired Qwen runs
 
@@ -52,7 +84,7 @@ A checkpoint contains the plan and launch arguments under `checkpoint/` alongsid
 
 | Per-run path | Contents |
 | --- | --- |
-| `launch.json` | Launch time in UTC, arguments, config overlay and reference to the plan and comparison run. |
+| `launch.json` | Launch time in UTC, arguments, answers, config overlay and reference to the plan and comparison run. |
 | `resolved.json`, `previous.json` | Code revisions and file hashes, native build, environment, effective rules, menu variants, reflection instructions, role suffixes, memory prompts and previous plan reference. |
 | `catalog.json`, `logs/*/settings.json` | Verified food changes and runtime settings. |
 | `logs/*/` | Life histories, actions, prompts, model replies, traits, positions and observed terrain. `logs/stream.jsonl` records camera sessions. |
@@ -60,11 +92,41 @@ A checkpoint contains the plan and launch arguments under `checkpoint/` alongsid
 | `status.json`, `final.json`, `relay-stop.json` | Current progress, last verified checkpoint, final state and any relay failure. |
 | `checkpoints/` | Round snapshots. Archives include these and the logs. The disposable `catalog/` and mutable `world/` are excluded. |
 
-Run `shasum -a 256 -c NAME.tar.gz.sha256` in the storage directory after copying an archive. A log archive supports analysis. It does not contain a running host or provide automatic world continuation. Keep a separate private backup of the full folder for world recovery.
+## Continue from a checkpoint
+
+```sh
+./ohol checkpoints trial
+./ohol resume trial branch --checkpoint 10 --plan
+./ohol resume trial branch --checkpoint 10 --rounds 20
+./ohol diff trial branch
+```
+
+This rehearsal continues from round 10 to round 30. `--rounds` counts additional rounds in whole checkpoint intervals. A paid continuation needs `--paid` instead. Only `durationSeconds` and `budgetUsd` are adjustable on resume. The new plan records the source plan and checkpoint hashes. A code change requires reviewing `--plan` and supplying its `--expect` hash. Incompatible native builds, player prompts and game settings are rejected even with a reviewed hash.
+
+The launcher checks the saved launch and plan, verifies each compressed object and restores into a new folder. It checks the world clock, players, memories and traits before play. `reconnected.json` records who came back and the server random epoch. An interrupted parent does not need a final report. A corrupt latest round fails explicitly. Choose an older intact round yourself.
+
+The server advances its random epoch and consumes new ID numbers while reconnecting saved players. Existing identities persist. Future births and outcomes can diverge from uninterrupted play. For paired continuations use the same parent round. The new viewer gets fresh observations. Older exploration and full prior request history remain with the parent. Recovery requires launcher checkpoints with embedded `resolved.json` and `launch.json`. Legacy hosted saves use their own controller.
+
+## Private storage
+
+```sh
+./ohol storage
+./ohol storage --list
+./ohol backup trial
+./ohol restore trial --backup
+```
+
+`restore` requires an unused local name. It downloads a record without launching a game. Omit `--backup` to read the primary copy. Run `resume` on the restored record to play. `archive` still makes a local tarball. To check it, run `shasum -a 256 -c NAME.tar.gz.sha256` in the storage directory. Extract into a fresh storage directory and keep all checkpoint objects together.
+
+The Modal connection lives in the chosen run directory's private `.modal.json`. For a new directory or computer, install and authenticate the Modal CLI and run `./ohol storage --enable PROFILE` against existing volumes. Defaults are environment `main`, `ohol-experiment-runs` and `ohol-experiment-backups`. Use `--environment`, `--runs` and `--backups` with `--enable` to specify others. Run this once per `OHOL_RUNS` directory. Switching directories without connecting storage gives local-only recording.
+
+On a connected launch, both upload destinations must accept the initial record before the game starts. A background worker copies completed checkpoints and logs as play proceeds. It catches up after slow transfers, retries failed copies and syncs again at shutdown. Closing the viewer also syncs its log when connected to the same destinations. Use `./ohol list` for the last round copied to both volumes. Check `backup.json` for the detailed result. Retry with `./ohol backup NAME`. The legacy `BACKUP=off` switch controls an older in-game uploader. The launcher handles Modal independently.
+
+Each volume holds compressed blocks and publishes a checksummed manifest last. Restore verifies the blocks and launch before exposing the directory. Old blocks can accumulate. Both copies share the same Modal workspace and access controls. The working files still live on the game host. Keep free space above the 2 GiB reserve. A checkpoint must fit the native archive reader's 1.5 GiB uncompressed and 8 MiB manifest limits. Per-run archives and both cloud copies contain private conversations and model replies. Keep them out of Git and off public sites.
 
 ## Checks
 
-With the native build present, the first command runs two isolated mock games and compares founder traits, reminder schedules and request hashes.
+With the native build present, the first command compares two isolated rehearsals, continues one from its checkpoint and tests rejection of a corrupted save.
 
 ```sh
 .venv/bin/python -B -m unittest discover -s experiments

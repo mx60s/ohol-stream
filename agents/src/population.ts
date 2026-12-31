@@ -308,6 +308,7 @@ export class Population implements SpeechSink {
   /** TURN_CLOCK=1: paces every agent in lockstep turns (turnclock.ts) */
   turns: TurnCoordinator | null = null;
   readyForTurns?: () => boolean;
+  onRestored?: (agent: Agent, info: ResumeInfo) => void;
   onDecisionFrame?: (agents: Agent[], turn: number, gameTime: number | null) => void;
   launchRecords?: Capture["launchRecords"];
   onRoundSaved?: (round: number) => void;
@@ -629,8 +630,9 @@ export class Population implements SpeechSink {
       // a resumed run: the slot's open life counts as away (the world holds for it) until it is back in its body or the
       // server gives it another one (bounded: TURN_AWAY_HOLD_S)
       if (this.turns && this.extras.resume?.slots.includes(a.id)) {
-        const pid = this.extras.lives?.book.current(c.runId, a.id)?.playerId;
-        if (pid != null) a.expectBody(pid);
+        const book = this.extras.lives?.book;
+        const life = book?.current(c.runId, a.id);
+        if (book && life) a.expectBody(life.playerId, life.childLifeIds.flatMap(id => book.get(id)?.playerId ?? []));
       }
       void a.run();
     }
@@ -1458,6 +1460,7 @@ export class Population implements SpeechSink {
         }
       });
     }
+    this.onRestored?.(a, info);
     this.log.write("outages.jsonl", { t: Date.now(), event: "reconnected", agentId: a.id, playerId: info.playerId, lifeId: id, sameProcess: info.sameProcess, changed: info.changed, memory: info.memory, stepsCut: info.stepsCut, clean: info.clean, ...(missed ? { missedTurn: true } : {}) });
   }
 

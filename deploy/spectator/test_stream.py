@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 import unittest
+from types import SimpleNamespace
 
 import httpx
 
@@ -41,7 +42,8 @@ class Stream(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state["run"]["targetPopulation"], 2)
         self.assertEqual(state["round"], 101)
         self.assertTrue(state["focus"]["lifeId"].startswith(fixture.PUBLIC))
-        for path in ("/logs/research/current-run.json", "/status.json", "/resolved.json", "/api/control"):
+        (self.game.d / "launch.json").write_text("{}")
+        for path in ("/logs/research/lives.snapshot.json", "/status.json", "/resolved.json", "/launch.json", "/api/control"):
             self.assertEqual((await self.client.get(path)).status_code, 404)
         self.assertEqual((await self.client.post("/api/state")).status_code, 405)
         self.assertEqual((await self.client.get("/")).headers["location"], "/stream.html")
@@ -62,6 +64,33 @@ class Stream(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt["meta"]["calls"], 0)
         self.assertEqual(receipt["meta"]["model"], "heuristic")
         self.assertEqual(receipt["runId"], fixture.PUBLIC)
+
+    async def test_resumed_segment_preserves_terrain_and_uses_the_new_public_id(self):
+        game = self.game
+        plan = dict(self.resolved, name="branch", resume={"runId": fixture.RUN})
+        segment = game.direct.parent / (fixture.RUN + "-2026-12-31T12-00-00-000Z")
+        segment.mkdir()
+        fixture.lines(segment / "positions.jsonl", dict(game.sample, turn=103))
+        fixture.lines(segment / "events.jsonl", fixture.event(50, "say", "HELLO"))
+        fixture.lines(segment / "tiles.jsonl", dict(game.tile, turn=103, tiles=[[-2, 7, 1, 0, 0]]))
+        status = dict(self.status, id="branch", eventsDir=str(segment))
+        (game.d / "status.json").write_text(fixture.js(status))
+        wrong = dict(plan, resume={"runId": fixture.RUN + "b"})
+        self.assertIsNone(serve.Source(game.d, wrong).read())
+        source = serve.Source(game.d, plan)
+        frame = source.frame()
+        self.assertEqual(frame["runId"], "colony-branch")
+        self.assertNotIn(fixture.RUN, fixture.js(frame))
+        self.assertEqual([e["seq"] for e in frame["events"]], [50])
+        self.assertEqual(frame["cells"], [[-2, 7, 1, 0, 0]])
+        other = segment.with_name(fixture.RUN + "-r2-b-2026-12-31T12-00-00-000Z")
+        other.mkdir()
+        fixture.lines(other / "tiles.jsonl", dict(game.tile, turn=101, tiles=[[-2, 9, 1, 0, 0]]))
+        terrain = serve.Terrain(source)
+        terrain.update(SimpleNamespace(run=frame["runId"], lives=frame["lives"], round=frame["round"]))
+        self.assertIn((-2, 6), terrain.grid)
+        self.assertIn((-2, 7), terrain.grid)
+        self.assertNotIn((-2, 9), terrain.grid)
 
     async def test_wrong_mock_or_missing_data(self):
         for patch in ({"mock": False}, {"runId": "other-r1-a"}):

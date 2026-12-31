@@ -50,6 +50,7 @@ export function sameBirth(first: number, second: number, perYear: number, laterB
 export type LifeCore = Omit<LifeRecord, "status" | "presumedEndAt"> & {
   /** per-life event log, relative to LOG_DIR; never exposed by the API */
   logPath: string | null;
+  bornRound?: number;
 };
 
 export const LOGGED_KINDS = new Set(["birth", "death", "thought", "say", "action", "craft"]);
@@ -714,6 +715,7 @@ export class LifeBook {
       timeScale: this.opts.timeScale ?? config.timeScale,
       ageAtBirth: age != null ? clampAge(age) : null,
       ...(bornGame != null ? { bornGame } : {}),
+      ...(Number.isSafeInteger(d.round) ? { bornRound: Number(d.round) } : {}),
       birthX: num(d.x), birthY: num(d.y),
       diedAt: null, ageAtDeath: null, deathReason: null, lostAt: null,
       childLifeIds: [],

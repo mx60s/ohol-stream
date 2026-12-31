@@ -44,6 +44,10 @@ def safe_name(s):
     return s if type(s) is str and NAME.fullmatch(s) and not PRIVATE.search(s) else None
 
 
+def is_segment(run, name):
+    return re.fullmatch(re.escape(run) + r"-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z", name) is not None
+
+
 def regular(path):
     st = path.lstat()
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or path.resolve() != path:
@@ -387,7 +391,8 @@ class Source:
         self.model = resolved["env"].get("LLM_MODEL_NAME") or resolved["env"]["LLM_MODEL"]
         self.count = int(resolved["env"]["AGENT_COUNT"])
         self.clock = {k: v for k, v in resolved["env"].items() if k in ("TURN_CLOCK", "TURN_GAME_S", "TIME_SCALE")}
-        self.run = None
+        self.run = resolved["resume"]["runId"] if resolved.get("resume") else None
+        self.objects = None
         self.names = catalog()
         self.labels = frozenset(self.names.values()) | {"nothing"}
         self.cached = None
@@ -414,7 +419,7 @@ class Source:
             return None
         part = Path(s["eventsDir"]).name
         folder = d / "logs" / part
-        if not part.startswith(run + "-") or folder.resolve() != folder:
+        if not is_segment(run, part) or folder.resolve() != folder:
             return None
         sample = next(
             (r for r in reverse_rows(folder, "positions", 1024**2) if r.get("turn") and "players" in r), None
@@ -521,7 +526,7 @@ class Source:
             names=self.names,
             activeMs=max(0, now - s.get("startedAt", now)),
         )
-        if self.run is None:
+        if self.objects is None:
             self.run = run
             self.objects = Objects(self.root, run, self.public)
         out["inventions"] = self.objects.inventions(out)

@@ -8,6 +8,18 @@ import time
 from config import BASE, BUILD, NODE, PYTHON, ROOT, TRAITS
 
 
+def watch(command, env):
+    child = subprocess.Popen(command, cwd=ROOT, env=env, start_new_session=True)
+
+    def close(*_):
+        child.send_signal(signal.SIGINT)
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, close)
+    if child.wait() not in (0, -signal.SIGINT, 130):
+        raise ValueError("Spectator failed")
+
+
 def relay(plan, folder):
     env = dict(BASE, HOME=str(folder))
     cwd = ROOT

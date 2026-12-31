@@ -42,9 +42,9 @@ class Deferred(Refusal):
 
 def microdollars(usd):
     value = Decimal(str(usd))
-    if not value.is_finite() or not 0 < value <= 120:
-        raise ValueError("Set MAX_COST_USD above zero and at most 120")
-    return int(value * 1_000_000)
+    if not value.is_finite() or value < 0:
+        raise ValueError("MAX_COST_USD must be finite and nonnegative")
+    return math.inf if value == 0 else int(value * 1_000_000)
 
 
 def digest(data):
@@ -99,8 +99,14 @@ class Relay:
         self.token = secrets.token_urlsafe(32)
         self.stop = folder / "STOP"
         self.halt = ""
-        run = manifest["env"].get("RUN_ID") or manifest["name"]
-        self.life = re.compile(re.escape(run) + r"-r[1-9]\d*-[0-9a-z]{1,32}:[1-9]\d{0,15}")
+        base = manifest["env"].get("RUN_ID") or manifest["name"]
+        run = re.escape(base) + r"-r[1-9]\d*-[0-9a-z]{1,32}"
+        if manifest.get("resume") is not None:
+            saved = manifest["resume"]["runId"]
+            require(re.fullmatch(run, saved))
+            run = re.escape(saved)
+        # A recycled player ID has a life suffix such as .2 before the colon.
+        self.life = re.compile("(" + run + r")(?:\.(?:[2-9]|[1-9]\d{1,15}))?:[1-9]\d{0,15}")
         self.run_id = None
         self.ceiling = self.refreshed = 0
         self.credit_lock = asyncio.Lock()
@@ -111,7 +117,9 @@ class Relay:
         self.throttles = deque(maxlen=360)
         self.blocked = self.next_call = self.ramp_until = 0
         self.probe = asyncio.Lock()
-        self.deadline = time.monotonic() + int(manifest.get("durationSeconds") or 43200) + 145
+        duration = manifest.get("durationSeconds", 0)
+        require(type(duration) is int and duration >= 0)
+        self.deadline = time.monotonic() + duration + 145 if duration else math.inf
 
     def halt_game(self, reason):
         if not self.halt:
@@ -289,8 +297,9 @@ class Relay:
             return web.json_response(dict(data=[dict(id=m, max_model_len=self.policy.context) for m in models]))
         try:
             life = self.life_id(request)
-            require(self.life.fullmatch(life))
-            run = life.split(":")[0]
+            match = self.life.fullmatch(life)
+            require(match)
+            run = match[1]
             self.run_id = self.run_id or run
             require(self.run_id == run)
             q = await request.json()

@@ -9,12 +9,16 @@ import tarfile
 
 from config import ROOT, digest, read, sha
 
+ARCHIVE_ITEMS = {"logs", "checkpoints", "catalog.json", "final.json", "game.log", "launch.json", "previous.json",
+                 "receipts.jsonl", "reconnected.json", "resolved.json", "server.log", "status.json", "relay-stop.json"}
 RUNS = Path(os.environ.get("OHOL_RUNS", ROOT / ".colonies")).expanduser().resolve()
 
 
 def folder(name):
     if not re.fullmatch("[a-z0-9][a-z0-9-]{0,47}", name):
         raise ValueError("Run names use 1–48 lowercase letters, digits or hyphens")
+    if any(RUNS.is_relative_to(ROOT / "viewer" / d) for d in ("public", "dist")):
+        raise ValueError("Keep private run storage outside public viewer directories")
     path = RUNS / name
     if path.is_symlink():
         raise ValueError("Run directory cannot be a link")
@@ -65,7 +69,7 @@ def changes(a, b):
 
 def conditions(plan):
     return {k: plan.get(k) for k in ["settings", "effective", "prompts", "stream", "mock",
-                                      "mockRounds", "native", "steering", "node", "python"]} | {
+                                      "mockRounds", "resume", "storage", "native", "steering", "node", "python"]} | {
         "env": {k: v for k, v in plan["env"].items() if k != "RUN_ID"}}
 
 
@@ -120,8 +124,7 @@ def archive(name):
         for item in sorted(root.iterdir()):
             if item.is_symlink() or item.name.startswith("."):
                 continue
-            if item.name in {"logs", "checkpoints", "catalog.json", "final.json", "game.log", "launch.json", "previous.json",
-                              "receipts.jsonl", "resolved.json", "server.log", "status.json", "relay-stop.json"}:
+            if item.name in ARCHIVE_ITEMS:
                 tar.add(item, arcname=f"{name}/{item.name}", filter=lambda m: m if m.isdir() or m.isfile() else None)
     with partial.open("rb") as data, checksum.open("x") as out:
         out.write(hashlib.file_digest(data,"sha256").hexdigest() + "  " + path.name + "\n")

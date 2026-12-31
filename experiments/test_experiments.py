@@ -81,7 +81,7 @@ class ExperimentTests(unittest.TestCase):
 
     def test_settings_are_typed_and_checked(self):
         for obj in [{"typo": 1}, {"player": {"roles": 1}}, {"stream": {"port": 1}}, {"personality": {"gain": 0.5}},
-                    {"game": {"founders": ["1,1", "01,1", "2,1"]}}, {"budgetUsd": 121}]:
+                    {"game": {"founders": ["1,1", "01,1", "2,1"]}}, {"budgetUsd": -1}, {"durationSeconds": -1}]:
             with self.subTest(obj=obj), self.assertRaises(ValueError):
                 validate(merge(defaults(), obj))
         c = merge(defaults(), read(HERE / "qwen.json"))
@@ -128,3 +128,77 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(read(self.root / "test/launch.json")["argv"], args.argv)
         self.assertEqual(read(self.root / "test/final.json")["stopReason"], "launch-failed")
         self.assertFalse(cli.completed(plan))
+
+    def test_ask_only_for_unspecified_limits_and_save_answers(self):
+        args = cli.parser().parse_args(["run", "--paid"])
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", side_effect=["pilot", "2h", "$2.50"]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            plan, _ = cli.configure(args)
+        self.assertEqual(args.answers, dict(name="pilot", durationSeconds=7200, budgetUsd=2.5))
+        self.assertEqual(plan["name"], "pilot")
+        self.assertEqual(plan["durationSeconds"], 7200)
+        self.assertEqual(plan["effective"]["config"]["maxCostUsd"], 2.5)
+        self.assertEqual(plan["env"]["MAX_TOTAL_COST_USD"], "2.5")
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", side_effect=["", ""]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            plan, _ = cli.configure(cli.parser().parse_args(["run", "off", "--paid"]))
+        self.assertEqual(plan["durationSeconds"], 0)
+        self.assertEqual(plan["effective"]["config"]["maxCostUsd"], 0)
+        self.assertEqual(plan["effective"]["config"]["maxTotalCostUsd"], 0)
+        with patch("sys.stdin.isatty", return_value=True), patch("builtins.input", side_effect=AssertionError), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.plan("no-input", "--paid")
+            cli.configure(cli.parser().parse_args(["run", "off", "--paid", "--expect", plan["sha256"]]))
+            cli.configure(cli.parser().parse_args(["run", "on", "--paid", "--set", "durationSeconds=86400",
+                                                   "--set", "budgetUsd=150"]))
+            cli.configure(cli.parser().parse_args(["run", "trial", "--json"]))
+
+    def test_paid_cancel_leaves_nothing(self):
+        args = cli.parser().parse_args(["run", "cancel", "--paid"])
+        plan = {"native": {"binary": "ok"}, "source": {"dirty": False}, "route": {"kind": "openrouter"}}
+        with patch.object(cli, "configure", return_value=(plan, None)), patch("sys.stdin.isatty", return_value=True), \
+                patch.dict(os.environ, OPENROUTER_API_KEY="mock"), patch("builtins.input", return_value=""), \
+                self.assertRaisesRegex(ValueError, "Cancelled"):
+            cli.start(args)
+        self.assertFalse(records.folder("cancel").exists())
+
+    def test_reserve_private_directories_and_paid_storage(self):
+        from config import ROOT
+        with patch.object(records, "RUNS", ROOT / "viewer/public/storage"), self.assertRaisesRegex(ValueError, "public"):
+            records.folder("example")
+        config = dict(profile="test", environment="main", runs="main-copy", backups="second-copy")
+        records.write(self.root / ".modal.json", config)
+        with patch.object(cli.storage, "transfer", side_effect=AssertionError):
+            self.assertEqual(self.plan("provider", "--paid")[0]["storage"], config)
+            self.assertNotIn("storage", self.plan("local")[0])
+            self.assertEqual(self.plan("cloud", "--backup")[0]["storage"], config)
+            with self.assertRaisesRegex(ValueError, "GPU"):
+                self.plan("qwen", "--paid", "--config", str(HERE / "qwen.json"), "--set", "budgetUsd=5")
+
+    def test_cloud_launch_records_failure_before_final_sync(self):
+        args = cli.parser().parse_args(["run", "broken", "--backup"])
+        args.argv, args.overlay = ["run", "broken", "--backup"], None
+        plan = {"native": {"binary": "sample"}, "sha256": "example", "storage": {"runs":"a","backups":"b"}}
+        snapshots = []
+
+        def transfer(config, command, *params):
+            if command == "list":
+                return [[], []]
+            final = params[0] / "final.json"
+            snapshots.append(read(final)["stopReason"] if final.exists() else None)
+            return [dict(lastCheckpoint=0), dict(lastCheckpoint=0)]
+
+        with patch.object(cli, "configure", return_value=(plan, None)), patch.object(cli, "play", side_effect=ValueError), \
+                patch.object(cli.storage, "both", side_effect=transfer), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(ValueError):
+            cli.start(args)
+        self.assertEqual(snapshots, [None, "launch-failed"])
+        self.assertEqual(read(self.root / "broken/backup.json")["copies"]["backups"]["lastCheckpoint"], 0)
+
+    def test_resume_source_drift_requires_review(self):
+        args = cli.parser().parse_args(["resume", "parent", "child"])
+        parent = {"source": {"sha256": "old"}}
+        plan = {"source": {"sha256": "new"}, "resume": {"name": "parent"}}
+        with patch.object(cli, "configure", return_value=(plan, parent)), self.assertRaisesRegex(ValueError, "--expect"):
+            cli.start(args)
+        self.assertFalse(records.folder("child").exists())

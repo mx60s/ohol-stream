@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { captureRound, databases, state, type Capture } from "./capture.ts";
 import { extractRound, loadRound } from "./archive.ts";
+import { config } from "../config.ts";
+import { emptyTrace } from "../agent/trace.ts";
+import { stage } from "../../colony/resume.mts";
+import { roleWindows } from "../../colony/roles.mjs";
 import type { ResumeState } from "../agent/resumestate.ts";
 
 function mock(t: TestContext) {
@@ -100,4 +104,49 @@ test("reject an earlier memory or wrong roster", t => {
   life.playerId = 8;
   assert.throws(() => captureRound(input), /life mismatch/);
   assert(!existsSync(root));
+});
+
+test("native resume validates the seam, moves the extracted clone and waits for a fresh clock", t => {
+  const { runId, input, put, life, agent, data, dest } = mock(t);
+  const prior = { ...config };
+  t.after(() => { Object.assign(config, prior); });
+  Object.assign(config, {runId: "west", continuous: true, newRun: false, resumeWorldTurnNumber: true, resumeAcrossServerRestart: true});
+  const segment = path.basename(input.eventsDir);
+  const seed = "15 42";
+  put("world/biomeRandSeed.txt", seed);
+  put("world/mtsGameplayRandomEpoch.txt", "MTSGAMESEED 1 15 42 3");
+  put("world/mtsGameplayRandomLog.txt", "MTSGAMESEEDLOG 1 15 42 3 116 123");
+  agent.email = runId + "-a01@mts.local";
+  const body = [100, 100, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 10, 1, 130, 0, 0, ...Array(14).fill(0), 6];
+  put("world/playerSaves.txt", "MTSPLAYERSAVE 1 126.5 120.4 5 1\nP " + agent.email +
+    " 4 27 - NAME 0 1 0 2 2 2 1 2 0 -1 -1 0 0 " + body.join(" ") + "\nEND\n");
+  put("logs/research/current-run.json", JSON.stringify({runId, startedAt: 100, eventsDir: input.eventsDir}));
+  put("logs/" + segment + "/settings.json", JSON.stringify({runId, effective: {mapSeed: seed, server: {arcStartTime: "100.1"}}}));
+  Object.assign(input.turn, {admissions: {runId, state: {}}, counters: {totalActs: 10}});
+  Object.assign(life, {lifeId: runId + ":4", generation: 2, displayId: 27, motherPlayerId: 2, bornGame: 100});
+  Object.assign(data, {v: 1, history: [], stepsLeft: [], trace: emptyTrace()});
+  mkdirSync(dest);
+  extractRound(captureRound(input), path.join(dest, "restore"));
+  assert.throws(() => stage(dest, {...input, round: 8}, seed));
+  assert.throws(() => stage(dest, input, "12 34"));
+  const restored = stage(dest, input, seed);
+  assert.equal(restored.epoch, 4);
+  assert.equal(restored.arcStartTime, "100.1");
+  const cur = JSON.parse(readFileSync(path.join(dest, "logs/research/current-run.json"), "utf8"));
+  assert.equal(cur.eventsDir, path.join(dest, "logs", segment));
+  assert(!existsSync(path.join(dest, "world/mtsClockNow.txt")));
+  assert(existsSync(path.join(input.world, "mtsClockNow.txt")));
+});
+
+test("a resumed parent prompt follows the child's original fifth birthday", () => {
+  let round = 320;
+  const roles = roleWindows({founder: "founder", parent: "parent"}, () => round, 25);
+  roles.birth({playerId: 2, motherId: null, eve: true}, 0);
+  roles.birth({playerId: 4, motherId: 2, eve: false}, 200);
+  assert.equal(roles.prompt(2), "");
+  round = 325;
+  assert.equal(roles.prompt(2), "parent");
+  assert.equal(roles.prompt(4), "");
+  roles.death(4);
+  assert.equal(roles.prompt(2), "");
 });

@@ -11,6 +11,7 @@ import { RunController } from "../src/runs.ts";
 import { loadRound } from "../src/rewind/archive.ts";
 import { foodRules } from "./food.mjs";
 import { roleWindows } from "./roles.mjs";
+import { randomBoot, stage } from "./resume.mts";
 import { recorder } from "./tiles.mjs";
 
 const [dir, build] = process.argv.slice(2);
@@ -32,11 +33,12 @@ const founders: string[] = game.founders;
 const world = join(dir, "world");
 const port = config.oholPort;
 const key = readFileSync(0, "utf8").trim();
-assert(key && config.runId === plan.name && !config.llmApiKey && !config.overheadApiKey);
+assert(key && config.runId === (plan.resume?.prefix ?? plan.name) && !config.llmApiKey && !config.overheadApiKey);
 assert.match(config.llmBaseUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
 assert(!existsSync(world) && !existsSync(join(dir, "logs")));
 config.llmApiKey = key;
 
+let restore: ReturnType<typeof stage> | undefined;
 let run: RunController | undefined;
 let server: ReturnType<typeof spawn> | undefined;
 let startedAt = 0, stopReason = "", failed = false, admitted = false;
@@ -62,6 +64,7 @@ async function waitFor(check: () => boolean | Promise<boolean>, seconds = 30) {
 async function boot() {
   const rules = foodRules(game.wildFoodSeconds);
   const food = rules.prepareFoodOverlay({build, root: process.cwd(), patches: plan.native.patches, scratch: join(dir, "catalog")});
+  if (plan.resume) restore = stage(dir, plan.resume, game.seed);
   food.install(world);
   save("catalog.json", food.identity);
   const gd = new GameData(food.gameDataPath);
@@ -69,6 +72,7 @@ async function boot() {
   const native = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
     k.startsWith("OHOL_SETTING_") || ["PATH", "HOME", "TIME_SCALE", "TURN_CLOCK", "STUDY_GAME_START_S",
       "MAP_SEED", "PORT_OVERRIDE", "OHOL_ROLLBACK"].includes(k)));
+  if (restore) native.OHOL_SETTING_arcStartTime = restore.arcStartTime;
   const fd = openSync(join(dir, "server.log"), "wx");
   server = spawn("/bin/bash", ["server/run.sh", build, world], {env: native, stdio: ["pipe", fd, fd]});
   closeSync(fd);
@@ -81,7 +85,12 @@ async function boot() {
     finally { socket.destroy(); }
   }, 60);
   const [clock, paused] = read("world/mtsClockNow.txt").trim().split(/\s+/).map(Number);
-  assert.equal(clock, config.studyGameStartS);
+  assert.equal(clock, plan.resume?.gameTime ?? config.studyGameStartS);
+  if (restore) {
+    const boot = randomBoot(world, game.seed);
+    assert(boot.epoch === restore.epoch && Math.abs(boot.gameTime - clock) < 0.001);
+    assert.equal(read("world/settings/arcStartTime.ini").trim(), restore.arcStartTime);
+  }
   assert.equal(paused, 1);
   assert.equal(read("world/biomeRandSeed.txt").trim(), game.seed);
   for (const [key, value] of Object.entries(plan.env)) {
@@ -97,6 +106,39 @@ async function play(gd: GameData) {
   run = new RunController(config, gd);
   const {pop, lives, log} = run;
   pop.launchRecords = launchRecords;
+  if (restore) {
+    const {lives: prior, segment, epoch, reconnect} = restore;
+    assert.equal(run.runId, plan.resume.runId);
+    assert.notEqual(log.dir, join(dir, "logs", segment));
+    for (const l of prior) {
+      const loaded = lives.book.get(l.lifeId);
+      assert(loaded && !born.has(l.playerId));
+      assert.deepEqual(loaded.genome, l.genome);
+      assert.deepEqual(loaded.traits, l.traits);
+      born.add(l.playerId);
+      const eve = l.generation === 1;
+      const start = l.bornRound ?? (eve ? 0 : Math.round((l.bornGame! - config.studyGameStartS!) / config.turnGameS));
+      roles.birth({playerId: l.playerId, motherId: l.motherPlayerId, eve}, start);
+      if (l.diedAt != null) {
+        dead.add(l.playerId);
+        roles.death(l.playerId);
+      }
+    }
+    pop.onRestored = (a, info) => {
+      if (admitted) return;
+      try {
+        if (!reconnect(a, info)) return;
+        assert.equal(pop.turns?.n, plan.resume.round);
+        assert.equal(pop.turns?.gameTimeNow(), plan.resume.gameTime);
+        save("reconnected.json", {source: plan.resume, epoch, eventsDir: log.dir, previousSegment: segment,
+          players: prior.filter(l => l.diedAt == null).map(l => l.playerId)});
+        admitted = true;
+      } catch (error) {
+        console.error(error);
+        stop("resume-mismatch", true);
+      }
+    };
+  }
   lives.book.founding = {identitySeed: game.identitySeed, tiles: founders, profiles: personality.profiles,
     noiseSeeds: personality.noiseSeeds, namespace: personality.namespace};
   pop.succession = {firstId: 2, newCohort: false};
@@ -120,7 +162,7 @@ async function play(gd: GameData) {
       stop("invalid-player", true);
     if (e.kind === "birth") {
       const {playerId, eve, x, y, motherId} = e.data;
-      if (born.has(playerId) || (!admitted && (!eve || playerId !== born.size + 2 ||
+      if ((!admitted && restore) || born.has(playerId) || (!admitted && (!eve || playerId !== born.size + 2 ||
           founders[born.size] !== x + "," + y)) || (admitted && (eve || !born.has(motherId))))
         return stop("unexpected-birth", true);
       roles.birth(e.data);
@@ -135,7 +177,7 @@ async function play(gd: GameData) {
       }
     }
   });
-  pop.readyForTurns = () => !stopReason;
+  pop.readyForTurns = () => !stopReason && (!restore || admitted);
   pop.onDecisionFrame = recorder(log);
   pop.onCheckpointError = n => stop("checkpoint-failed-" + n, true);
   pop.onRoundSaved = n => {
@@ -157,10 +199,10 @@ async function play(gd: GameData) {
         stop("relay: " + reason, true);
       } else stop("stop-request");
     }
-    if (elapsed >= plan.durationSeconds) stop("deadline");
+    if (plan.durationSeconds > 0 && elapsed >= plan.durationSeconds) stop("deadline");
     if (pop.outage) stop("service-outage", true);
     if (pop.halted || pop.turns?.saveFailures()) stop("population-halted", true);
-    if (!admitted && elapsed > 30) stop("founder-timeout", true);
+    if (!admitted && elapsed > 30) stop(restore ? "resume-timeout" : "founder-timeout", true);
     const fs = statfsSync(dir);
     if (fs.bavail * fs.bsize < 2 * 1024 ** 3) stop("disk-reserve");
     await sleep(250);
@@ -193,7 +235,7 @@ try {
     }
   } catch (error) { console.error(error); failed = true; }
   if (server?.kill("SIGTERM")) await Promise.race([once(server,"exit"), sleep(2500)]);
-  if (plan.mock && !["mock-complete", "stop-request", "signal"].includes(stopReason)) failed = true;
+  if (plan.mock && !["mock-complete", "deadline", "stop-request", "signal"].includes(stopReason)) failed = true;
   const final = status("stopped");
   save("status.json", final);
   save("final.json", final);

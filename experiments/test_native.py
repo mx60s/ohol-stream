@@ -60,3 +60,31 @@ class NativeTests(unittest.TestCase):
             a, b = inputs(root / "first"), inputs(root / "second")
             self.assertEqual((len(a[0]), len(a[1]), len(a[2])), (3, 3, 31))
             self.assertEqual(a, b)
+            parent = root / "first"
+            old = read(parent / "final.json")
+            before = {k: sha(k.read_bytes()) for k in parent.rglob("*") if k.is_file() and "catalog" not in k.parts}
+            self.assertIn("10", run("checkpoints", "first"))
+            args = ["resume", "first", "restarted", "--checkpoint", "10", "--set", "durationSeconds=86400"]
+            branch = json.loads(run(*args, "--plan", "--json"))
+            self.assertEqual(branch["mockRounds"], 20)
+            self.assertEqual(branch["resume"]["planSha256"], plan["sha256"])
+            run(*args, "--expect", branch["sha256"])
+            child = root / "restarted"
+            final = read(child / "final.json")
+            self.assertEqual(final["lastCheckpoint"], 20)
+            self.assertEqual(final["runId"], old["runId"])
+            self.assertEqual((final["births"], final["alive"], final["costUsd"]), (3, 3, 0))
+            self.assertEqual(final["gameTime"], old["gameTime"] + 24)
+            self.assertEqual(sorted(read(child / "reconnected.json")["players"]), [2, 3, 4])
+            self.assertEqual({k: sha(k.read_bytes()) for k in before}, before)
+            newest = json.loads(run("resume", "restarted", "third", "--plan", "--json"))
+            self.assertEqual(newest["resume"]["round"], 20)
+            self.assertEqual(newest["durationSeconds"], 0)
+            corrupt = next((child / "checkpoints").glob("*/round-*/manifest.sha256"))
+            corrupt.chmod(0o600)
+            corrupt.write_text("0"*64)
+            rejected = subprocess.run(["./ohol", "resume", "restarted", "third"], env=env, cwd=ROOT,
+                                      text=True, capture_output=True, timeout=20)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("checksum", rejected.stderr)
+            self.assertFalse((root / "third").exists())

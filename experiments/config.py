@@ -61,8 +61,8 @@ def validate(c):
     for model in [c["model"], c["reflectionModel"] or c["model"], c["memoryModel"] or c["model"], s["jevModel"], s["narratorModel"]]:
         if not re.fullmatch(r"[A-Za-z0-9./_:-]+", model):
             raise ValueError("Invalid model ID")
-    if not 0 < c["budgetUsd"] <= 120 or not 0 < c["durationSeconds"] <= 43200:
-        raise ValueError("Set a positive game budget up to $120 and a duration up to 43,200 seconds")
+    if not math.isfinite(c["budgetUsd"]) or c["budgetUsd"] < 0 or c["durationSeconds"] < 0:
+        raise ValueError("Use nonnegative session limits. Zero disables a limit")
     if not re.fullmatch(r"\d{1,10} \d{1,10}", g["seed"]) or max(map(int, g["seed"].split())) > 2**32 - 1:
         raise ValueError("game.seed needs two unsigned 32-bit integers")
     if not 0 <= g["admissionSeed"] < 2**32 or not re.fullmatch(r"[A-Za-z0-9_.-]+",g["identitySeed"]):
@@ -178,9 +178,11 @@ def build_id():
     return dict(patches=expected, binary=actual)
 
 
-def resolve(c, name, mock, rounds=None):
+def resolve(c, name, mock, rounds=None, *, resume=None, storage=None):
     validate(c)
     route = c["route"]
+    if not mock and route["kind"] == "vllm" and c["budgetUsd"]:
+        raise ValueError("A player budget cannot limit GPU rental. Set budgetUsd=0 and limit the worker separately")
     fixed = read(HERE / "runtime.json")
     env = environment(c, name)
     if set(env) & fixed.keys():
@@ -211,6 +213,13 @@ def resolve(c, name, mock, rounds=None):
         plan["mockRounds"] = rounds or c["game"]["checkpointRounds"]
         if plan["mockRounds"] < 1 or plan["mockRounds"] % c["game"]["checkpointRounds"]:
             raise ValueError("Mock rounds must be a positive multiple of game.checkpointRounds")
+    if resume:
+        plan["resume"] = resume
+        plan["env"]["RUN_ID"] = resume["prefix"]
+        if mock:
+            plan["mockRounds"] += resume["round"]
+    if storage:
+        plan["storage"] = storage
     plan["sha256"] = digest(plan)
     return plan
 
