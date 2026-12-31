@@ -57,7 +57,7 @@ Configuration applies in order from defaults, optional `--from`, `--config`, `--
 
 Food gets the suffix `(edible)` on the item itself. A fruit-bearing bush stays a bush. `TRACE_HUNGER_ASSIST` offers separate advice and `AUTO_FORAGE` is off.
 
-The session 009 menu lets players dress a small child with `use_on_person`. The session 010 clothing option adds garment and material searches, a worn-items list and two tools from age three when on the ground. `wear` puts on a held item and returns anything it replaces. `undress` takes an item into empty hands from the hat, tunic, either shoe, bottom or backpack slot. Use `--set player.clothing=true` to enable this in a fresh experiment.
+The session 009 menu lets players dress a small child with `use_on_person`. The session 010 clothing option adds garment and material searches, a worn-items list and two tools from age three when on the ground. `wear` puts on a held item and returns anything it replaces. `undress` takes an item into empty hands from the hat, tunic, either shoe, bottom or backpack slot. Use `--set player.clothing=true` to enable this in a fresh experiment. The launcher explicitly sets both switches. A standalone TypeScript client without the switches defaults to clothing on and edible labels off.
 
 Each player's active conversation counts completed turns. At 76 it drops the oldest 26 and carries forward a snapshot, active recipe and available year summaries. Token pressure can shorten it sooner. Private memories are per life and the research logs are separate. Loop recovery can clear a plan and force reflection. A third qualifying episode after two unsuccessful recoveries can end a life.
 
