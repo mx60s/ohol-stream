@@ -2,6 +2,38 @@
 
 Where to find things, with a short summary of each run. All times are Pacific.
 
+## West 89 source map
+
+**Verified on 31 December 2026, session 009, release `f8c7144511f3`.** The live [stream](https://mvonebers.com/ohol-agents/stream.html) and [research site](https://mvonebers.com/ohol-agents/index.html?west=89) use a Modal game. The Fly instructions below describe older runs. Booting Fly would start a different world.
+
+On the study Mac, start at `~/Documents/Codex/2026-12-15/he/work/west89/`. Paths in the table are relative to that directory.
+
+| Question | Where to look |
+|---|---|
+| Which world is playing? | `ongoing/README.md` and `ongoing/watch.py` identify the session, single writer and release. Session 009 continued the same world from round 60,448. |
+| Which game code is actually running? | `checkpoint89/rolled.json` records the deployed hashes. `checkpoint89/stage.py` combines `incident89/handoff/app/`, `fast89/` and the overrides in `checkpoint89/`. `checkpoint89/deploy.py` adds the spectator files. |
+| Which rules and prompt do players get? | Start at `incident89/handoff/app/client/settings.mjs`, `interface.env` and `frozen/agents/src/agent/`. Apply `checkpoint89/delta/` over the client. Check the run's effective `settings.json` and recorded requests. The model changed at round 11,028. Since then actions, reflections and new memories use DeepSeek V4.1 Flash 1214 with steering off. |
+| Who picks the shot? | [Original Jev director](../../deploy/spectator/README.md) in the private spectator worker. The game observer’s family rotation remains the fallback. |
+| What serves the live data? | `stream89/station89.py` and `stream89/routes89.py` serve the frame. `stream89/station.json` lists the deployed files. `stream89/history89/` serves archived life records separately. |
+| What draws the stream? | `stream89/pages/viewer/` is a Git worktree of `~/ohol-stream`. At this check it held `public/main` at `bf5ab07` in detached HEAD mode. `src/pages/stream.tsx` picks the supplied subject or the viewer's local pin. `src/stream/WorldCamera.tsx` draws the shot. |
+| Why do readers disagree about the latest turn? | The [public log](https://qwen-colony-logs-k7m4.mvonebers.chatgpt.site/?colony=v38-89-west) and [signed inspector](https://ohol-turn-inspector-h3w8.mvonebers.chatgpt.site/?w=89) update from exports and verified archive snapshots, independently of the live camera. See `ongoing/README.md`. |
+
+### Camera history and restoration
+
+The original TypeScript controller starts narration and camera selection separately in `agents/src/runs.ts`. The Fly configuration selected Jev. The original director also supports local scoring, brief cutaways and a hold at death. In the December pilot, `deploy/study/pilot-repeat.env` overrides `shared.env` to select local scoring and disable narration.
+
+The pilot still writes local director logs. At first the public spectator used its own family rotation instead. At round 61,354 the game selected Sorrel V Yoshitake and the public camera showed Robertanthony Lagro.
+
+On December 31 the public camera returned to the original TypeScript director with Jev enabled. The private worker receives the filtered public frames and keeps the model credential out of the website. The existing spectator now applies the selection through `stream89/station89.py` and `stream89/routes89.py`. The [director release](../../deploy/spectator/release.json) records the exact implementation hashes. No gameplay release was needed.
+
+### What Git can recover
+
+- `~/ohol-stream` has two remotes. `origin` is `MTS-Now/ohol-multiagent`. `public` is `mx60s/ohol-agents`, which publishes the viewer. The 13 commits from `678963f` to `bf5ab07` changed only `viewer/`. Their accompanying server tree predates West 89.
+- The West manifest names `9b360be` as its base. Excluding the generated commit marker, 431 of 490 files match, 48 differ and 11 are absent at that revision. The differences include tests, prompts, loop recovery, memory and native patches. Verify the client against `checkpoint89/delta/client.sha256` and `frozen.sha256` before treating a checkout as equivalent.
+- `~/.codex/worktrees/qwen-repeat-pilot/ohol-stream/deploy/study/west/` and the sibling study folder `work/traits50/` describe earlier Qwen experiments. `~/ohol-traits` is a separate repository. These are useful for ancestry. The release and recorded calls establish what West 89 used.
+
+For a future run, compare the resolved settings, prompt, model routes and camera choices with the intended predecessor. Preserve the original saves and record intentional differences alongside the release.
+
 ## Runs
 
 | Run | When | Model | What it was | Notes |

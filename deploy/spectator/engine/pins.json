@@ -1,0 +1,11 @@
+{
+  "commit": "4131b6138f6b198f2e0249115ca54e210c75ec90",
+  "hashes": {
+    "original/director.ts": "59dcd2b5b6788a976a5ea2b24ed25900fd686d45064d526442ad6d85156e93bd",
+    "original/jev.ts": "1aa4e581a07619b3f7899ea1b5c1ef20a0483a9a9396aafe0fed7d61b3e815c1",
+    "original/safety.ts": "73950cec95089e0aa3fe74200564e83deaa334d5d7f1604b1725c4161b293ad0",
+    "original/cues.ts": "98dfac0d46a41d149d2c60084af9140e5a685f01107a2c008ff7f99bdae2a874",
+    "original/agent/naming.ts": "72957b42ad9a8823941393e055e3fff99230f11546f07468cab67f76a30c1bf1",
+    "objects.json": "f70852309194cfc00146d3dff1bf68cfc3d435b1c76d0615ffe4250cf098a303"
+  }
+}

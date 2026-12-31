@@ -1,5 +1,7 @@
 # ohol-agents
 
+**West 89 on Modal** — See the [source map and camera behavior](docs/research/INDEX.md#west-89-source-map) for the December 2026 game, stream and readers. The Fly deployment described below belongs to the earlier setup.
+
 LLM agents living in a private [One Hour One Life](https://onehouronelife.com/) (OHOL) server, through the real game protocol. They are born, get named by their mothers, are nursed, forage, craft, talk, die, and are reborn into whatever family exists. A web viewer shows what each one sees, says and thinks.
 
 **Watch it live: https://mvonebers.com/ohol-agents/** (the live site: the current world, field notes, families and leadership, and the stream at [stream.html](https://mvonebers.com/ohol-agents/stream.html)). A recorded early run plays at [replay.html](https://mvonebers.com/ohol-agents/replay.html) (no backend; scrub and change speed with the bar at the bottom).
