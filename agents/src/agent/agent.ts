@@ -84,7 +84,7 @@ export const RECALL_POINTER_EVERY = 5;
 /** Persist a completed look until the next decision, which may be many rounds later for infants. */
 const TRACE_PENDING_LOOK = "You looked around.";
 /** Trace actions whose outcome can depend on changes to the physical world. */
-const TRACE_PHYSICAL = new Set(["go", "use", "drop", "give", "use_on_person", "pick_up_baby", "eat", "jump"]);
+const TRACE_PHYSICAL = new Set(["go", "use", "drop", "give", "use_on_person", "pick_up_baby", "eat", "wear", "undress", "jump"]);
 /** Unsuccessful attempts visible to others nearby. */
 const RELAYED_TRIES = new Set(["use", "pick_up", "drop", "swap", "take_out", "give", "feed", "use_on_person"]);
 
@@ -2632,6 +2632,10 @@ export class Agent implements TurnAgent<TurnPlan> {
     const me = w.self!;
     let tile: [number, number] | null = Number.isFinite(a.x) && Number.isFinite(a.y) ? [a.x!, a.y!] : null;
     let q = a.target;
+    if (a.type === "wear" || a.type === "undress") {
+      return JSON.stringify([stateSig(w, a), w.carrierOf(me)?.id ?? null,
+        a.slot === undefined ? me.clothing : me.clothing[a.slot]]);
+    }
     if (cuedWalk) {
       tile = [cuedWalk.x, cuedWalk.y];
       q = undefined;
@@ -2888,6 +2892,10 @@ export class Agent implements TurnAgent<TurnPlan> {
         }
         return null;
       }
+      case "wear":
+        return await b.self("wear");
+      case "undress":
+        return await b.undress(a.slot!);
       case "eat": {
         if (!a.target) return await b.forage();
         const q = a.target;
@@ -4613,6 +4621,7 @@ export function describeAction(a: Action): string {
   if (a.type === "search") return `search "${a.what ?? ""}"`;
   if (a.type === "goal" || a.type === "remember") return `${a.type} "${a.text}"`;
   if (a.type === "forget") return `forget ${a.number}`;
+  if (a.type === "undress") return `undress ${a.slot ?? "?"}`;
   // the reply's top-level "say" carried the words (recorded on its own)
   if (a.type === "say") return a.text ? `say "${a.text}"` : "(no other action)";
   if (a.type === "emote" || a.type === "command") return `${a.type} ${a.name ?? "?"}`;

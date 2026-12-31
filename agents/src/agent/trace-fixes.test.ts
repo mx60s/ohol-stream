@@ -8,7 +8,7 @@ import { PEOPLE_RADIUS } from "../config.ts";
 import { GameData } from "../game/gameData.ts";
 import type { Heard, SeenEvent, World } from "../game/world.ts";
 import { dangerEvents } from "./salience.ts";
-import { emptyTrace, readTrace, TokenGauge, traceTools } from "./trace.ts";
+import { emptyTrace, readTrace, requestChars, TokenGauge, traceTools } from "./trace.ts";
 import { heardText, NOTICE, newInView, alertText, babyLines, compassDestination, deathText, kinTarget, meanwhileText, namedText, namesCuedFood, noticesDue, personText, resultText, emptyMemory, keptMarked, speechLetters, tellNotices, type ViewCtx } from "./traceview.ts";
 import { call, sleep, traceRig, type TraceRig } from "./trace-rig.ts";
 
@@ -855,7 +855,10 @@ test("the token gauge keeps its wider margin after a refusal, and is saved with 
 
 test("after a cut for the token budget the kinds she was told of start again, as after a cut for the turn cap", async () => {
   const steps = Array.from({ length: 14 }, () => call("wait", { turns: 1 }));
-  const R = lena(steps, { over: { llmMaxModelLen: 2600 }, server: { limit: 2600, tokensPerChar: 0.3 } });
+  // Keep the same narrow history budget when the tool menu grows. The uncut opening must still fit.
+  const tokensPerChar = 0.3;
+  const limit = Math.ceil(requestChars([], traceTools({ age: 23, thinkTurns: 6 })) * tokensPerChar) + 950;
+  const R = lena(steps, { over: { llmMaxModelLen: limit }, server: { limit, tokensPerChar } });
   await R.until(() => R.calls.length >= 14 || R.A.trace.cuts > 0, 60_000);
   assert.ok(R.A.trace.cuts > 0, "the budget cut the window");
   assert.equal(R.refused, 0);

@@ -9,7 +9,7 @@ import { repeatedWorkView } from "./repeated-work.ts";
 import { readLoopRecord, type LoopRecord } from "./loop-recovery.ts";
 import { parentText } from "./recipe-memory.ts";
 import { cleanText } from "../safety.ts";
-import { cleanGoal, EMOTES, REMEMBER_CHARS, type Action } from "./reply.ts";
+import { cleanGoal, EMOTES, REMEMBER_CHARS, WORN_SLOTS, type Action } from "./reply.ts";
 import { fullSpeechAt, FULL_SPEECH_AGE, FULL_SPEECH_RULE, FULL_SPEECH_LIMIT } from "../game/speech.ts";
 import { SPEECH_RADIUS_TILES, thinkTimingLine } from "./prompt.ts";
 import type { ChatMessage, LlmResult } from "./llm.ts";
@@ -78,7 +78,8 @@ export interface ToolOptions {
 }
 
 /**
- * An adult has up to 15 tools (docs/trace-format.md section 2). Babies and carried players also see jump.
+ * An adult has up to 17 tools (docs/trace-format.md section 2). Babies and carried players also see jump.
+ * Players on the ground can dress themselves from age 3.
  * use_on_person starts at 3, as does think when enabled. pick_up_baby starts at 10.
  * The order is fixed: the list sits in the system block, and a change invalidates the server's prefix cache.
  */
@@ -111,8 +112,13 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     tool("eat", "Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that.", { target: str }),
     tool("give", "Give what you hold to another person by name or flower. Food is offered directly to a child under 5. Otherwise you set the item down beside the person. Refused food is also set down.", { person: str }, ["person"]),
   );
+  if (o.age >= 3 && !o.carried) out.push(
+    tool("wear", "Put on the clothing you hold. If it replaces something, you take the old item in hand."),
+    tool("undress", `With empty hands, take off one item by slot: ${WORN_SLOTS.map((name, i) => `${i} ${name}`).join(", ")}.`,
+      { slot: { ...int, minimum: 0, maximum: WORN_SLOTS.length - 1 } }, ["slot"]),
+  );
   if (o.age >= 3) out.push(tool("use_on_person",
-    "Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress a small child or treat a wound. Food does not heal wounds.",
+    "Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress a child under 5 on the ground or treat a wound. Food does not heal wounds.",
     { person: str }, ["person"]));
   if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up a child under 5 with empty hands. Use a name, a flower or "my baby" for your own baby in view. A woman aged 14 to 40 automatically nurses any hungry baby she picks up. Each pickup costs her 1 food, even if the baby refuses. The child’s food stops draining in her arms.', { person: str }, ["person"]));
   out.push(
@@ -286,7 +292,7 @@ export function parseStrictTraceReply(
     if (position < 0) return fail(`undeclared ${name} argument ${key}`);
     if (position <= previous || tokens[2 * index] !== JSON.stringify(key)) return fail(`unexpected order or spelling of ${name}.${key}`);
     previous = position;
-    const { type, maxLength } = schema.properties[key];
+    const { type, maxLength, minimum, maximum } = schema.properties[key];
     if (type === "string" && typeof value === "string") {
       if (typeof maxLength === "number") {
         // In XGrammar 0.2.8, bounded strings contain literal characters only, including Unicode.
@@ -295,6 +301,8 @@ export function parseStrictTraceReply(
       }
     } else if (type !== "integer" || typeof value !== "number" || !/^(?:0|-?[1-9]\d*)$/.test(tokens[2 * index + 1])) {
       return fail(`${name}.${key} must be a ${type}`);
+    } else if ((typeof minimum === "number" && value < minimum) || (typeof maximum === "number" && value > maximum)) {
+      return fail(`${name}.${key} is out of range`);
     }
   }
   return parsedCall(name, args, thought, 0, !normal, singleSentence);
@@ -511,8 +519,15 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
   switch (n) {
     case "look":
     case "think":
+    case "wear":
     case "jump":
       return { action: { type: n } };
+    case "undress": {
+      const slot = typeof a.slot === "string" && /^\d$/.test(a.slot.trim()) ? Number(a.slot) : a.slot;
+      if (typeof slot !== "number" || !Number.isInteger(slot) || slot < 0 || slot >= WORN_SLOTS.length)
+        return { error: `undress needs a clothing slot from 0 to ${WORN_SLOTS.length - 1}` };
+      return { action: { type: n, slot } };
+    }
     case "recall": {
       const topic = name60(text);
       return { action: { type: "recall", ...(topic ? { what: topic } : {}) } };

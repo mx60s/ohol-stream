@@ -540,7 +540,10 @@ export function traceWeather(heat: number): string {
 /** The closing line of every world message: hands, food and heat as they are now. */
 export function statusLine(c: ViewCtx): string {
   const w = c.w;
-  return `Hands: ${handsText(c)}. Food: ${w.food} of ${w.foodCapacity}. Weather: ${traceWeather(w.heat)}`;
+  // Keep the final line machine-readable. Identical shoes occupy different slots.
+  const worn = w.self?.clothing.flatMap((item, slot) => item.id > 0 ? [slot + " " + c.gd.name(item.id)] : []) ?? [];
+  return (worn.length ? "Wearing (slot and item): " + worn.join(", ") + ".\n" : "") +
+    `Hands: ${handsText(c)}. Food: ${w.food} of ${w.foodCapacity}. Weather: ${traceWeather(w.heat)}`;
 }
 
 /** Who she is, for the opening: "You are LENA KRETZSCHMER, 23, the first of the Kretzschmer family. You wear a purple lily in your hair." */
@@ -1319,6 +1322,7 @@ function deed(raw: string, c: ResultCtx): string | null {
     return out;
   }
   if ((m = /^you're full, so you didn't eat: you picked (an? [\s\S]*?) and are holding it$/.exec(raw))) return `picked ${m[1]}. You are full, so you did not eat it`;
+  if (type === "undress" && (m = /^you took off the (.+) \([^)]+\)$/.exec(raw))) return "took off the " + m[1] + ". You now hold it";
   if ((m = /^you put on the ([\s\S]*?)( \([\s\S]*?\))?(; now holding ([\s\S]*))?$/.exec(raw))) return `put on the ${m[1]}${m[4] ? `. You now hold ${a(m[4])}` : ""}`;
   if ((m = /^picked up ([\s\S]*?)(?:: ([\s\S]*))?$/.exec(raw)) && (type === "pick_up_baby" || m[2])) {
     const more = m[2] ? `. ${cap(m[2].replace(/\bit\b/g, they).replace(/\.$/, ""))}` : "";
@@ -1720,6 +1724,11 @@ indexTopic("furnace|kiln furnace|smelter", "Adobe Kiln", "Forge", "Adobe Oven");
 indexTopic("water container|water vessel|carry water|water carrier|water storage", "Bowl of Water", "Empty Water Pouch", "Full Water Pouch", "Empty Bucket");
 indexTopic("collect water in a bowl|water bowl|bowl filled with water|bowl with water|water in a bowl|clay bowl of water|fill bowl with water", "Bowl of Water");
 indexTopic("water pouch|water bag|water skin|waterskin|canteen|water flask", "Empty Water Pouch", "Full Water Pouch");
+indexTopic("fur pouch|rabbit fur pouch|rabbit skin pouch|pouch from rabbit fur|rabbit fur water pouch", "Empty Water Pouch");
+indexTopic("forge bellows|bellows for forge|smithing bellows|blacksmith bellows", "Bellows");
+indexTopic("iron ingot|bar of iron|iron bar", "Wrought Iron");
+indexTopic("hog cut treatment|treat hog cut", "Clean Hog Cut", "Sterile Wool Pad");
+indexTopic("copper needle|sewing needle substitute", "Bone Needle", "Needle and Thread");
 indexTopic("bucket|wooden bucket|water bucket|bucket of water", "Empty Bucket", "Full Bucket of Water");
 indexTopic("water source|freshwater|fresh water|water supply|watering hole|pond water", "Canada Goose Pond", "Natural Spring", "Shallow Well");
 indexTopic("goose pond|pond with goose|pond with egg|water pond", "Canada Goose Pond", "Canada Goose Pond with Egg");
@@ -1886,6 +1895,9 @@ const gameProducts = new Map<string, { products: string[]; removal?: string }>([
 // Cross-references appear in the explicit lookup answer. They are separate
 // from the retained page and never get added to sightings or receipts.
 const bookReferences = new Map<string, string[]>([
+  ["Rabbit Fur", ["Rabbit Fur Loincloth", "Rabbit Fur Hat", "Rabbit Fur Coat"]],
+  ["Two Pieces of Cut Rabbit Fur", ["Rabbit Fur Shoe", "Four Pieces of Cut Rabbit Fur"]],
+  ["Four Pieces of Cut Rabbit Fur", ["Empty Water Pouch"]],
   ["Cold Goose Egg", ["Omelette"]],
   ["Hot Flat Rock", ["Omelette"]],
   ["Cooked Omelette (still on hot rock)", ["Omelette"]],
@@ -1963,8 +1975,46 @@ function wateringTitles(gd: GameData, key: string): string[] {
   return verifiedTitles(gd, titles, 4);
 }
 
+// Match a material and a garment category in either order. "Rabbit clothing"
+// belongs here before the animal index can match it to a skinned or cooked rabbit.
+// A bare ingredient, an unknown material, or a location search is not a wardrobe query.
+function garmentTitles(gd: GameData, words: string): string[] {
+  const query = single(words)
+    .replace(/^(?:how (?:do i|can i|to) )?(?:sew|sewing|make|craft|wear) /, "")
+    .replace(/^what (?:can|could) i (?:make|sew|wear) (?:from|out of|with|using) /, "clothing ")
+    .replace(/\b(?:made|out of|of|from|using|with|pair|a|the|warm|simple|basic|winter)\b/g, " ")
+    .replace(/\s+/g, " ").trim();
+  const category = /\b(clothing|clothe|garment|outfit|wearable|footwear|shoe|boot|moccasin|hat|headwear|cap|hood|coat|jacket|shirt|tunic|shawl|loincloth|skirt|trouser)\b/.exec(query);
+  if (!category) return [];
+  const material = query.replace(category[0], "").trim()
+    .replace(/^bunny\b/, "rabbit").replace(/^(rabbit|wolf|snake|seal|sheep|mouflon) (?:hide|skin|pelt|fur)$/, "$1")
+    .replace(/^sealskin$/, "seal").replace(/^wool(?:en|len)$/, "wool");
+  if (!material || !/^[a-z]+$/.test(material)) return [];
+  const kind = category[0];
+  const slots = /^(?:footwear|shoe|boot|moccasin)$/.test(kind) ? "s"
+    : /^(?:hat|headwear|cap|hood)$/.test(kind) ? "h"
+    : /^(?:coat|jacket|shirt|tunic|shawl)$/.test(kind) ? "t"
+    : /^(?:loincloth|skirt|trouser)$/.test(kind) ? "b" : "hbts";
+  const matches: { title: string; depth: number }[] = [];
+  for (const o of gd.objects.values()) {
+    if (o.parent || o.person || !o.clothing || !slots.includes(o.clothing) || o.rValue <= 0 || gd.isPlaceholder(o.id)) continue;
+    const title = gd.name(o.id);
+    const terms = single(normFull(title)).replace(/^sealskin /, "seal skin ").split(" ");
+    // Prefer plain garments so dyed variants don't crowd other items out.
+    if (!(terms[0] === material || (material === "fur" && terms[1] === "fur")) || terms.includes("with")) continue;
+    const depth = gd.depth(o.id);
+    if (Number.isFinite(depth)) matches.push({ title, depth });
+  }
+  // Prefer a named garment over other pieces for that slot (e.g. coat over shawl).
+  const ordered = matches.sort((a, b) => a.depth - b.depth || a.title.localeCompare(b.title));
+  const specific = ordered.filter(o => normFull(o.title).endsWith(" " + kind));
+  return verifiedTitles(gd, (specific.length ? specific : ordered).map(o => o.title), 5);
+}
+
 function subjectTitles(gd: GameData, topic: string, words: string): string[] {
   const key = subjectKey(words.replace(/^how (?:can i|do i|to) /, ""));
+  const garments = garmentTitles(gd, words);
+  if (garments.length) return garments;
   // A shared note is a physical item. Only an explicit topic opens this part
   // of the catalog. Personal notes, people and exact object names retain priority.
   const inscription = words.replace(/^how (?:can i|do i|to) /, "")
@@ -2274,6 +2324,15 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   }
   // A person may mean where to find a fire or how to make one. Preserve remembered places and show its catalog recipe.
   const where = /^(?:where (?:is|are|to find|can i find)|find|location of|nearest|closest) (?:an? |the )?(.+)$/.exec(t.toLowerCase().trim());
+  const dress = /^(?:how (?:do i|can i|to) )?(wear|put on|take off|remove|undress)(?: (?:my |a |the )?(.+))?$/.exec(key);
+  const garment = dress?.[2] ? c.gd.idByName(single(dress[2])) : null;
+  if (c.traceRecipeOnly && dress && (dress[2]
+    ? /^(?:clothes|clothing|garments?|shoes?|hat|coat|skirt|backpack)$/.test(dress[2]) ||
+      (garment != null && /^[hbtsp]$/.test(c.gd.get(garment)?.clothing ?? ""))
+    : /^(?:wear|undress)$/.test(dress[1]))) {
+    const help = "Hold one garment and call wear to put it on. To take it off, empty your hands and call undress with its slot number.";
+    return [age < 3 ? "From age 3 you can dress yourself. " + help : help, ...(notesPart ? [notesPart] : [])].join("\n");
+  }
   const placeKey = where ? normFull(where[1]) : key;
   const wordsForRecipe = recipeWords(t);
   const fireLocation = /^(?:fire|fires|campfire|campfires|camp fire)$/.test(placeKey);

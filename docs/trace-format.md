@@ -45,7 +45,7 @@ Over many years, you'll begin to forget things. If something can be useful for y
 ## 2. Tool list
 
 Qwen's own chat template adds the tool block to the end of the system prompt. The framing sentences belong to the
-template; the tool names and descriptions are ours. An adult can see up to 15 tools. Things are named, so most calls need
+template; the tool names and descriptions are ours. An adult can see up to 17 tools. Things are named, so most calls need
 no coordinates.
 
 | tool | arguments | description |
@@ -60,13 +60,16 @@ no coordinates.
 | `drop` | `target`, or `x`, `y` (all optional) | Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it. |
 | `eat` | `target` (optional) | Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that. |
 | `give` | `person` | Give what you hold to another person by name or flower. Food is offered directly to a child under 5. Otherwise you set the item down beside the person. Refused food is also set down. |
-| `use_on_person` | `person` | Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress a small child or treat a wound. Food does not heal wounds. |
+| `wear` | none | Put on the clothing you hold. If it replaces something, you take the old item in hand. |
+| `undress` | `slot` | With empty hands, take off one item by slot: 0 hat, 1 tunic, 2 front shoe, 3 back shoe, 4 bottom, 5 backpack. |
+| `use_on_person` | `person` | Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress a child under 5 on the ground or treat a wound. Food does not heal wounds. |
 | `pick_up_baby` | `person` | Pick up a child under 5 with empty hands. Use a name, a flower or "my baby" for your own baby in view. A woman aged 14 to 40 automatically nurses any hungry baby she picks up. Each pickup costs her 1 food, even if the baby refuses. The child’s food stops draining in her arms. |
 | `say` | `text` | Say these words aloud. People within 16 tiles hear you. |
 | `emote` | `name` | Show a face or gesture to people near you: happy, mad, angry, sad, devious, joy, blush, hubba, ill, yoohoo, hmph, love, oreally, shock, point, wait, wave, here, upyours. |
 | `wait` | `turns` | Do nothing for 1 to 4 turns. You are woken early if something important happens. After you speak to someone, waiting gives them a turn to answer. |
 
 A baby under three and anyone still being carried can use `jump` ("Wriggle out of the arms of the person carrying you.").
+Players on the ground can use `wear` and `undress` from age three.
 The game offers `use_on_person` from age three and `pick_up_baby` from age 10. With thinking turns enabled,
 `think` is available from age three.
 The number of turns in the `think` description is `THINK_TURNS`. The distance in `say` is the server's speech radius.
@@ -324,7 +327,6 @@ The flower rule. look shows each stranger's flower, and the tools say "by name o
 - search is part of recall. Recalling a thing gives how it is made, her notes on it and where she has seen the parts.
 - command is gone. Where her mother is comes back through recall ("mother"). Leaving a leader would need a spoken
   phrase; that is not designed yet.
-- undress and wearing clothes are left out for now. Nobody in either pilot has worn anything.
 
 ## Design choices
 
@@ -464,7 +466,7 @@ the closing line.
   to the south-east."), or "A wolf came near and is out of sight now." A death in sight reads "Your baby ELIRA died.
   She starved. A grave marks the spot, 4 tiles south-west."; the grave the game puts there is not told as something
   the dead person put down.
-- **The closing line** is always `Hands: ... Food: N of M. Weather: ...`, built from the game state at that moment. Weather describes the local heat a player experiences, including warmth from clothing and fires. Players see the hunger effect on first experiencing cold or heat.
+- **The closing line** is always `Hands: ... Food: N of M. Weather: ...`, built from the game state at that moment. A player wearing anything sees a separate line just above it, for example `Wearing (slot and item): 2 Rabbit Fur Shoe, 4 Reed Skirt.` The slot numbers are the ones accepted by `undress`. Weather describes the local heat a player experiences, including warmth from clothing and fires. Players see the hunger effect on first experiencing cold or heat.
 
 ### go
 

@@ -259,9 +259,15 @@ export class FakeGame {
           me.held = this.eatLeaves.get(ate) ?? 0;
           this.later(this.fx(ate), { type: "PU", updates: [this.pu(me)] });
         } else if (me.held > 0 && "htsbp".includes(this.gd.get(me.held)?.clothing ?? "n")) {
-          const slot = { h: 0, t: 1, s: 2, b: 4, p: 5 }[this.gd.get(me.held)!.clothing as "h"]!;
-          (me.clothing ??= [0, 0, 0, 0, 0, 0])[slot] = me.held;
-          me.held = 0;
+          const worn = me.clothing ??= [0, 0, 0, 0, 0, 0];
+          // SELF chooses the back shoe first, then the front. If full, replace a mismatched shoe.
+          const shoe = !worn[3] || (worn[2] === me.held && worn[3] !== me.held) ? 3 : 2;
+          const slot = { h: 0, t: 1, s: shoe, b: 4, p: 5 }[this.gd.get(me.held)!.clothing as "h"]!;
+          [me.held, worn[slot]] = [worn[slot], me.held];
+          this.later({ type: "PU", updates: [this.pu(me)] });
+        } else if (me.held === 0 && me.clothing?.[c]) {
+          me.held = me.clothing[c];
+          me.clothing[c] = 0;
           this.later({ type: "PU", updates: [this.pu(me)] });
         } else this.later({ type: "PU", updates: [this.pu(me)] });
         break;

@@ -45,6 +45,7 @@ export function category(row: Entry): Group {
   switch (row.tool) {
     case "go": return "move";
     case "use": return /^You picked up\b/i.test(row.result ?? "") ? "carry" : "object";
+    case "wear": case "undress": return "object";
     case "drop": return "carry";
     case "say": case "emote": return "social";
     case "look": return "watch";

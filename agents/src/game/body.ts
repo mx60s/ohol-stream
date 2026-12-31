@@ -10,7 +10,7 @@ import { withArticle, type GameData } from "./gameData.ts";
 import { isEstablishedFire } from "./fire.ts";
 import { plantNote } from "./plant-feedback.ts";
 import { kitchenNote } from "./kitchen-feedback.ts";
-import { COMMANDS, EMOTES } from "../agent/reply.ts";
+import { COMMANDS, EMOTES, WORN_SLOTS as CLOTHING_SLOTS } from "../agent/reply.ts";
 import { fullSpeech, fullSpeechAt, FULL_SPEECH_LIMIT } from "./speech.ts";
 import { OBS_LEGACY } from "../config.ts";
 import { REFUSE_FOOD_EMOTE, fedSecondsLeft, notePickup, nurses } from "../agent/babycare.ts";
@@ -21,7 +21,6 @@ type DropReceipt = { at: Pos; there: number; heldIdBefore: number; gift?: { roun
 
 const DIRS8: Pos[] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const DIRS4: Pos[] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-const CLOTHING_SLOTS = ["hat", "tunic", "front shoe", "back shoe", "bottom", "backpack"];
 /**
  * What answers each command (server.cpp LEAD/MOTH/PROP/UNFOL/ORDR, as World turns them into notices):
  * a pointer line or the +CUE+ over our head; ORDR resends the order as an MS notice ("ORDER ...").
@@ -988,27 +987,35 @@ export class Body {
     return out + this.tileNow(x, y, r.cellChanged);
   }
 
-  /** Eat held food, or put on held clothing. */
-  async self(): Promise<string> {
+  /** SELF can eat food or put on clothing. A deliberate wear must never fall through to eating. */
+  async self(mode: "auto" | "wear" = "auto"): Promise<string> {
+    const expected = this.world.self?.held.id;
+    if (mode === "wear") await this.actionWindow();
     const p = this.pos;
     if (!p) return "no body";
     const s = this.world.self!;
+    if (mode === "wear") {
+      if (this.world.carrierOf(s)) return "nothing happened (someone is carrying you)";
+      if (s.held.id !== expected) return "nothing happened (your hands changed)";
+      if (s.held.id <= 0) return "nothing happened (you need to hold an item of clothing)";
+    }
     if (s.held.id === 0) return "not holding anything";
     const blocked = this.conditionBlock();
     if (blocked) return `can't: ${blocked}`;
     const heldId = s.held.id;
     const o = this.gd.get(heldId);
     const wearable = !!o?.clothing && o.clothing !== "n";
+    if (mode === "wear" && (!wearable || this.gd.isFood(heldId))) return `nothing happened (you cannot wear the ${this.gd.name(heldId)})`;
     if (heldId > 0 && !this.gd.isFood(heldId) && !wearable) return `the ${this.gd.name(heldId)} is not food and can't be worn`;
     const food0 = this.world.food;
-    const worn0 = s.clothing.map((c) => c.id).join(",");
-    const r = await this.act(`SELF ${p[0]} ${p[1]} -1`, p[0], p[1]);
-    if (this.world.food !== food0) return `ate ${r.heldBefore}; food ${food0} -> ${this.world.food}/${this.world.foodCapacity}`;
+    const worn0 = s.clothing.map((c) => c.id);
+    const cmd = `SELF ${p[0]} ${p[1]} -1`;
+    const r = mode === "wear" ? await this.actNow(cmd, p[0], p[1]) : await this.act(cmd, p[0], p[1]);
+    if (this.gd.isFood(heldId) && this.world.food !== food0) return `ate ${r.heldBefore}; food ${food0} -> ${this.world.food}/${this.world.foodCapacity}`;
     const me = this.world.self!;
-    if (wearable && me.clothing.map((c) => c.id).join(",") !== worn0) {
-      const slot = me.clothing.findIndex((c) => c.id === heldId);
-      const where = slot >= 0 ? ` (${CLOTHING_SLOTS[slot]})` : "";
-      return `you put on the ${this.gd.name(heldId)}${where}${me.held.id ? `; now holding ${this.heldName()}` : ""}`;
+    const slot = me.clothing.findIndex((c, i) => c.id === heldId && worn0[i] !== heldId);
+    if (wearable && slot >= 0) {
+      return `you put on the ${this.gd.name(heldId)} (${CLOTHING_SLOTS[slot]})${me.held.id ? `; now holding ${this.heldName()}` : ""}`;
     }
     return this.summarize("use on self", p[0], p[1], r);
   }
@@ -1071,9 +1078,20 @@ export class Body {
 
   /** Remove a piece of own clothing into hand. slot 0 hat 1 tunic 2/3 shoes 4 bottom 5 backpack */
   async undress(slot: number): Promise<string> {
+    if (!Number.isInteger(slot) || slot < 0 || slot >= CLOTHING_SLOTS.length) return "nothing happened (invalid clothing slot)";
+    const expected = this.world.self?.clothing[slot]?.id;
+    // SELF with an occupied hand can eat food, swap clothing or fill a backpack.
+    await this.actionWindow();
     const p = this.pos;
     if (!p) return "no body";
-    const r = await this.act(`SELF ${p[0]} ${p[1]} ${slot}`, p[0], p[1]);
+    const me = this.world.self!;
+    if (this.world.carrierOf(me)) return "nothing happened (someone is carrying you)";
+    if (me.held.id !== 0) return "nothing happened (you need empty hands to take off clothing)";
+    if (!expected) return `nothing happened (you have nothing on in slot ${slot}, ${CLOTHING_SLOTS[slot]})`;
+    if (me.clothing[slot]?.id !== expected) return "nothing happened (what you wear changed)";
+    const r = await this.actNow(`SELF ${p[0]} ${p[1]} ${slot}`, p[0], p[1]);
+    if (this.world.self?.held.id === expected && !this.world.self.clothing[slot]?.id)
+      return `you took off the ${this.gd.name(expected)} (${CLOTHING_SLOTS[slot]})`;
     return this.summarize("take off clothing", p[0], p[1], r);
   }
 

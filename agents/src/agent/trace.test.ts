@@ -23,7 +23,7 @@ import { call, sleep, traceCfg, traceRig, type TraceRig } from "./trace-rig.ts";
 const gd = new GameData();
 const doc = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../docs/trace-format.md"), "utf8");
 const names = (age: number, thinkTurns: number | null = 6) => traceTools({ age, thinkTurns }).map((t) => t.function.name);
-const ADULT = ["look", "recall", "remember", "set_goal", "think", "go", "use", "drop", "eat", "give", "use_on_person", "pick_up_baby", "say", "emote", "wait"];
+const ADULT = ["look", "recall", "remember", "set_goal", "think", "go", "use", "drop", "eat", "give", "wear", "undress", "use_on_person", "pick_up_baby", "say", "emote", "wait"];
 
 // --- the fixed text
 
@@ -48,7 +48,7 @@ test("the system prompt and the tool descriptions are the written spec's, word f
 });
 
 test("adult tool menu, age gates and optional thinking turns", () => {
-  assert.equal(names(23).length, 15);
+  assert.equal(names(23).length, 17);
   assert.deepEqual(names(1), ["look", "recall", "remember", "set_goal", "go", "use", "drop", "eat", "give", "say", "emote", "wait", "jump"]);
   assert.deepEqual(names(5), ADULT.filter((n) => n !== "pick_up_baby"));
   assert.deepEqual(names(10), ADULT);
@@ -995,7 +995,7 @@ test("TRACE_WIRE=native: native tool messages with stable ids and cache breakpoi
   assert.ok(!R.calls.at(-1)!.messages.some((m) => /good progress|only by calling/.test(m.content)));
   const retried = R.lines.find((l) => l.noCallRetry)!;
   assert.deepEqual([retried.firstReply, retried.canonicalReply], ["I have made good progress so far.", '<tool_call>\n{"name": "look", "arguments": {}}\n</tool_call>']);
-  // the request: the same 15 tools as native definitions, one call, no grammar, no vLLM fields
+  // the request: the same 17 tools as native definitions, one call, no grammar, no vLLM fields
   assert.deepEqual([(o0.extra as any).tool_choice, (o0.extra as any).parallel_tool_calls, (o0.extra as any).response_format, (o0.extra as any).chat_template_kwargs], ["auto", false, undefined, undefined]);
   assert.deepEqual((o0.extra as any).tools, traceTools({ age: 23, thinkTurns: 6 }));
   assert.deepEqual([o0.json, o0.noFallback, o0.maxTokens], [false, true, 400]);

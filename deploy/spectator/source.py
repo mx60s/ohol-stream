@@ -20,7 +20,7 @@ PRIVATE = re.compile(
 EMOTES = frozenset(
     "happy mad angry sad devious joy blush hubba ill yoohoo hmph love oreally shock point wait wave here upyours".split()
 )
-PUBLIC_VERBS = frozenset("look jump go use drop eat give use_on_person pick_up_baby emote wait".split())
+PUBLIC_VERBS = frozenset("look jump go use drop eat wear undress give use_on_person pick_up_baby emote wait".split())
 SHAPES = frozenset("rose wildrose milkweed cactus squash daisy tulip poppy iris lily forgetmenot".split())
 COLORS = frozenset("red orange yellow white pink purple blue".split())
 TILE = re.compile(r"tile \((-?\d{1,8}),\s*(-?\d{1,8})\) (.+?) -> (.+)")
