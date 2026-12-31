@@ -24,7 +24,7 @@ const mode = 0o700;
 const chunkSize = 64 * 1024;
 const segmented = (e: Entry) => e.name.endsWith(".jsonl") && e.size > chunkSize;
 const maxManifest = 8 * 1024 ** 2;
-const maxBytes = 512 * 1024 ** 2; // Bound in-memory expansion before opening blobs.
+const maxBytes = 1536 * 1024 ** 2; // Bound in-memory expansion before opening blobs.
 
 function check(ok: unknown, why: string): asserts ok {
   if (!ok) throw new Error("Checkpoint: " + why);

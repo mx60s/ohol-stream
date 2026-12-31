@@ -3,7 +3,7 @@ import test from "node:test";
 import { GameData } from "../game/gameData.ts";
 import { call, traceRig } from "./trace-rig.ts";
 import {
-  cutWindow, emptyTrace, hiddenFailedTurns, readTrace, traceMessages, traceNativeMessages, TRACE_REPEAT_NOTICE,
+  commitTurn, cutWindow, emptyTrace, hiddenFailedTurns, readTrace, renderTrace, traceMessages, traceNativeMessages, TRACE_REPEAT_NOTICE,
   type TraceSaved, type TraceTurn,
 } from "./trace.ts";
 
@@ -106,6 +106,81 @@ test("the same rule for physical refusals only, with a valid call and an actual 
   }
   assert.equal(hiddenFailedTurns(saved(use(current, {}), use(current, {})), current).size, 0);
   assert.equal(hiddenFailedTurns(saved(use(), use(null)), "").size, 0);
+});
+
+const stalk = "Hands: Milkweed Stalk. Food: 14 of 20. Weather: cold.";
+const shaft = { target: "Small Curved Shaft", at: "(-482, 288)" };
+const stone = { target: "Sharp Stone", at: "(-478, 291)" };
+const snapshot = (site: typeof shaft) => `You are at ${site.at} on grass.\n\n${stalk}`;
+const walk = (site: typeof shaft) => `You walked 4 tiles to ${site.at}. `;
+const miss = (site: typeof shaft) => `Nothing happened: a Milkweed Stalk does nothing on a ${site.target}.`;
+const receipt = (site: typeof shaft, i: number) => walk(site) + miss(site) + `\nUpdate ${i}.\n\n` + stalk;
+
+test("Yumi's alternating failed uses keep each walk and update, with the latest refusal at each site", () => {
+  const t = emptyTrace();
+  t.dropped = 40;
+  const options = { max: 75, keep: 50, years: "" };
+  const sites = [shaft, stone, shaft, stone, shaft, stone];
+  for (const [i, site] of sites.entries()) {
+    const prior = i ? sites[i - 1] : stone;
+    commitTurn(t, i ? receipt(prior, i) : snapshot(prior), snapshot(prior),
+      { name: "use", args: { target: site.target }, thought: `Attempt ${i + 1}.` }, options);
+  }
+  const draft = receipt(stone, 6);
+  const before = structuredClone(t);
+  assert.deepEqual([...hiddenFailedTurns(t, draft)], [0, 1, 2, 3]);
+  const view = renderTrace("rules", t, draft, { toolResponse: false, hideFailedRepeats: true, repeatedWork: true });
+  assert.deepEqual(view.omitted, { hiddenFailedRepeats: 4 });
+  assert.deepEqual(view.messages.slice(-4), traceMessages("rules", t, draft, { toolResponse: false }).slice(-4));
+  const recap = sites.slice(0, 4).map((site, i) =>
+    walk(site) + "[Repeated failed action omitted.]" + `\nUpdate ${i + 1}.\n\n` + stalk);
+  assert.equal(view.messages[1].content, [snapshot(stone), ...recap].join("\n\n"));
+  assert.equal(view.messages.length, 6);
+  const wire = view.native(true) as any[];
+  assert.equal(wire[1].content, view.messages[1].content);
+  assert.deepEqual(wire.slice(-4), traceNativeMessages("rules", t, draft, { cache: true }).slice(-4));
+  assert.deepEqual(wire.filter(m => m.role === "tool").map(m => m.tool_call_id), ["call_45", "call_46"]);
+  assert.deepEqual(t, before);
+  // The pending receipt becomes a stored world on the next decision.
+  commitTurn(t, draft, snapshot(stone), { name: "look", args: {}, thought: "" }, options);
+  assert.deepEqual([...hiddenFailedTurns(t, "You looked.")], [0, 1, 2, 3]);
+  assert.deepEqual(t.turns.slice(0, 6).map(turn => turn.world), sites.map((site, i) => receipt(site, i + 1)));
+});
+
+test("walked uses require the same origin, hands, destination, refusal and valid call", () => {
+  const a = { ...use(receipt(shaft, 1), { target: shaft.target }), snap: snapshot(shaft) };
+  const back = { ...use(receipt(stone, 2), { target: stone.target }), snap: snapshot(stone) };
+  const retry = { ...a, world: null, snap: null };
+  const t = { ...saved(a, back, retry), opening: snapshot(stone) };
+  const draft = receipt(shaft, 3);
+  const oneStep = draft.replace("4 tiles", "1 tile");
+  const short = { ...t, turns: [{ ...a, world: oneStep }, back, retry] };
+  assert.deepEqual([...hiddenFailedTurns(short, oneStep)], [0]);
+  assert.equal(hiddenFailedTurns(short, oneStep.replace("(-482, 288)", "(-482, 287)")).size, 0);
+  assert.deepEqual([...hiddenFailedTurns(t, draft)], [0]);
+  for (const changed of [
+    draft.replace("(-482, 288)", "(-482, 287)"), draft.replace("4 tiles", "5 tiles"),
+    draft.replace(walk(shaft), ""), draft.replace(walk(shaft), "You walked 1 tile. "),
+    draft.replace(miss(shaft), "Nothing happened: no path found."),
+    draft.replace(miss(shaft), "You picked up the Small Curved Shaft."),
+    draft.replace(stalk, hands),
+  ]) assert.equal(hiddenFailedTurns(t, changed).size, 0);
+  for (const snap of [null, stalk, snapshot(shaft), snapshot(stone).replace(stalk, hands)]) {
+    assert.equal(hiddenFailedTurns({ ...t, turns: [a, { ...back, snap }, retry] }, draft).size, 0);
+  }
+  for (const line of [
+    "You walked 1 tile. " + miss(shaft), "You walked 4 tiles. " + miss(shaft),
+    walk(shaft) + "Nothing happened: play was interrupted before your action ran.",
+    walk(shaft) + "Nothing happened: the tile changed by the time you acted.",
+    walk(shaft) + "You picked up the Small Curved Shaft.", 'Meanwhile: Mae said "' + walk(shaft) + miss(shaft) + '"',
+    "You looked.\n" + walk(shaft) + miss(shaft),
+  ]) {
+    const world = line + "\n\n" + stalk;
+    assert.equal(hiddenFailedTurns({ ...t, turns: [{ ...a, world }, back, retry] }, world).size, 0);
+  }
+  for (const change of [{ name: "drop" }, { args: {} }, { recipe: null }]) {
+    assert.equal(hiddenFailedTurns({ ...t, turns: [{ ...a, ...change }, back, { ...retry, ...change }] }, draft).size, 0);
+  }
 });
 
 test("native IDs agree with the original life across cuts, cache markers, and restart", () => {

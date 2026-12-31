@@ -66,7 +66,9 @@ export interface PromptOptions {
 export interface ThinkPromptOptions {
   exclusiveActions?: boolean;
   visibleSideReplies?: boolean;
-  /** rounds the body stands still (THINK_TURNS) */
+  /** A late reply keeps only this agent waiting past the minimum. */
+  background?: boolean;
+  /** rounds the body stands still (minimum with THINK_BACKGROUND) */
   turns: number;
   /** THINK_COOLDOWN_TURNS */
   cooldownTurns: number;
@@ -99,15 +101,29 @@ export function thinkUrgentList(t: ThinkPromptOptions): string {
   ].join(", ");
 }
 
-/** the calm statement about food, on the action line */
+/** Keep the trace tool and the ordinary action list on the same clock. */
+export function thinkDuration(turns: number, background = false): string {
+  return (background ? "at least " : "") + plural(turns, "turn");
+}
+
+const readyTiming = "You stand still until you finish thinking.";
+
+/** The original action list included “around you”, while the trace tool omitted it. */
+export function thinkTimingLine(turns: number, background = false, trace = false): string {
+  if (background && turns === 1) return `${readyTiming} The world keeps moving, and you can think far longer than usual.`;
+  return `Your body stands still for ${thinkDuration(turns, background)} while the world goes on${trace ? "" : " around you"}, and you can think far longer than usual.`;
+}
+
+/** the statement about food, on the action line */
 export function thinkFoodLine(t: ThinkPromptOptions): string {
+  if (t.background) return "You still get hungry while thinking";
   return `You won't run out of food while thinking: ${plural(t.turns, "turn")} is less time than one food pip takes to drain, and low food pulls you out anyway`;
 }
 
 /** The "think" line of the action list. */
 export function thinkActionLine(t: ThinkPromptOptions): string {
   const when = t.exclusiveActions ? " This is a good thing to do when you need a new goal or are facing a complicated situation." : "";
-  const start = `{"type":"think"}  spend this turn thinking.${when} Your body stands still for ${plural(t.turns, "turn")} while the world goes on around you, and you can think far longer than usual. Urgent things pull you out at once (${thinkUrgentList(t)})`;
+  const start = `{"type":"think"}  spend this turn thinking.${when} ${thinkTimingLine(t.turns, t.background)} Urgent things pull you out at once (${thinkUrgentList(t)})`;
   if (requiresThinkingGoal(t.exclusiveActions, t.rememberMax)) {
     return `${start}. End your thinking turn by setting a goal. You can keep your current goal if it still fits.`;
   }
@@ -121,25 +137,30 @@ export const THINK_QUESTION = "What matters most to you now, and what do you wan
 
 /** The end of the thinking call's user message (after the observation). */
 export function thinkSuffix(t: ThinkPromptOptions): string {
-  if (t.visibleSideReplies && requiresThinkingGoal(t.exclusiveActions,t.rememberMax)) return `${THINK_QUESTION}
+  const timing = !t.background ? "" : t.turns === 1
+    ? `${readyTiming} Urgent events can interrupt you.`
+    : `Thinking takes ${thinkDuration(t.turns, true)} unless something urgent interrupts you.`;
+  const question = timing ? `${THINK_QUESTION}\n${timing}` : THINK_QUESTION;
+  if (t.visibleSideReplies && requiresThinkingGoal(t.exclusiveActions,t.rememberMax)) return `${question}
 End this turn by writing what you want to work toward in "goal". If your current goal still fits, repeat it exactly.
 Reply with one JSON object. Include one visible "thought" of 1 to 300 characters on one line and your "goal".
 {"thought":"one short conclusion","goal":"your goal or goals and how you plan to achieve them"}`;
   if (requiresThinkingGoal(t.exclusiveActions, t.rememberMax)) {
-    return `${THINK_QUESTION}
+    return `${question}
 End this turn by writing what you want to work toward in "goal". If your current goal still fits, repeat it exactly.
 Reply with one JSON object. Include "goal". You may also include a short "thought".
 {"thought":"optional short conclusion","goal":"your goal or goals and how you plan to achieve them"}`;
   }
   if (t.exclusiveActions) {
     const remember = t.rememberMax > 1 ? `,"remember":["up to ${t.rememberMax} memories"]` : ',"remember":"one memory"';
-    return `${THINK_QUESTION}
+    return `${question}
 If your current goal still fits, omit "goal" to keep it.
 Reply with one JSON object. Include one or more of the fields below.
 {"thought":"one short conclusion","goal":"your goal and how you plan to achieve it"${remember}}`;
   }
   const remember = t.rememberMax > 0 ? `,"remember":"optional: anything you want to remember for later (up to ${plural(t.rememberMax, "thing")})"` : "";
-  return `You are spending this turn thinking. Your body stands still for ${plural(t.turns, "turn")} while the world goes on; take as long as you need. You won't run out of food in that time: it is less than one food pip, and anything urgent pulls you out at once. Nothing is done while you think; you act again when you come back. It is good to end by setting a goal${t.rememberMax > 0 ? " and/or remembering something for later" : ""}.
+  const opening = timing || `You are spending this turn thinking. Your body stands still for ${plural(t.turns, "turn")} while the world goes on; take as long as you need. You won't run out of food in that time: it is less than one food pip, and anything urgent pulls you out at once.`;
+  return `${opening} Nothing is done while you think; you act again when you come back. It is good to end by setting a goal${t.rememberMax > 0 ? " and/or remembering something for later" : ""}.
 Reply with JSON only: {"thought":"one short sentence","goal":"optional: what you are working on now"${remember}}`;
 }
 
@@ -241,11 +262,11 @@ export function foodBonusOf(cfg: object): number {
 
 /**
  * Food drain per pip, GAME seconds (server.cpp computeFoodDecrementTimeSeconds:
- * min 4 + up to 20 by heat, + the per-life bonus). Multiply by timeScale for wall seconds.
+ * min 20 + up to 100 by heat, + the per-life bonus). Multiply by timeScale for wall seconds.
  */
 export function drainSecondsPerPip(heat: number, bonusS = 0): number {
-  const v = 20 * 2 * heat;
-  return 4 + (v > 20 ? 20 - (v - 20) : v) + bonusS;
+  const v = 100 * 2 * heat;
+  return 20 + (v > 100 ? 100 - (v - 100) : v) + bonusS;
 }
 
 /** Game seconds until an unheld newborn starves: it starts with 2 food and dies on the 3rd pip (cold, conservative). */
@@ -353,21 +374,21 @@ A year lasts ${T(60)}. An Eve starts a family at age 14. Everyone else is born i
 
 - Before age 3 you need help eating. Someone can feed you when you're starving. From age 1 you can wriggle out of someone's arms.
 - At 3 you can feed yourself. Children under 10 walk more slowly. From age 10 you can carry a baby.
-- Women aged 14 to 40 can give birth and nurse babies. A baby's food stops draining while she holds it. A fed baby can lie beside you while you work. Its food drains again on the ground.
+- Women aged 14 to 40 can nurse babies. They can give birth from 25 to 37. A baby's food stops draining while she holds it. A fed baby can lie beside you while you work. Its food drains again on the ground.
 - Food capacity grows until age 16 and shrinks after 44. Heat and cold make food drain faster. Once you run out of food, the next drain can kill you.
 
 You hold one thing at a time. You walk next to a target automatically. Using one thing on another can change either or both. Trees, bushes, big rocks and deposits stay in place.
 ${PROMPT_FACT_LINES.anchor}
 
-People within ${SPEECH_RADIUS_TILES} tiles can hear you. Digits are removed from speech, so give directions using landmarks. ${familyLanguageRule(o)} Some phrases have special effects.` : `You will live at most 60 years. Children are born into your family and carry its name. How you spend your life is up to you.
+People within ${SPEECH_RADIUS_TILES} tiles can hear you. ${FULL_SPEECH ? SPEECH_BY_AGE : "Digits are removed from speech, so give directions using landmarks."} ${familyLanguageRule(o)} Some phrases have special effects.` : `You will live at most 60 years. Children are born into your family and carry its name. How you spend your life is up to you.
 
-A year passes every ${T(60)}. The first woman of a family, an Eve, appears aged 14; everyone else is born a baby to a woman. Women aged 14 to 40 give birth from time to time.
+A year passes every ${T(60)}. The first woman of a family, an Eve, appears aged 14; everyone else is born a baby to a woman. Women aged 25 to 37 can give birth.
 
 What you can do depends on your age:
 - Under 3: you can't feed yourself; you are fed only while a woman holds you.${FULL_SPEECH ? "" : " You can say 1 letter per year of age."} From age 1 you can wriggle out of someone's arms.
 - From 3: you eat on your own, but your stomach holds only your age + 4 food. Children under 10 walk slower and can't carry a baby.${FULL_SPEECH ? "" : " Speech grows from a few letters at 8 to full sentences at 16."}
 - From 10: you can carry a baby.
-- Women aged 14 to 40 have babies, and nurse a baby just by holding it: a held baby's food doesn't drain, and a baby takes other food only when starving. After 44 your stomach shrinks again; at 60 you die.
+- Women aged 14 to 40 nurse a baby just by holding it: a held baby's food doesn't drain, and a baby takes other food only when starving. After 44 your stomach shrinks again; at 60 you die.
 While you carry a baby your arms are full: put the baby down to pick up or use anything else.
 
 Heat and cold make your food run out faster. If your food runs out, you starve.
@@ -422,7 +443,7 @@ One year of life passes every ${T(60)}; you live at most 60 years. Eves appear a
 
 FOOD AND WARMTH
 - Food drains 1 pip per ${T(warm)} at the ideal heat 0.5, but 1 pip per ${T(cold)} when naked and cold (heat ~0.07): cold makes you starve ~${(warm / cold).toFixed(1).replace(/\.0$/, "")}x faster. A full adult bar lasts ~${T(20 * cold)} cold, ~${T(20 * warm)} warm. Your observation shows your real rate.
-- Food: gooseberry +5 (6 per wild bush; an empty wild bush fruits again ~${T(600)} after you water it with a Bowl of Water or Water Pouch), wild onion +6, wild carrot +7 and burdock +9 (dig with a Sharp Stone), banana +9, cooked rabbit +12, pies 10-22. Each new kind eaten adds bonus food; cravings more.
+- Food: gooseberry +5 (6 per wild bush; an empty wild bush fruits again in ~${T(360)}, or ~${T(120)} if you water it with a Bowl of Water or Water Pouch), wild onion +6, wild carrot +7 and burdock +9 (dig with a Sharp Stone), banana +9, cooked rabbit +12, pies 10-22. Each new kind eaten adds bonus food; cravings more.
 - These values are for an Eve and her children. Each bite gives less in later generations: gooseberry +4 from generation 3, +3 from 7, +2 from 9, +1 from 14; other food loses as many pips.
 - Fire (stand near it), clothing and walls warm you. Jungle and desert run hot, tundra is deadly cold.
 
@@ -431,7 +452,7 @@ BABIES
 - A baby held by a woman aged 14-40 uses no food. A pickup refills the baby only if it is starving (it says "F"), and every pickup costs her 1 food. Men and women over 40 can't nurse.
 - A fed baby can lie on a warm tile next to you while you work; pick it up when it says "F". Never stand idle holding a baby while you are hungry: go eat (forage takes the baby along).
 - From age 3 children feed themselves but hold only age+4 food: they must stay near food.
-- Women 14-40 get a baby about every ${T(120)} (at most 4 living). Children are how your family outlives you.
+- Women aged 25 to 37 can have babies. Children are how your family outlives you.
 
 CAMP PRIORITIES (in order)
 1. Stay near water (pond, spring) and berry bushes, with milkweed, reeds and trees in reach. Don't roam: babies are born where you stand.
@@ -495,16 +516,16 @@ export function systemPromptFor(cfg: object & ThinkPromptCfg & { craftMacro?: bo
   if (think) o.think = think;
   if (think && o.exclusiveActions && who.thinking) o.thinking = true;
   const key = `${clock.cycleMs}|${clock.timeScale}|${o.craft}|${o.actionListMax}|${o.foodBonusS}|${o.baseline}|${o.tester === true}|${o.exclusiveActions === true}|${o.thinking === true}|${o.personality ?? ""}|${o.thinkingLimit ?? ""}${o.rememberWording ? `|rw:${o.rememberWording}` : ""}${o.goalWording ? `|gw:${o.goalWording}` : ""}${o.promptFacts ? "|facts" : ""}${o.personNames ? "|names" : ""}${o.historyNote ? `|hn:${o.historyNote}` : ""}${think ? `|think:${think.turns},${think.cooldownTurns},${think.rememberMax},${think.danger}` : ""}`;
-  const variant = key + (o.assignedFounderSurnames ? "|assigned-surnames" : "") + (o.followLanguage ? "|follow-language" : "") + (o.founderLanguages ? "|founder-languages" : "");
+  const variant = key + (think?.background ? "|think-background" : "") + (o.assignedFounderSurnames ? "|assigned-surnames" : "") + (o.followLanguage ? "|follow-language" : "") + (o.founderLanguages ? "|founder-languages" : "");
   let p = cache.get(variant);
   if (!p) cache.set(variant, (p = buildSystemPrompt(clock, o)));
   return p;
 }
 
-type ThinkPromptCfg = { exclusiveActions?: boolean; llmVisibleSideReplies?:boolean; thinkTurn?: boolean; turnClock?: boolean; thinkTurns?: number; thinkCooldownTurns?: number; thinkRememberMax?: number; dangerAlertTiles?: number };
+type ThinkPromptCfg = { exclusiveActions?: boolean; llmVisibleSideReplies?:boolean; thinkTurn?: boolean; thinkBackground?: boolean; turnClock?: boolean; thinkTurns?: number; thinkCooldownTurns?: number; thinkRememberMax?: number; dangerAlertTiles?: number };
 
 /** the "think" action's prompt options for this config, or null when thinking turns are off (THINK_TURN=0 or no turn clock) */
 export function thinkPromptOptions(cfg: ThinkPromptCfg): ThinkPromptOptions | null {
   if (!cfg.thinkTurn || !cfg.turnClock) return null;
-  return { ...(cfg.exclusiveActions ? { exclusiveActions: true } : {}), ...(cfg.llmVisibleSideReplies ? {visibleSideReplies:true}:{}), turns: cfg.thinkTurns ?? 3, cooldownTurns: cfg.thinkCooldownTurns ?? 25, rememberMax: cfg.thinkRememberMax ?? 2, danger: (cfg.dangerAlertTiles ?? 5) > 0 };
+  return { ...(cfg.exclusiveActions ? { exclusiveActions: true } : {}), ...(cfg.llmVisibleSideReplies ? {visibleSideReplies:true}:{}), ...(cfg.thinkBackground ? { background: true } : {}), turns: cfg.thinkTurns ?? 3, cooldownTurns: cfg.thinkCooldownTurns ?? 25, rememberMax: cfg.thinkRememberMax ?? 2, danger: (cfg.dangerAlertTiles ?? 5) > 0 };
 }

@@ -516,6 +516,7 @@ export class Llm {
             "content-type": "application/json",
             authorization: `Bearer ${this.cfg.llmApiKey}`,
             "x-title": "ohol-agents",
+            ...(opts.relayLifeId ? { "x-ohol-life-id": opts.relayLifeId } : {}),
           },
           body: JSON.stringify(body),
           signal: ctl.signal,
@@ -778,6 +779,8 @@ export async function readStream(
 
 /** Per-call options. reasoning / provider override the config (LLM_REASONING_EFFORT, LLM_PROVIDER_*); null = send none. */
 export interface ChatOptions {
+  /** Loopback relay only, captured at dispatch and retained across retries. */
+  relayLifeId?: string;
   maxTokens?: number;
   model?: string;
   json?: boolean;

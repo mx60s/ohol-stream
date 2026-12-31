@@ -69,3 +69,110 @@ test("an old missing target keeps its coordinates without suggesting travel, but
   assert.deepEqual(go, { type: "go", target, x: 1, y: 0 });
   assert.match(R.A.traceReached, /may be gone/);
 });
+
+// Luna had used up the Stone at her feet. She kept picking up the Sharp Stone she had just dropped.
+function pickupScene(tiles: [number, number, string][], decisions: string[] = []) {
+  const R = traceRig({ gd, players: [{ id: 1, x: -502, y: 307, age: 20, held: 0, female: true }],
+    tiles, food: 10, over: { traceRecipeOnly: true }, decisions });
+  R.agent.trace!.mem.places.Stone = { id: gd.idByName("Stone")!, at: [[-509, 319]] };
+  return R;
+}
+
+test("a partial pickup reports Luna's remembered Stone and leaves the nearby Sharp Stone alone", async () => {
+  const R = pickupScene([[-499, 306, "Sharp Stone"]], [call("use", { target: "Stone" }), call("look")]);
+  await R.until(() => R.calls.length >= 2);
+  assert.match(R.world(1), /Nothing happened: no Stone is in view; you last saw one at \(-509, 319\), 12 tiles north-west\. The nearby Sharp Stone is a different item\./);
+  assert.doesNotMatch(R.world(1), /walk there|use the full name/);
+  const w = R.game.world;
+  assert.deepEqual(w.posOf(w.self!), [-502, 307]);
+  assert.equal(w.self!.held.id, 0);
+  assert.equal(w.objAt(-499, 306).id, gd.idByName("Sharp Stone"));
+});
+
+test("go, drop and occupied hands retain partial targeting, as do unknown exact locations", () => {
+  const R = pickupScene([[-499, 306, "Sharp Stone"]]);
+  const resolves = (type: string) => {
+    const a = { type, target: "Stone" };
+    assert.equal(R.A.traceTarget(a, type), null);
+    assert.deepEqual(a, { type, target: "Stone", x: -499, y: 306 });
+  };
+  resolves("go");
+  R.game.world.self!.held.id = gd.idByName("Leaf")!;
+  resolves("use");
+  resolves("drop");
+  R.game.world.self!.held.id = 0;
+  delete R.agent.trace!.mem.places.Stone;
+  resolves("use");
+});
+
+test("the same distinction applies to other names only until the exact sighting expires", () => {
+  const R = pickupScene([[-499, 306, "Fire Bow Drill"]]);
+  const places = R.agent.trace!.mem.places;
+  places.Fire = { id: gd.idByName("Fire")!, at: [[-509, 319]] };
+  const a = { type: "use", target: "Fire" };
+  assert.match(R.A.traceTarget(a, "use"), /no Fire is in view.*Fire Bow Drill is a different item/);
+  places.Fire.until = { "-509,319": -1 };
+  assert.equal(R.A.traceTarget(a, "use"), null);
+  assert.deepEqual(a, { type: "use", target: "Fire", x: -499, y: 306 });
+});
+
+test("an instance of the remembered base item is still eligible under a more specific name", () => {
+  const target = "Lock and Key - ?";
+  const id = gd.idByName(target)!;
+  const variant = [...gd.objects.keys()].find(k => gd.base(k) === id && gd.name(k) === "Lock and Key - A");
+  assert.ok(variant);
+  const R = traceRig({ gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }],
+    setup: g => g.setTile(1, 0, variant), decisions: [] });
+  R.agent.trace!.mem.places[target] = { id, at: [[42, 0]] };
+  const a = { type: "use", target };
+  assert.equal(R.A.traceTarget(a, "use"), null);
+  assert.deepEqual(a, { type: "use", target, x: 1, y: 0 });
+});
+
+test("an exact visible match still wins and multiple partial names still require disambiguation", () => {
+  const R = pickupScene([[-499, 306, "Sharp Stone"], [-500, 307, "Stone Hatchet"], [-508, 307, "Stone"]]);
+  const use = { type: "use", target: "Stone" };
+  assert.equal(R.A.traceTarget(use, "use"), null);
+  assert.deepEqual(use, { type: "use", target: "Stone", x: -508, y: 307 });
+  const T = pickupScene([[-499, 306, "Sharp Stone"], [-500, 307, "Stone Hatchet"]]);
+  assert.match(T.A.traceTarget({ type: "use", target: "Stone" }, "use"), /could be Stone Hatchet 2 east or Sharp Stone 3 east; use the full name/);
+});
+
+test("explicit coordinates still pick up a partial match with or without its name", async () => {
+  for (const args of [{ x: -499, y: 306 }, { x: -499, y: 306, target: "Stone" }]) {
+    const R = pickupScene([[-499, 306, "Sharp Stone"]], [call("use", args), call("look")]);
+    await R.until(() => R.calls.length >= 2);
+    assert.equal(R.game.world.self!.held.id, gd.idByName("Sharp Stone"));
+  }
+});
+
+test("partial names still reach trees, food, harvestable sources and piles of the requested item", () => {
+  for (const [query, visible] of [
+    ["tree", "Maple Tree"], ["Stone", "Stone Pile"], ["Clay Plate", "Buttered Bread on Clay Plate"],
+    ["Clay Plate", "Bread Slice on Clay Plate"], ["Carrot", "Carrot Seed Head"],
+  ]) {
+    const R = pickupScene([[-499, 306, visible]]);
+    const id = gd.idByName(query);
+    if (id) R.agent.trace!.mem.places[query] = { id, at: [[-509, 319]] };
+    const a = { type: "use", target: query };
+    assert.equal(R.A.traceTarget(a, "use"), null, visible);
+    assert.deepEqual(a, { type: "use", target: query, x: -499, y: 306 });
+  }
+});
+
+test("a remembered loose Stone does not block taking the one in a Basket", async () => {
+  const id = gd.idByName("Stone")!;
+  const R = traceRig({ gd, players: [{ id: 1, x: 0, y: 0, age: 20, held: 0, female: true }],
+    tiles: [[1, 0, "Basket"]], setup: g => g.contents.set("1,0", [id]),
+    decisions: [call("use", { target: "Stone" }), call("look")] });
+  R.agent.trace!.mem.places.Stone = { id, at: [[42, 0]] };
+  await R.until(() => R.calls.length >= 2);
+  assert.equal(R.game.world.self!.held.id, id);
+});
+
+test("eat still reaches the nearby bush when a loose berry was seen farther away", async () => {
+  const R = pickupScene([[-499, 306, "Wild Gooseberry Bush"]], [call("eat", { target: "Gooseberry" }), call("look")]);
+  R.agent.trace!.mem.places.Gooseberry = { id: gd.idByName("Gooseberry")!, at: [[-509, 319]] };
+  await R.until(() => R.calls.length >= 2);
+  assert.match(R.world(1), /ate a Gooseberry/);
+});

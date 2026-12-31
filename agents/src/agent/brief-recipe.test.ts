@@ -16,8 +16,8 @@ function page(title: string): TraceRecipe {
 }
 const first = page("Fire"), second = page("Rope");
 const block = (r: TraceRecipe) => `Your open recipe: ${r.title}.\n${r.steps.join("\n")}`;
-const stale = "Your goal, set at 19: Gather clay.";
-const current = "Your goal, set at 24: Find a meal.";
+const stale = "Your goal, set at 19: Gather clay."; // Older saved opening
+const current = "Your goal, set at age 24: Find a meal.";
 const latest = "You are at (0, 0).";
 const receipt = "You put the Stone down at (1, 0).";
 type Selection = "active" | "closed" | "replaced" | "refreshed";

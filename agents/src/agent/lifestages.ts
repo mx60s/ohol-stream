@@ -9,7 +9,7 @@
 // - a woman of 14-40 who picks a baby up nurses it (its food is filled when it is starving, or always from 3) and its
 //   food doesn't drain while she holds it; anyone can feed food only to a player younger than 5;
 // - bare-hand actions and picking things up start at 3 (defaultActionAge 3; most objects' minPickupAge is 3);
-// - only women of 14-40 have babies; men never do.
+// - only women of 25-37 have babies; men never do.
 // So "nobody can carry or feed you any more" is true from 5, not 3; at 3 a child starts to use things itself.
 
 import { fullSpeechAt, FULL_SPEECH_AGE, FULL_SPEECH_RULE } from "../game/speech.ts";
@@ -41,13 +41,13 @@ export const STAGE_STEPS: StageStep[] = [
   },
   {
     age: 14, kind: "other",
-    female: "Today, you grew from a child into an adult. From now on you can have children, and a baby you carry is fed while you hold it.",
+    female: "You are now 14. You can nurse a baby you carry. You can have children from age 25 until your 37th birthday.",
     male: "Today, you grew from a child into an adult.",
   },
   {
-    // server.cpp isFertileAge: female and 14 <= age <= 40, for both giving birth and nursing a held baby
+    // server.cpp isFertileAge: female and 14 <= age <= 40, for nursing a held baby, 25 to 37 for births
     age: 40, kind: "other",
-    female: "Today you turned 40. You can no longer have babies or nurse them; a younger woman must hold a hungry baby.",
+    female: "Today you turned 40. You can no longer nurse a baby.",
     male: null,
   },
   {

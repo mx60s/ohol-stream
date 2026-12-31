@@ -4,14 +4,14 @@
 // shape that guarantees one well-formed call, the reply parser, and the conversation itself (append-only, with
 // a window). What the world messages say is in traceview.ts; agent.ts runs the calls with the existing Body.
 
-import { FOOD_SUFFIX, foodMarksEnabled, unlabelFood } from "./food-labels.ts";
+import { FOOD_SUFFIX, foodMarksEnabled, unlabelItem } from "./food-labels.ts";
 import { repeatedWorkView } from "./repeated-work.ts";
 import { readLoopRecord, type LoopRecord } from "./loop-recovery.ts";
 import { parentText } from "./recipe-memory.ts";
 import { cleanText } from "../safety.ts";
 import { cleanGoal, EMOTES, REMEMBER_CHARS, type Action } from "./reply.ts";
 import { fullSpeechAt, FULL_SPEECH_AGE, FULL_SPEECH_RULE, FULL_SPEECH_LIMIT } from "../game/speech.ts";
-import { SPEECH_RADIUS_TILES } from "./prompt.ts";
+import { SPEECH_RADIUS_TILES, thinkTimingLine } from "./prompt.ts";
 import type { ChatMessage, LlmResult } from "./llm.ts";
 import { emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
 
@@ -70,8 +70,9 @@ export interface ToolOptions {
   age: number;
   /** A child can still be carried after learning to eat. Only jump gets them out. */
   carried?: boolean;
-  /** rounds a thinking turn lasts (THINK_TURNS); null = thinking turns are off: no think tool */
+  /** THINK_TURNS, the minimum in background mode. Null hides the tool. */
   thinkTurns: number | null;
+  thinkBackground?: boolean;
   /** TRACE_THOUGHT=arg: every tool takes a leading "thought" */
   thoughtArg?: boolean;
 }
@@ -97,14 +98,14 @@ export function traceTools(o: ToolOptions): ToolDef[] {
   const out: ToolDef[] = [
     tool("look", "See the people and things around you, and where you are."),
     tool("recall", 'Look up how a thing is made, and bring back what you know: give the name of a thing as the topic for how it is made and where you have seen one, or a person, or a kind of place such as "water". With no topic, bring to mind all of your memories: what you saved, what you have learned about yourself and the world, your goal and your earlier years.', { topic: str }),
-    tool("remember", `In your own words, save one thing you have found out for the rest of your life, such as a lesson, a location or a promise. Use up to ${REMEMBER_CHARS} characters. Some symbols count as two. Saving something close to a note you already have replaces that note. Plans belong in your goal.`, { text: str }, ["text"]),
+    tool("remember", `Save a private memory for the rest of your life. Other players cannot read it, and it dies with you. To pass knowledge on, tell someone. Use up to ${REMEMBER_CHARS} characters. Some symbols count as two. Saving something close to a note you already have replaces that note. Plans belong in your goal.`, { text: str }, ["text"]),
     tool("set_goal", "Set a goal in your own words. It can hold one goal or several, why they matter to you, and what success would look like. Set one when you have none, reach it, or decide it no longer fits.", { text: str }, ["text"]),
   ];
   if (o.thinkTurns != null && o.age >= 3) {
-    out.push(tool("think", `Spend this turn thinking, when you need a new goal or face a complicated situation. Your body stands still for ${o.thinkTurns} turn${o.thinkTurns === 1 ? "" : "s"} while the world goes on, and you can think far longer than usual. Urgent things pull you out at once. End by setting a goal; you can keep your current one if it still fits.`));
+    out.push(tool("think", `Spend this turn thinking, when you need a new goal or face a complicated situation. ${thinkTimingLine(o.thinkTurns, o.thinkBackground, true)} Urgent things pull you out at once. End by setting a goal; you can keep your current one if it still fits.`));
   }
   out.push(
-    tool("go", `Walk toward a named thing or person, or absolute coordinates x,y. A direction alone like "west" aims one tile away. To explore new ground, try "12 tiles north-west". Each call walks up to ${GO_MAX_TILES} steps along the path and may stop early at an obstacle.`, { target: str, x: int, y: int }),
+    tool("go", `Walk toward a named thing or person, or absolute coordinates x,y. Moving east increases x, west decreases x, north increases y and south decreases y. A direction alone like "west" aims one tile away. To explore new ground, try "12 tiles north-west". Each call walks up to ${GO_MAX_TILES} steps along the path and may stop early at an obstacle.`, { target: str, x: int, y: int }),
     tool("use", "Use what you hold, or your bare hands, on a thing: name it and the nearest one is used, or give x,y. You walk closer if needed. Empty hands pick up a small thing, or take the top item out of a container.", { target: str, x: int, y: int }),
     tool("drop", "Put down what you hold, next to you. Call it with no arguments for that. To put it somewhere else, give a target or x,y: the target is the container or place it goes to, not the thing you hold. On a tile that already holds a small thing, you swap with it.", { target: str, x: int, y: int }),
     tool("eat", "Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that.", { target: str }),
@@ -487,7 +488,7 @@ export function traceAction(call: TraceCall, tools: readonly string[]): { action
     ["go", "use", "drop", "eat"].includes(n) ? "target" : null;
   // Strip copied item labels before checking the name length. Preserve speech, notes and person names.
   const raw = field ? cleanText(a[field], Infinity) : "";
-  const text = field === "target" || field === "topic" ? unlabelFood(raw) : raw;
+  const text = field === "target" || field === "topic" ? unlabelItem(raw) : raw;
   if (field) {
     const limit = n === "say" ? SAY_INPUT_LIMIT : NAME_LIMIT;
     if (text.length > limit) {
@@ -814,6 +815,12 @@ function duplicateLapThoughts(t: TraceSaved, draft: string): Set<number> | undef
   }
 }
 
+// A use can succeed at walking and still fail at the destination. Only the
+// game's coordinate-bearing prefix identifies where the player actually stopped.
+function useWalk(turn: TraceTurn, receipt: string): string {
+  return turn.name === "use" ? /^You walked (?:1 tile|(?:[2-9]|[1-9]\d+) tiles) to \(-?\d+, -?\d+\)\. /.exec(receipt)?.[0] ?? "" : "";
+}
+
 /**
  * Earlier copies of the same refused physical action in this request, by original
  * turn index. Check the receipt itself, never a caption, quotation or later line.
@@ -830,7 +837,8 @@ export function hiddenFailedTurns(t: TraceSaved, draft: string): Set<number> {
     const key = traceCallKey(turn);
     const receipt = turn.world ?? (i === t.turns.length - 1 ? draft : "");
     const line = receipt.split("\n", 1)[0];
-    if (turn.recipe !== undefined || !/^Nothing happened: \S/.test(line) ||
+    const walk = useWalk(turn, line);
+    if (turn.recipe !== undefined || !/^Nothing happened: \S/.test(line.slice(walk.length)) ||
         /play was interrupted|your reply |by the time you acted|last changed the tile/.test(line) ||
         "error" in traceAction(turn, [turn.name])) {
       last.delete(key);
@@ -845,6 +853,7 @@ export function hiddenFailedTurns(t: TraceSaved, draft: string): Set<number> {
       last.delete(key);
       continue;
     }
+    // Compare the complete first line, including any walk.
     const outcome = JSON.stringify([line, place, hands]);
     const previous = last.get(key);
     if (previous?.outcome === outcome) hidden.add(previous.index);
@@ -893,7 +902,7 @@ function visiblePairs(t: TraceSaved, draft: string, o: TraceFilters) {
     } else {
       const receipt = turn.world!;
       const start = receipt.indexOf("\n");
-      update = "\n\n[Repeated failed action omitted.]" + (start < 0 ? "" : receipt.slice(start));
+      update = "\n\n" + useWalk(turn, receipt) + "[Repeated failed action omitted.]" + (start < 0 ? "" : receipt.slice(start));
     }
     if (prior < 0) opening += update;
     else turns[prior] = { ...turns[prior], world: turns[prior].world + update };
@@ -927,6 +936,12 @@ export function traceMessages(system: string, t: TraceSaved, draft: string, o: T
   return renderTrace(system, t, draft, o).messages;
 }
 
+// A lone ":" can become the template for every subsequent action note.
+// Filter only the replay, preserving the original reply and the tool result.
+function hasReplayNote(text: string): boolean {
+  return /[^\s\p{P}\p{Cf}]/u.test(text);
+}
+
 /**
  * The messages of one request: the system prompt, the opening, then each call and its result, then `draft`, the world
  * message being answered now. toolResponse: results go inside <tool_response> tags in a user turn, exactly what
@@ -943,7 +958,8 @@ function textMessages(system: string, t: TraceSaved, draft: string, o: TraceText
   const duplicateLaps = textOnly && o.compactLaps ? duplicateLapThoughts(t, draft) : undefined;
   for (const [i, turn] of turns.entries()) {
     if (hidden.has(i)) continue;
-    out.push({ role: "assistant", content: callText(o.callsOnly || i >= omitFrom || duplicateLaps?.has(i) ? { ...turn, thought: "" } : turn, o.thoughtArg) });
+    const omit = o.callsOnly || i >= omitFrom || duplicateLaps?.has(i) || !hasReplayNote(turn.thought);
+    out.push({ role: "assistant", content: callText(omit ? { ...turn, thought: "" } : turn, o.thoughtArg) });
     out.push({ role: "user", content: result(turn.world ?? draft) });
   }
   return out;
@@ -973,7 +989,7 @@ function nativeMessages(system: string, t: TraceSaved, draft: string, cache: boo
   turns.forEach((turn, i) => {
     if (hidden.has(i)) return;
     const id = `call_${t.dropped + i + 1}`;
-    out.push({ role: "assistant", content: turn.thought || null, tool_calls: [{ id, type: "function", function: { name: turn.name, arguments: JSON.stringify(turn.args) } }] });
+    out.push({ role: "assistant", content: hasReplayNote(turn.thought) ? turn.thought : null, tool_calls: [{ id, type: "function", function: { name: turn.name, arguments: JSON.stringify(turn.args) } }] });
     out.push({ role: "tool", tool_call_id: id, content: i === last ? mark(turn.world ?? draft) : turn.world ?? draft });
   });
   return out;

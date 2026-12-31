@@ -7,6 +7,7 @@ import type { TurnLink } from "../turnclock.ts";
 import type { ObjStack } from "../protocol/types.ts";
 import { TILE_JUST_CHANGED_MS, type FoodSighting, type Player, type TriedNothing, type World } from "./world.ts";
 import { withArticle, type GameData } from "./gameData.ts";
+import { isEstablishedFire } from "./fire.ts";
 import { plantNote } from "./plant-feedback.ts";
 import { kitchenNote } from "./kitchen-feedback.ts";
 import { COMMANDS, EMOTES } from "../agent/reply.ts";
@@ -16,6 +17,7 @@ import { REFUSE_FOOD_EMOTE, fedSecondsLeft, notePickup, nurses } from "../agent/
 import { turnsTextWall } from "../agent/turns.ts";
 
 type Pos = [number, number];
+type DropReceipt = { at: Pos; there: number; heldIdBefore: number; gift?: { round: number; recipient: string } };
 
 const DIRS8: Pos[] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const DIRS4: Pos[] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -564,6 +566,11 @@ export class Body {
 
   /** Use held item (or bare hand) on target tile; also picks things up. `item`: a thing inside a container there (USE x y id i). */
   async use(x: number, y: number, item?: string, checkTarget?: () => string | null): Promise<string> {
+    // A giver can pick up from the spot they just used. Only the next turn
+    // qualifies, even if several later pickups have the same coordinates.
+    const drop = this.lastDrop;
+    const gift = drop?.gift && this.turns?.n?.() === drop.gift.round + 1 ? drop.gift : null;
+    if (drop?.gift) delete drop.gift;
     const far = this.tooFar("use", x, y);
     if (far) return far;
     if (item) {
@@ -645,6 +652,12 @@ export class Body {
         }
       }
     }
+    // Describe the earlier placement only. Another player could have
+    // replaced the item with one of the same type in the meantime.
+    if (gift && drop && drop.at[0] === x && drop.at[1] === y &&
+        drop.heldIdBefore === target && r.heldIdBefore === 0 && this.world.self?.held.id === target &&
+        this.world.objAt(x, y).id === 0 && out.startsWith("use: tile "))
+      return `${out}; you just left ${withArticle(this.gd.name(target))} on this tile for ${gift.recipient}`;
     // the age rule for picking things up (objects' minPickupAge) is visible in the client as a failed grab
     const me = this.world.self;
     const o = this.gd.get(target);
@@ -669,7 +682,7 @@ export class Body {
         // a different target or reveal the product of the reversed recipe.
         const why = this.reverseUseHint(held, target, this.world.currentAge(me))
           ? `These ingredients are reversed. The ${this.gd.name(target)} goes in your hand`
-          : this.failedPairDetail(held, target);
+          : this.failedPairDetail(held, target, x, y);
         return why ? `${out} (${failure}. ${why})` : `${out} (${failure})`;
       }
       const reverse = this.resultHints && this.reverseUseHint(held, target, this.world.currentAge(me));
@@ -691,13 +704,25 @@ export class Body {
   }
 
   /** Details about this failed attempt only, never an ambient hint menu. */
-  private failedPairDetail(held: number, target: number): string {
+  private failedPairDetail(held: number, target: number, x: number, y: number): string {
     const tool = this.gd.name(this.gd.base(held));
     const object = this.gd.name(this.gd.base(target));
-    if (tool === "Kindling" && object === "Large Fast Fire")
-      return "This fire cannot take more kindling until it settles back to Fire";
-    if (tool === "Juniper Tinder" && ["Hot Coals", "Fire", "Large Fast Fire"].includes(object))
-      return "Tinder starts a fire but cannot refuel one";
+    // The unchanged-pair check in use() has already ruled out refuelling and tile races.
+    // Keep the changing estimate off the first line used to group repeated failures.
+    if (isEstablishedFire(this.gd, target)) {
+      if (tool === "Pine Needles") return "Pine needles cannot fuel a fire";
+      if (tool === "Reed Bundle") return "Reed bundles cannot fuel a fire";
+      if (tool === "Juniper Tinder") return "Tinder starts a fire but cannot refuel one";
+      if (tool === "Kindling" && this.gd.name(this.gd.transition(-1, target)?.newTarget ?? 0) === "Fire") {
+        const timer = this.failedKindlingTimer?.(x, y, target);
+        return timer ? `This fire cannot take more kindling.\nIt ${timer}` :
+          "This fire cannot take more kindling until it settles back to Fire";
+      }
+    }
+    if (tool === "Firebrand" && (object === "Adobe Kiln" || object === "Adobe Oven"))
+      return "There is no fuel inside";
+    if (tool === "Kindling" && (object === "Wood-filled Adobe Kiln" || object === "Wood-filled Adobe Oven"))
+      return "There is already fuel inside, but it is unlit";
     if (tool === "Ember Leaf" && object === "Juniper Tree") return "The tinder is still on the tree";
     if (tool === "Leaf" && object === "Long Straight Shaft") return "This shaft has no ember";
     if (tool === "Stone Hatchet" && object === "Kindling")
@@ -788,7 +813,7 @@ export class Body {
   }
 
   /** The tile and hand at the last DROP (give reads them after the walk and action window). */
-  private lastDrop: { at: Pos; there: number; heldIdBefore: number } | null = null;
+  private lastDrop: DropReceipt | null = null;
 
   /** Drop held item onto a tile (or into a container there). */
   async drop(x?: number, y?: number): Promise<string> {
@@ -1083,7 +1108,7 @@ export class Body {
     this.lastDrop = null;
     const r = await this.drop(spot[0], spot[1]);
     // drop may have put it on another empty tile; the result says what happened to the tile and the hand
-    const d = this.lastDrop as { at: Pos; there: number; heldIdBefore: number } | null;
+    const d = this.lastDrop as DropReceipt | null;
     const at = d?.at ?? spot;
     const nowHeld = this.world.self?.held.id ?? 0;
     // A child can leave our arms before DROP. An empty hand alone is not evidence of delivery.
@@ -1096,7 +1121,15 @@ export class Body {
     const recipient = this.world.players.get(id);
     const minAge = held < 0 ? MIN_PICKUP_BABY_AGE : this.gd.get(held)?.minPickupAge;
     const oldEnough = recipient && minAge != null && this.world.currentAge(recipient) >= minAge;
-    if (nowHeld === 0) return { text: `put ${theItem} down next to ${this.person(id)} at (${at[0]},${at[1]})${oldEnough ? "; they can pick it up" : ""}`, at, item };
+    if (nowHeld === 0) {
+      const name = this.person(id);
+      const round = this.turns?.n?.();
+      const editor = this.world.cell(...at)?.by;
+      if (this.traceRecipeOnly && round != null && held > 0 && d?.heldIdBefore === held && d.there === 0 &&
+          onTile === held && (!editor || editor === this.world.selfId))
+        d.gift = { round, recipient: name };
+      return { text: `put ${theItem} down next to ${name} at (${at[0]},${at[1]})${oldEnough ? "; they can pick it up" : ""}`, at, item };
+    }
     // the tile had a loose item by the time we dropped: the game swapped them
     if (held > 0 && nowHeld !== held && onTile === held)
       return {
@@ -1252,6 +1285,8 @@ export class Body {
   resultHints = false;
   /** Leave crafting suggestions to explicit recipe lookups. Other result hints still apply. */
   traceRecipeOnly = false;
+  /** Optional estimate for this particular rejected USE, on the player's own observation clock. */
+  failedKindlingTimer?: (x: number, y: number, target: number) => string | null;
   /** ms of the World.now clock per turn (the agent sets it): for "about N turns" in RESULT_HINTS results; 0 = not known */
   turnMs = 0;
 
@@ -1383,13 +1418,11 @@ export class Body {
     const s = this.world.self;
     if (s && fullSpeechAt(this.world.currentAge(s))) {
       const { wire, coordinates, cut, said } = fullSpeech(text);
-      if (coordinates && !/[A-Z0-9]/.test(said)) return "said nothing (only coordinates)";
       if (!said) return "said nothing";
       this.send(`SAY 0 0 ${wire}`);
       const clipped = cut ? ` (cut off: at most ${FULL_SPEECH_LIMIT} characters)` : "";
-      const masked = coordinates ? " (coordinates were left out)" : "";
       const wrote = OBS_LEGACY ? "" : this.writtenNote(said);
-      return `said "${said}"${clipped}${masked}${coordinates ? "" : this.orderNote(said)}${wrote}`;
+      return `said "${said}"${clipped}${coordinates ? "" : this.orderNote(said)}${wrote}`;
     }
     // printable ASCII only: '#' ends a protocol message, and the game font has nothing else
     // and no '+': "+WORD+" is the server's cue to the client (+HOMESICK+), not something a person says

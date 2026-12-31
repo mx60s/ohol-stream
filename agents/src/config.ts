@@ -256,10 +256,13 @@ export const config = {
    * lines each time one lands, in the background (agent/memory.ts). Default 0: one line per year, as before
    */
   memoryYearBlocks: env.MEMORY_YEAR_BLOCKS === "1",
+  /** Trace openings retain older periods in pairs of blocks, summarized from their annual records. */
+  memoryLifetimeOverview: env.MEMORY_LIFETIME_OVERVIEW === "1",
   memoryBlockYears: env.MEMORY_BLOCK_YEARS ? Math.floor(Number(env.MEMORY_BLOCK_YEARS)) : 5,
   /** entries an agent can keep in THINGS YOU CHOSE TO REMEMBER (the reply's "remember"; agent/kept.ts) */
   memoryMaxEntries: Math.max(1, Math.floor(num("MEMORY_MAX_ENTRIES", 25))),
   /** turns between memory summaries (turn clock: 25 turns of TURN_GAME_S=2.4 = one game year; else decisions) */
+  memoryPeriodModel: (env.MEMORY_PERIOD_MODEL ?? "").trim(),
   memorySummaryTurns: Math.max(1, Math.floor(num("MEMORY_SUMMARY_TURNS", 25))),
   recipeHints: env.RECIPE_HINTS !== "0",
   llmBaseUrl,
@@ -502,8 +505,10 @@ export const config = {
   genome,
   /** trait names (genome.traits) */
   traitDims: genome.traits,
-  /** "adapter" in the mixed arm (traits reach the model through adapters), else "mock" (recorded only) */
-  traitSource: (studyArm === "mixed" ? "adapter" : "mock") as "mock" | "adapter" | "steered",
+  // The private single-endpoint relay mixes activation vectors per request.
+  // The transport path stays distinct from the original shared-A mixer.
+  genomeRelay: env.OHOL_GENOME_RELAY === "1",
+  traitSource: (env.OHOL_GENOME_RELAY === "1" ? "steered" : studyArm === "mixed" ? "adapter" : "mock") as "mock" | "adapter" | "steered",
   /** STUDY_ARM: "mixed" | "control" | null */
   studyArm,
   /**
@@ -730,16 +735,18 @@ export const config = {
   dangerAlertCooldownRounds: Math.max(0, Math.floor(num("DANGER_ALERT_COOLDOWN_ROUNDS", 5))),
   /**
    * Thinking turns (agent/thinkturn.ts, docs/turn-clock.md "Thinking turns"). THINK_TURN=1 adds the "think" action
-   * (turn clock only): the agent stands still for THINK_TURNS rounds while one long call (thinking budget
-   * THINK_TOKENS, max_tokens THINK_TOKENS + THINK_ANSWER_TOKENS, streamed, no cut) runs in the background; it comes back
-   * at the decide phase THINK_TURNS rounds later, waiting there for an unfinished call until THINK_DEADLINE_S after the
-   * call began. Its reply sets only goal / remember (at most THINK_REMEMBER_MAX entries) / a thought. THINK_MAX_CONCURRENT:
+   * (turn clock only). The agent stands still for THINK_TURNS rounds unless interrupted. A long call runs meanwhile
+   * (thinking budget THINK_TOKENS, max_tokens THINK_TOKENS + THINK_ANSWER_TOKENS, streamed, no cut). By default the
+   * world waits for a late reply at the return round. With THINK_BACKGROUND=1 only the thinker keeps waiting.
+   * Both modes use THINK_DEADLINE_S from the start of the call.
+   * Its reply sets only goal / remember (at most THINK_REMEMBER_MAX entries) / a thought. THINK_MAX_CONCURRENT:
    * at most this many thinkers per world, more are refused (no cooldown charged); 0 = no cap (the default: each agent
    * either decides or thinks, so there are never more streams than agents). Once per THINK_COOLDOWN_TURNS rounds
    * per agent. THINK_MODEL: "route" = the life's own model and pod (as its ordinary turns), else that model name on the
    * life's pod. 0 = off: prompts and behaviour exactly as without the feature.
    */
   thinkTurn: env.THINK_TURN === "1",
+  thinkBackground: env.THINK_BACKGROUND === "1",
   thinkTurns: Math.max(1, Math.floor(num("THINK_TURNS", 3))),
   thinkTokens: Math.max(1, Math.floor(num("THINK_TOKENS", 1800))),
   /** Optional context limit for explicit thinking only. Zero inherits LLM_MAX_MODEL_LEN. */

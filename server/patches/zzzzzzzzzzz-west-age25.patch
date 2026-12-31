@@ -1,0 +1,25 @@
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -4522,7 +4522,8 @@
+ // still use the full fertile population.  The saved birth history also
+ // covers forced-parent logins and generations beyond the early cap.
+ static char mtsBirthEligible( LiveObject *inPlayer, int inDaughterAge ) {
+-    return isFertileAge( inPlayer ) &&
++    // West pilot: delay births without changing nursing or existing families.
++    return isFertileAge( inPlayer ) && computeAge( inPlayer ) >= 25 &&
+         ( inDaughterAge <= 0 ||
+           ( computeAge( inPlayer ) >= inDaughterAge &&
+             inPlayer->babyBirthTimes->size() == 0 ) );
+@@ -11329,8 +11330,10 @@
+         LiveObject *forcedParent = getLiveObject( inForceParentID );
+         
+         if( forcedParent != NULL &&
+-            ( daughterAge <= 0 ||
+-              mtsBirthEligible( forcedParent, daughterAge ) ) ) {
++            mtsBirthEligible( forcedParent, daughterAge ) &&
++            ! mtsWestBirthCap( forcedParent->parentChainLength,
++                               forcedParent->babyBirthTimes->size(),
++                               mtsEarlyMaxBabies, mtsEarlyMaxGenerations ) ) {
+             parentChoices.push_back( forcedParent );
+             }
+         }

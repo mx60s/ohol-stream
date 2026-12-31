@@ -19,6 +19,8 @@ export function givenNotice(who: string, item: string, at: [number, number], bes
 
 export interface Salient {
   reason: string;
+  /** Internally match a death alert to its witness record, even when two names coincide. */
+  deathId?: number;
   /** urgent = worth abandoning a walk/craft for */
   urgent: boolean;
   /** urgent, but it doesn't end a thinking turn: our own baby crying while we hold it (holding a baby nurses it) */
@@ -230,7 +232,7 @@ export function deathEvent(w: World, p: Player, now = Date.now(), ref: PersonRef
   const d = Math.max(Math.abs(p.x - me.x), Math.abs(p.y - me.y));
   if (d > HEAR_RADIUS + 6) return null;
   const close = p.ancestors[0] === me.id || me.ancestors[0] === p.id;
-  return { reason: `${ref(p.id)} died ${d} tiles away`, urgent: close, t: now };
+  return { reason: `${ref(p.id)} died ${d} tiles away`, deathId: p.id, urgent: close, t: now };
 }
 
 /** "baby #7" (or "baby LYRA") for someone known; a stranger's description already says "a baby girl" */

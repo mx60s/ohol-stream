@@ -41,7 +41,7 @@ export function roman(n: number): string {
   return ROMAN[n] ?? String(n);
 }
 
-/** Text eligible for naming. The server skips commands on any coordinate-filtered line. */
+/** Text eligible for naming. The server skips commands on any line containing coordinates. */
 export function normalizeSpeech(text: string, full = false): string {
   if (full) {
     const { coordinates, said } = fullSpeech(text);

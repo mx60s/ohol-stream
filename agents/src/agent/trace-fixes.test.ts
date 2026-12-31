@@ -4,6 +4,7 @@
 // hunger notices worded from her food now; a go to a person who walked on; the token gauge.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { PEOPLE_RADIUS } from "../config.ts";
 import { GameData } from "../game/gameData.ts";
 import type { Heard, SeenEvent, World } from "../game/world.ts";
 import { dangerEvents } from "./salience.ts";
@@ -36,6 +37,79 @@ const body = (R: TraceRig, i: number) => R.world(i).replace(/^<tool_response>\n|
 const ctx = (R: TraceRig): ViewCtx => R.A.viewCtx(R.game.world);
 const heard = (speakerId: number, text: string): Heard => ({ t: 0, speakerId, x: 0, y: 0, text });
 const place = (w: World, id: number, x: number, y: number) => Object.assign(w.players.get(id)!, { x, y });
+
+// A previous answered view, with the clock under our control for interpolated PM walks.
+function eyeline(x: number, y: number) {
+  const R = lena([], { names: [[1, "LENA KRETZSCHMER"], [2, "ARIA KRETZSCHMER"], [4, "SECRET NAME"]] });
+  const w = R.game.world;
+  let now = w.now();
+  Object.assign(w, { now: () => now });
+  place(w, 2, x, y);
+  const draft = () => R.A.traceDraft(w, [], null);
+  const commit = (d: ReturnType<typeof draft>) => R.A.traceCommit(d, { name: "wait", args: { turns: 1 }, thought: "" });
+  const first = draft();
+  assert.doesNotMatch(first.text, /left your eyeline/);
+  commit(first);
+  const walk = (path: [number, number][]) => w.handle({ type: "PM", moves: [
+    { id: 2, start: [x, y], totalSec: path.length, etaSec: path.length, truncated: false, path },
+  ] });
+  return { R, w, draft, commit, walk, advance: (ms: number) => { now += ms; } };
+}
+
+test("eyeline: last visible step, never a later turn or hidden destination, once per answered view", () => {
+  const edge = -PEOPLE_RADIUS;
+  const { w, draft, commit, walk, advance } = eyeline(edge + 2, 0);
+  walk([[edge + 1, 0], [edge, 0], [edge - 1, 0], [edge - 1, 1], [edge - 1, 2], [edge - 1, 3]]);
+  assert.doesNotMatch(draft().text, /left your eyeline/, "the full path is known to the client before it is walked");
+  advance(6200);
+  const next = draft();
+  assert.match(next.text, /^ARIA left your eyeline, going west\.$/m);
+  assert.doesNotMatch(next.text, /going north|going north-west/);
+  w.handle({ type: "PO", ids: [2] });
+  assert.match(draft().text, /^ARIA left your eyeline, going west\.$/m, "a retried draft still gets the event");
+  commit(next);
+  assert.doesNotMatch(draft().text, /left your eyeline/);
+});
+
+test("eyeline: own motion or one visible point gives no heading, even with a known bearing", () => {
+  const east = PEOPLE_RADIUS;
+  const { w, draft, R } = eyeline(east, 0);
+  R.A.trace = readTrace(JSON.parse(JSON.stringify(R.A.trace)));
+  place(w, 1, -1, 0);
+  assert.match(draft().text, /^ARIA left your eyeline\.$/m);
+  const other = eyeline(east, 0);
+  other.walk([[east + 1, 0], [east + 2, 0]]);
+  other.advance(2500);
+  assert.match(other.draft().text, /^ARIA left your eyeline\.$/m);
+});
+
+test("eyeline: the observer can also move, without changing an already observed heading", () => {
+  const { w, walk, draft, advance } = eyeline(PEOPLE_RADIUS - 1, 0);
+  walk([[PEOPLE_RADIUS - 1, 1], [PEOPLE_RADIUS - 1, 2], [PEOPLE_RADIUS - 1, 3]]);
+  advance(1250);
+  w.updateView();
+  place(w, 1, -3, 0);
+  assert.match(draft().text, /^ARIA left your eyeline, going north\.$/m);
+});
+
+test("eyeline: do not announce a return, a carried child, a baby, an unknown name or a death", () => {
+  const { w, draft } = eyeline(6, 0);
+  place(w, 2, 100, 0);
+  w.updateView();
+  place(w, 2, 5, 0);
+  w.handle({ type: "PO", ids: [3, 4] });
+  assert.match(draft().text, /^The woman with the white poppy left your eyeline\.$/m);
+  assert.doesNotMatch(draft().text, /SECRET NAME|ARIA left|baby left|milkweed left/);
+  const held = eyeline(2, 0);
+  held.w.players.get(4)!.held = { id: -2, contained: [] };
+  held.w.updateView();
+  place(held.w, 4, -50, 0);
+  assert.doesNotMatch(held.draft().text, /ARIA left/);
+  const dead = eyeline(2, 0);
+  dead.w.handle({ type: "PU", updates: [{ x: null, y: null, id: 2, age: 4, deathReason: "hunger" } as never] });
+  assert.match(dead.draft().text, /ARIA died/);
+  assert.doesNotMatch(dead.draft().text, /ARIA left/);
+});
 
 // --- 1. a hungry baby
 
@@ -491,7 +565,7 @@ test("a hungry player's named walk follows the specific earlier food sighting an
   assert.match(body(R, 0), /You saw a Wild Gooseberry Bush \(1\/6 left\) at \(-288,470\), 24 tiles away, earlier \(it may have changed since\)/);
   const walk = R.events.find(e => e.data?.action?.type === "go")!;
   assert.deepEqual(walk.data.action, { type: "go", target: "Wild Gooseberry Bush", x: -288, y: 470 });
-  assert.match(body(R, 1), /You walked 20 tiles toward where you saw a Wild Gooseberry Bush \(1\/6 left\)\. 4 tiles to go\./);
+  assert.match(body(R, 1), /You walked 20 tiles toward where you saw a Wild Gooseberry Bush \(1\/6 left\)\. You are at \(-?\d+, -?\d+\)\. 4 tiles to go\./);
   assert.deepEqual(R.agent.trace!.turns[0].args, { target: "Wild Gooseberry Bush" });
 });
 
@@ -602,9 +676,9 @@ test("drop: a target that names what she holds is a plain drop next to her, and 
 test("go: one call walks at most 20 tiles and says how far is left", async () => {
   const R = lena([call("go", { x: 70, y: 0 }), call("go", { x: 70, y: 0 }), call("go", { x: 70, y: 0 }), call("go", { x: 70, y: 0 })], { over: { thinkNudgeOnRepeat: 3, thinkNudgeRepeatWording: "b", thinkNudgeRepeatGap: 15 } });
   await R.until(() => R.calls.length >= 5, 60_000);
-  assert.equal(body(R, 1).split("\n")[0], "You walked 20 tiles toward (70, 0). 50 tiles to go.");
-  assert.equal(body(R, 2).split("\n")[0], "You walked 20 tiles toward (70, 0). 30 tiles to go.");
-  assert.equal(body(R, 3).split("\n")[0], "You walked 20 tiles toward (70, 0). 10 tiles to go.");
+  assert.equal(body(R, 1).split("\n")[0], "You walked 20 tiles toward (70, 0). You are at (20, 0). 50 tiles to go.");
+  assert.equal(body(R, 2).split("\n")[0], "You walked 20 tiles toward (70, 0). You are at (40, 0). 30 tiles to go.");
+  assert.equal(body(R, 3).split("\n")[0], "You walked 20 tiles toward (70, 0). You are at (60, 0). 10 tiles to go.");
   assert.equal(body(R, 4).split("\n")[0], "You walked 10 tiles to (70, 0).");
   assert.doesNotMatch(R.calls.at(-1)!.messages.map((m) => m.content).join("\n"), /same thing/, "walking on is not a repeat that changed nothing");
 });
@@ -642,24 +716,24 @@ test("a child's partial compass walk reports actual displacement and the blocked
   });
   await R.until(() => R.calls.length >= 3);
   assert.equal(body(R, 1).split("\n")[0], "You walked 3 tiles from (-281, 485) to (-281, 488). The Lombardy Poplar Tree with a branch at (-281, 489) blocked your walk north.");
-  assert.equal(body(R, 2).split("\n")[0], "You are already next to the Lombardy Poplar Tree with a branch.");
+  assert.equal(body(R, 2).split("\n")[0], "You are already next to the Lombardy Poplar Tree with a branch. You are at (-281, 488).");
 });
 
 test("go: arriving next to a thing that cannot be walked on is an arrival; a stop says how far she got, why, and what is left", () => {
   const go = { action: { type: "go" } };
   assert.equal(resultText('go "Canada Goose Pond"', "the Canada Goose Pond with Egg at (-312,480) blocks walking; you're next to it at (-311,480)", { ...go, from: [-304, 472], to: [-311, 480], reached: "the Canada Goose Pond with Egg", goal: [-312, 480] }),
     "You walked 8 tiles to the Canada Goose Pond with Egg. You are next to it, at (-311, 480).");
-  assert.equal(resultText("go", "the Maple Tree (with branch) at (0,-2) blocks walking; you're next to it at (0,-1)", { ...go, from: [0, -1], to: [0, -1], goal: [0, -2] }), "You are already next to the Maple Tree with a branch.");
+  assert.equal(resultText("go", "the Maple Tree (with branch) at (0,-2) blocks walking; you're next to it at (0,-1)", { ...go, from: [0, -1], to: [0, -1], goal: [0, -2] }), "You are already next to the Maple Tree with a branch. You are at (0, -1).");
   // a wound on the way, with the body's notes about the animals the way passed
   assert.equal(
     resultText("go (0,-1)", "stopped: a Wolf wounded you at (-224,394) (Bite Wound) (your path passed within 2 tiles of a Wolf at (-237,405); no safer way around; your path passed through a Wolf at (-228,398); no safer way around)", { ...go, from: [-250, 420], to: [-224, 394], goal: [0, -1] }),
-    "You walked 26 tiles toward (0, -1) and stopped. A Wolf wounded you (Bite Wound). 395 tiles to go.",
+    "You walked 26 tiles toward (0, -1) and stopped at (-224, 394). A Wolf wounded you (Bite Wound). 395 tiles to go.",
   );
   assert.equal(resultText("go", "arrived (your path passed within 2 tiles of a Wolf at (5,5); no safer way around)", { ...go, from: [0, 0], to: [9, 9] }), "You walked 9 tiles to (9, 9). Your way passed within 2 tiles of a Wolf.");
   // she could not get next to it: an unfinished walk, not "Nothing happened"
   assert.equal(
     resultText("go", "the Tule Reeds at (-317,471) blocks walking, and you couldn't get next to it: stopped walking at (-299,460): your food fell to a quarter (5/20)", { ...go, from: [-298, 460], to: [-299, 460], reached: "the Tule Reeds", goal: [-317, 471] }),
-    "You walked 1 tile toward the Tule Reeds and stopped. Your food fell to a quarter (5/20). 18 tiles to go.",
+    "You walked 1 tile toward the Tule Reeds and stopped at (-299, 460). Your food fell to a quarter (5/20). 18 tiles to go.",
   );
   // F: a carried baby's move is not her walk, and it did not "stop"
   assert.equal(resultText("go", "stopped walking at (3,-3): a wolf is 2 tiles away to the east, at (5, -3)", { ...go, from: [0, 0], to: [3, -3], carriedBy: "LENA", goal: [9, -3], alert: () => "A wolf is 2 tiles away, to the east." }), "LENA carried you 3 tiles to (3, -3). A wolf is 2 tiles away, to the east. 6 tiles to go.");
@@ -720,9 +794,9 @@ test("a child's death is told plainly, with the cause and the grave; the grave i
   const baby = { ...w.players.get(3)!, x: -4, y: -4 };
   const died: SeenEvent = { t: 2, kind: "died", text: "{0} died at (-4, -4): starved", people: [baby] };
   const put: SeenEvent = { t: 1, kind: "did", text: "{0} put down a Fresh Grave at (-4, -4)", people: [baby] };
-  assert.equal(deathText(c, died), "Your baby ELIRA died. She starved. A grave marks the spot, 4 tiles south-west.");
+  assert.equal(deathText(c, died), "Your baby ELIRA died of hunger. Her grave is 4 tiles south-west.");
   const mw = meanwhileText(c, { heard: [], seen: [put, died], alerts: ["ELIRA died 4 tiles away"], othersActions: false })!;
-  assert.equal(mw, "Meanwhile: Your baby ELIRA died. She starved. A grave marks the spot, 4 tiles south-west.");
+  assert.equal(mw, "Meanwhile: Your baby ELIRA died of hunger. Her grave is 4 tiles south-west.");
   // a death out of sight has only its alert, as a sentence
   assert.equal(meanwhileText(c, { heard: [], seen: [], alerts: ["ELIRA died 14 tiles away"], othersActions: false }), "Meanwhile: ELIRA died, 14 tiles away.");
 });
@@ -804,6 +878,17 @@ test("'where you left it' is said of things she put down, not of a tree she took
   assert.match(nv, /Maple Tree/);
 });
 
+test("West 84, Sage Lagro r1142: a one-tile diagonal move gives the actual final tile", () => {
+  const go = { action: { type: "go", target: "northwest" }, from: [-605, 443] as [number, number] };
+  assert.equal(resultText('go "northwest"', "arrived", { ...go, to: [-606, 444] }), "You walked 1 tile to (-606, 444).");
+  assert.equal(resultText('go "northwest"', "no path found", { ...go, to: go.from }),
+    "Nothing happened: there is no way to walk there from here. You are at (-605, 443).");
+  assert.equal(resultText('go "northwest"', "the Maple Tree at (-606,444) blocks walking; you're next to it", { ...go, to: go.from }),
+    "You stayed at (-605, 443). The Maple Tree at (-606, 444) blocked your walk north-west.");
+  assert.equal(resultText('go "northwest"', "no path found", { ...go, goal: [-606, 444] }),
+    "Nothing happened: there is no way to walk there from here.");
+});
+
 test("go resolves compass targets from the player's current tile and keeps the usual walking limit", async () => {
   const R = lena([
     call("go", { target: "west" }),
@@ -815,10 +900,10 @@ test("go resolves compass targets from the player's current tile and keeps the u
   ]);
   await R.until(() => R.calls.length >= 6, 60_000);
   assert.deepEqual([1, 2, 3, 4, 5].map((i) => body(R, i).split("\n")[0]), [
-    "You walked 1 tile.",
+    "You walked 1 tile to (-1, 0).",
     "You walked 2 tiles to (1, 2).",
     "You walked 13 tiles to (14, 2).",
-    "You walked 20 tiles toward (14, -23). 5 tiles to go.",
+    "You walked 20 tiles toward (14, -23). You are at (14, -18). 5 tiles to go.",
     "Nothing happened: give a positive whole number of tiles for a compass walk.",
   ]);
 });
@@ -836,6 +921,7 @@ test("go describes how to explore by compass and how far one call can walk", () 
   for (const age of [1, 4, 23]) {
     const go = traceTools({ age, thinkTurns: 6 }).find((t) => t.function.name === "go")!.function.description;
     assert.match(go, /named thing or person, or absolute coordinates x,y/);
+    assert.match(go, /east increases x, west decreases x, north increases y and south decreases y/);
     assert.match(go, /"west" aims one tile away/);
     assert.match(go, /explore new ground, try "12 tiles north-west"/);
     assert.match(go, /up to 20 steps along the path and may stop early at an obstacle/);

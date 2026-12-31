@@ -71,6 +71,7 @@ export interface LifeRoute {
 
 export interface RouterConfig {
   studyArm: StudyArm | null;
+  genomeRelay?: boolean;
   llmModel: string;
   /** control arm: every life requests this adapter's model name instead of llmModel (null/absent = llmModel) */
   controlAdapter?: ControlAdapter | null;
@@ -479,15 +480,19 @@ export class LifeRouter {
   private async prepare(e: Entry) {
     const arm = this.cfg.studyArm!;
     if (arm === "control") {
-      // the base model, or the control arm's one fixed adapter (CONTROL_ADAPTER) on it: the same for every life, no
-      // mixer; the genome is still drawn (recorded, never applied)
+      // A single endpoint can host our per-request relay. Wait for the mother's
+      // record as in the mixed arm. Never clear a fallback genome to play.
+      if (this.cfg.genomeRelay) {
+        const life = await this.genomeOf(e.lifeId);
+        if (e.closed || !life?.genome || life.genome.kind === "no-mother") return e.resolve(null);
+      }
       const pod = this.pick(e.lifeId, false);
       const fixed = this.cfg.controlAdapter ?? null;
       const route: LifeRoute = { ...(fixed ? { ...this.routeOn(pod, fixed.name), adapter: fixed } : this.routeOn(pod, this.cfg.llmModel)), kind: "control" };
       this.deps.lives.setAdapter(e.lifeId, { arm, coefficients: {}, set: "", pod: route.pod, model: route.model, status: "base", routeKind: "control", ...(fixed ? { controlAdapter: fixed } : {}) });
       // without CONTROL_ADAPTER the record says so: controlAdapter null (plain base). LLM_MODEL may itself name an adapter
       // the pod serves (the pilots do this): then the record does not call it plain base
-      this.log("base", e.lifeId, { pod: route.pod, model: route.model, reason: controlReason(!!fixed, route.model), controlAdapter: fixed });
+      this.log("base", e.lifeId, { pod: route.pod, model: route.model, reason: this.cfg.genomeRelay ? "single endpoint, per-life activation vectors at relay" : controlReason(!!fixed, route.model), controlAdapter: fixed });
       e.route = route;
       e.resolve(route);
       void this.genomeOf(e.lifeId);

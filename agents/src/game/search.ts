@@ -338,6 +338,12 @@ export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent"
   if (t.actor === -1) {
     return t.newTarget > 0 ? `- ${n(t.target)} turns into ${n(t.newTarget)} by itself` : `- ${n(t.target)} disappears by itself`;
   }
+  // The server's zero-actor transition for held stationery is a SAY effect.
+  // A bare-hand USE does not write the words. Do not change client mode.
+  if (mode === "agent" && t.actor === 0 && [1616, 3181].includes(t.target) &&
+      gd.get(t.target)?.writable && t.newTarget > 0) {
+    return `- Hold ${n(t.target)} and use say once (up to 127 characters). It becomes ${n(t.newTarget)}. Whoever picks it up reads it aloud.`;
+  }
   const who = t.actor === 0 ? "bare hands" : n(t.actor);
   const same = t.actor > 0 && t.target > 0 && n(t.actor) === n(t.target);
   let where = t.target > 0 ? (same ? `another ${n(t.target)}` : n(t.target)) : "the ground";

@@ -507,7 +507,7 @@ test("trace repeat guard allows five waits, counts failed actions, and resets af
   ], { traceRepeatGuard: true });
   await R.until(() => R.calls.length >= 21, 30_000);
   assert.deepEqual(R.events.filter((e) => e.data?.repeatSuppressed).map((e) => [e.data.tool, e.data.consecutive]), [["go", 4], ["drop", 4], ["remember", 4]]);
-  assert.match(body(R, 14), /^Saved\./);
+  assert.match(body(R, 14), /^Saved to your private memory\./);
   assert.match(body(R, 19), /Hands: Stone/);
   assert.match(body(R, 20), /Hands: empty/);
   assert.deepEqual(traceCallKey({ name: "go", args: { x: 1, y: 3, thought: "new" } }), traceCallKey({ name: "go", args: { y: 3, x: 1 } }));

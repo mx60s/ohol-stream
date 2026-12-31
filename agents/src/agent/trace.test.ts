@@ -295,7 +295,7 @@ test("a name finds the nearest thing of that name; words that fit several names 
 test("results read as plain sentences: the walk, what changed, and refusals as 'Nothing happened: ...'", () => {
   const use = { action: { type: "use" } };
   assert.equal(resultText('use "Stone"', "use: tile (0,1) Stone -> nothing; holding nothing -> Stone", { ...use, from: [0, 0], to: [0, 0] }), "You picked up the Stone.");
-  assert.equal(resultText('use "Stone"', "use: tile (0,2) Stone -> nothing; holding nothing -> Stone", { ...use, from: [0, 0], to: [0, 1] }), "You walked 1 tile and picked up the Stone.");
+  assert.equal(resultText('use "Stone"', "use: tile (0,2) Stone -> nothing; holding nothing -> Stone", { ...use, from: [0, 0], to: [0, 1] }), "You walked 1 tile to (0, 1) and picked up the Stone.");
   assert.equal(resultText('use "Big Hard Rock"', "use: holding Stone -> Sharp Stone", { ...use, from: [-300, 436], to: [-297, 441], targetName: "Big Hard Rock" }),
     "You walked 5 tiles to (-297, 441) and used the Stone on the Big Hard Rock. It became a Sharp Stone.");
   assert.equal(resultText("use", "use: tile (0,-2) Maple Tree (with branch) -> Maple Tree; holding nothing -> Straight Branch", use), "You took a Straight Branch from the Maple Tree (with branch).");
@@ -314,8 +314,8 @@ test("results read as plain sentences: the walk, what changed, and refusals as '
   assert.equal(resultText("pick_up_baby", "picked up LENA III: it was hungry and fed, and is full now. On the ground it stays full for about 6 turns. The pick-up cost you 1 food.", { action: { type: "pick_up_baby" }, from: [-297, 440], to: [-300, 438], pronoun: "she" }),
     "You walked 3 tiles to (-300, 438) and picked up LENA III. She was hungry and fed, and is full now. On the ground she stays full for about 6 turns. The pick-up cost you 1 food.");
   assert.equal(resultText("go (3, 4)", "arrived", { action: { type: "go" }, from: [0, 0], to: [3, 4] }), "You walked 4 tiles to (3, 4).");
-  assert.equal(resultText("go (3, 4)", "arrived", { action: { type: "go" }, from: [3, 4], to: [3, 4] }), "You are already there.");
-  assert.equal(resultText("go", "stopped walking at (2,2): your baby LENA III says \"F\"", { action: { type: "go" }, from: [0, 0], to: [2, 2], goal: [9, 2] }), 'You walked 2 tiles toward (9, 2) and stopped. Your baby LENA III says "F". 7 tiles to go.');
+  assert.equal(resultText("go (3, 4)", "arrived", { action: { type: "go" }, from: [3, 4], to: [3, 4] }), "You are already there. You are at (3, 4).");
+  assert.equal(resultText("go", "stopped walking at (2,2): your baby LENA III says \"F\"", { action: { type: "go" }, from: [0, 0], to: [2, 2], goal: [9, 2] }), 'You walked 2 tiles toward (9, 2) and stopped at (2, 2). Your baby LENA III says "F". 7 tiles to go.');
   assert.equal(resultText('say "HELLO"', 'said "HELLO"', { action: { type: "say" } }), 'You said "HELLO".');
   assert.equal(resultText("say", 'said "MEET ME AT THE POND" (numbers can\'t be spoken: they were left out)', { action: { type: "say" }, numbersTold: false }), 'You said "MEET ME AT THE POND".');
   assert.equal(resultText("say", 'said "MEET ME AT THE POND" (numbers can\'t be spoken: they were left out)', { action: { type: "say" }, numbersTold: true }), 'You said "MEET ME AT THE POND". The numbers were left out.');
@@ -331,8 +331,8 @@ test("results read as plain sentences: the walk, what changed, and refusals as '
   assert.equal(resultText("use", "use at (3,4): nothing happened (your arms are full: you're carrying LENA III; put the baby down first)", { ...use, from: [0, 0], to: [2, 3] }),
     "You walked 3 tiles to (2, 3). Nothing happened: your arms are full: you are carrying LENA III; put the baby down first.");
   assert.equal(resultText("pick_up_baby", "tried to pick up LENA II: LENA II is 4, and only someone under 3 can be carried", { action: { type: "pick_up_baby" } }), "Nothing happened: LENA II is 4, and only someone under 3 can be carried.");
-  assert.equal(resultText('remember "x"', "kept"), "Saved.");
-  assert.equal(resultText('remember "x"', "you already had a note like this; it was updated"), "You already had a note like this. It was replaced.");
+  assert.equal(resultText('remember "x"', "kept"), "Saved to your private memory.");
+  assert.equal(resultText('remember "x"', "you already had a note like this; it was updated"), "Saved to your private memory. It replaced a similar note.");
   assert.equal(resultText('goal "x"', "goal set"), "Your goal is set.");
   assert.equal(resultText("(unreadable reply)", "wasted turn: it held no tool call"), "Nothing happened: your reply could not be used (it held no tool call). Call one tool.");
   assert.equal(resultText("(no valid action)", "go needs a target, or x and y"), "Nothing happened: go needs a target, or x and y.");
@@ -557,7 +557,7 @@ test("a scripted life: the opening, each result, the closing line on every messa
   // the numbers notice: once, with the words as they came out; the second time one short sentence
   assert.equal(body(R, 10), 'You said "MEET ME AT BY THE POND".\nNumbers cannot be spoken. Your words came out as "MEET ME AT BY THE POND". Use landmarks. You will remember this.\n\nHands: empty. Food: 16 of 20. Weather: cold.');
   assert.equal(body(R, 11), 'You said "COME AT". The numbers were left out.\n\nHands: empty. Food: 16 of 20. Weather: cold.');
-  assert.match(body(R, 12), /^Saved\.\n\nHands/);
+  assert.match(body(R, 12), /^Saved to your private memory\.\n\nHands/);
   assert.match(body(R, 13), /^Your goal is set\.\n\nHands/);
   assert.doesNotMatch(R.calls.map((_, i) => body(R, i)).slice(13).join("\n"), /Make a Stone Hatchet[\s\S]*Make a Stone Hatchet[\s\S]*Make a Stone Hatchet/, "the goal is not shown each turn");
   // recall a thing: how it is made, her notes on it, where she has seen the parts
@@ -782,6 +782,31 @@ test("nudges, an urgent interruption and the starvation reflex arrive as part of
   assert.ok(R.events.some((e) => e.kind === "action" && e.data?.reflex));
 });
 
+test("the lifetime overview affects only the opening, leaving the full five-year blocks for recall and reflection", async () => {
+  const R = lena([call("recall"), call("look")], {
+    memoryYears: true, memorySummary: false, memoryYearBlocks: true, memoryYearLines: 2,
+    memoryBlockYears: 5, memoryLifetimeOverview: true,
+  });
+  R.A.mem.blocks = [
+    { from: 3, to: 8, text: "You lived by the pond.", years: 5 },
+    { from: 8, to: 13, text: "You collected eggs.", years: 5 },
+    { from: 13, to: 18, text: "You made a bowl.", years: 5 },
+    { from: 18, to: 23, text: "You farmed beans.", years: 5 },
+  ];
+  // Isolate input assembly from the separately tested asynchronous summary writer.
+  R.A.mem.openingBlocks = () => [{ from: 3, to: 13, text: "You collected eggs by the pond.", years: 10 }, ...R.A.mem.blocks.slice(-2)];
+  await R.until(() => R.calls.length >= 2, 30_000);
+  const opening = R.calls[0].messages[1].content;
+  assert.match(opening, /Ages 3 to 13: You collected eggs by the pond\./);
+  assert.match(opening, /Ages 18 to 23: You farmed beans\./);
+  assert.doesNotMatch(opening, /Ages 3 to 8:/);
+  assert.match(body(R, 1), /Ages 3 to 8: You lived by the pond\./);
+  assert.match(body(R, 1), /Ages 8 to 13: You collected eggs\./);
+  assert.doesNotMatch(body(R, 1), /Ages 3 to 13:/);
+  R.A.cfg.memoryLifetimeOverview = false;
+  assert.doesNotMatch(R.A.traceYears(), /pond/);
+});
+
 test("the window in play: past TRACE_TURNS_MAX the oldest turns are dropped at once and the opening rebuilt from that moment", async () => {
   const steps = [call("use", { target: "Stone" }), call("go", { x: 3, y: 0 }), call("drop"), call("go", { x: 0, y: 0 }), ...Array.from({ length: 8 }, () => call("wait", { turns: 1 }))];
   const R = lena(steps, { traceTurnsMax: 6, traceTurnsKeep: 3 });
@@ -895,7 +920,7 @@ test("end to end: a founder's whole short life in trace mode on the fake game se
     assert.match(world(2), /^You are at \(3, 0\) on grassland\.\nPeople: nobody in view\./);
     assert.match(world(3), /^You walked 2 tiles to \(5, 2\)\.\n\nHands/);
     assert.match(world(4), /^Nothing happened: no food you can pick by hand within 20 tiles\./);
-    assert.match(world(5), /^Saved\./);
+    assert.match(world(5), /^Saved to your private memory\./);
     assert.match(world(6), /^Nothing happened: you see nothing called "Stone" here; close by: |^Nothing happened: you see nothing called "Stone" here\./);
     assert.match(world(7), /^What you saved:\n1\. Nothing grows near where I started\.\n\nWhat you have learned:\n- You are the first of your family\./);
     for (let i = 0; i < 9; i++) assert.match(world(i), /Hands: empty\. Food: \d+ of 20\. Weather: comfortable\.$/);
@@ -1164,7 +1189,7 @@ test("the goal is in every opening message: after a cut she still reads it, with
   const R = lena(steps, { traceTurnsMax: 4, traceTurnsKeep: 2 });
   await R.until(() => R.calls.length >= 9, 30_000);
   const cutCall = R.calls.find((c, i) => i > 0 && c.messages.length < R.calls[i - 1].messages.length)!;
-  assert.match(cutCall.messages[1].content, /^You are LENA KRETZSCHMER, 23, the first of the Kretzschmer family\. You wear a purple lily in your hair\.\nYour goal, set at 23: Make a Stone Hatchet\.\nYou are at /);
+  assert.match(cutCall.messages[1].content, /^You are LENA KRETZSCHMER, 23, the first of the Kretzschmer family\. You wear a purple lily in your hair\.\nYour goal, set at age 23: Make a Stone Hatchet\.\nYou are at /);
   assert.doesNotMatch(cutCall.messages[1].content, /need to drink water/);
   // not every turn: the goal text is in the opening and nowhere else once the set_goal call has left the window
   assert.equal(cutCall.messages.map((m) => m.content).join("\n").split("Make a Stone Hatchet.").length - 1, 1);

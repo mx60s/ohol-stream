@@ -1,10 +1,18 @@
 import type { GameData } from "./gameData.ts";
 
+// This is the planted state only. Other dry objects include harvestable bean
+// plants, ponds that refill on a timer, and seedlings that can actually die.
+export function dryPlanting(name: string): boolean {
+  return name.startsWith("Dry Planted ");
+}
+
 /** Plant-specific explanations for a failed attempt or explicit lookup. Do
  * not label visible objects, add to notes, or volunteer a sequence of steps. */
 export function plantNote(gd: GameData, id: number): string {
   if (id <= 0 || gd.isFood(id) || gd.isFood(gd.transition(0, id)?.newActor ?? 0)) return "";
-  switch (gd.name(gd.base(id))) {
+  const name = gd.name(gd.base(id));
+  if (dryPlanting(name)) return "Dormant until watered.";
+  switch (name) {
     case "Burdock":
     case "Wild Carrot (plant)":
     case "Seeding Wild Carrot":

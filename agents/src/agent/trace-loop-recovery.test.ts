@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GameData } from "../game/gameData.ts";
-import { repeatedWorkLoop } from "./repeated-work.ts";
+import { FAILED_USES, repeatedWorkLoop } from "./repeated-work.ts";
 import { ThinkGate } from "./thinkturn.ts";
 import { emptyTrace, readTrace, type TraceTurn } from "./trace.ts";
 import { call, traceRig, type Step } from "./trace-rig.ts";
@@ -42,7 +42,7 @@ function lap(): TraceTurn[] {
   ];
 }
 
-function setup(o: { prior?: 1 | 2; think?: Step; age?: number; baby?: boolean; food?: number; clock?: boolean } = {}) {
+function setup(o: { alternating?: boolean; prior?: 1 | 2; think?: Step; age?: number; baby?: boolean; food?: number; clock?: boolean } = {}) {
   const r = traceRig({
     gd, food: o.food ?? 12, players: [{ id: 1, age: o.age ?? 24, x: -504, y: 283, female: true, held: 0 }],
     tiles: [[-504, 279, "Wet Clay Bowl"], [-504, 283, "Wooden Tongs"]],
@@ -69,7 +69,12 @@ function setup(o: { prior?: 1 | 2; think?: Step; age?: number; baby?: boolean; f
   const tr = emptyTrace();
   tr.opening = "Your goal, set at 24: " + oldGoal + "\n" + place + "\n\n" + status();
   tr.dropped = 50;
-  tr.turns = [...lap(), ...lap(), ...lap(), ...lap()];
+  tr.turns = o.alternating ? Array.from({ length: 6 }, () => {
+    const steps = lap().slice(1);
+    steps[0].world = steps[0].world!.replace("You picked up", "You walked 4 tiles to (-504, 279) and picked up")
+      .replace("\n\n", '\nMeanwhile: MIRA said "FEED THE FIRE!", 9 tiles north.\n\n');
+    return steps;
+  }).flat() : [...lap(), ...lap(), ...lap(), ...lap()];
   if (o.prior) tr.turns.unshift({
     name: "think", args: {}, thought: "", snap: place + "\n\n" + status(),
     world: "You thought for 1 turn. Your goal is now: " + oldGoal + "\n\n" + status(),
@@ -221,6 +226,132 @@ test("urgent conditions and a changed destination leave the decision with the pl
     assert.ok(plan?.kind === "reply");
     assert.equal(plan.reply.action.type, "look");
     assert.equal(r.calls.length, 1);
+    assert.equal(r.thinkCalls.length, 0);
+    assert.deepEqual(r.sent, []);
+  }
+});
+
+test("a long alternating pickup loop in a busy camp can force reflection but never end a life", async () => {
+  const r = setup({ alternating: true, prior: 2 });
+  const log = await reflect(r);
+  assert.equal(log.outcome, "kept");
+  const prompt = r.thinkCalls[0].messages.map(m => m.content).join("\n");
+  assert.match(prompt, /Over the last 24 actions/);
+  assert.ok(!prompt.includes(oldGoal));
+  assert.equal(r.agent.goal, newGoal);
+  assert.deepEqual(r.sent, []);
+
+  for (const condition of [{ food: 4 }, { baby: true }, { age: 2 }]) {
+    const busy = setup({ alternating: true, ...condition });
+    const plan = await busy.agent.decideTurn();
+    assert.ok(plan?.kind === "reply" && !plan.intervention);
+    assert.equal(busy.thinkCalls.length, 0);
+    assert.deepEqual(busy.sent, []);
+  }
+});
+
+function drifting(o: { held?: string; food?: number; baby?: boolean; age?: number } = {}) {
+  const r = setup({ ...o, prior: 2 });
+  const w = r.game.world;
+  const hand = o.held || "Leaf";
+  const id = hand === "empty" ? 0 : gd.idByName(hand)!;
+  w.self!.held = { ...w.self!.held, id };
+  w.heldSince = { t: w.now(), exact: true };
+  r.A.cfg.thinkTurns = 6;
+  const trace = r.agent.trace!;
+  const actions = Array.from({ length: 16 }, (_, i) => ({
+    name: "use", args: { x: -493, y: 215-i }, thought: "Let me get the leaf!",
+    world: `You walked 1 tile to (-493, ${216-i}). Nothing happened: the tile at (-493, ${215-i}) is empty.\n\n` + status(hand),
+    snap: place + "\n\n" + status(hand),
+  }));
+  trace.turns = [trace.turns[0], ...actions];
+  const last = trace.turns.at(-1)!;
+  const draft = last.world!;
+  trace.results = [draft.split("\n")[0]];
+  last.world = last.snap = null;
+  trace.loopRecord!.key = FAILED_USES;
+  return r;
+}
+
+test("failed uses can trigger a fresh thought with a slow timer, never retirement or replay of the failed intent", async () => {
+  for (const held of ["Leaf", "empty", "Stone"]) {
+    const r = drifting({held});
+    r.A.cfg.thinkTurns = 1;
+    const log = await reflect(r);
+    assert.equal(log.outcome, "kept");
+    const prompt = r.thinkCalls[0].messages.map(m => m.content).join("\n");
+    assert.match(prompt, /different tiles over the last 16 actions/);
+    assert.ok(!prompt.includes(oldGoal) && !prompt.includes("Let me get the leaf!"));
+    assert.equal(r.agent.goal, newGoal);
+    assert.equal(r.events.filter(e => e.data?.loopRecovery?.stage === "started").length, 1);
+    assert.deepEqual(r.sent, []);
+  }
+});
+
+test("a failed-use intervention must be safe at decision time and again in the action slot", async () => {
+  const changed = drifting();
+  const plan = await changed.agent.decideTurn();
+  assert.ok(plan?.kind === "reply" && plan.intervention);
+  changed.game.world.self!.held.id = gd.idByName("Ember Leaf")!;
+  await changed.agent.actTurn(plan);
+  assert.equal(changed.thinkCalls.length, 0);
+  assert.equal(changed.agent.goal, oldGoal);
+  const upperBound = drifting();
+  upperBound.game.world.heldSince!.exact = false;
+  const disabled = drifting();
+  disabled.A.cfg.traceLoopRecovery = false;
+  for (const r of [upperBound, disabled, drifting({ food: 4 }), drifting({ baby: true }),
+      drifting({ age: 2 }), drifting({held:"Bite Wound"}), drifting({held:"Gooseberry"}), drifting({held:"Ember Leaf"})]) {
+    const ordinary = await r.agent.decideTurn();
+    assert.ok(ordinary?.kind === "reply" && !ordinary.intervention);
+    assert.equal(r.thinkCalls.length, 0);
+    assert.deepEqual(r.sent, []);
+  }
+});
+
+test("an operator request replaces a pending third lap once, with no retirement strike", async () => {
+  const r = setup({ prior: 2 });
+  r.A.hooks.turns.n = () => 5300;
+  r.agent.reviewReflectUntil = 5300;
+  assert.equal(r.agent.reviewReflectUntil, 5300);
+  const log = await reflect(r);
+  assert.equal(r.agent.reviewReflectUntil, undefined);
+  assert.equal(log.loopRecovery.key, "review-reflection");
+  assert.equal(log.loopRecovery.recoveries, 0);
+  assert.equal(r.agent.trace!.loopRecord, undefined);
+  const prompt = r.thinkCalls[0].messages.map(m => m.content).join("\n");
+  assert.match(prompt, /Take a moment to look around/);
+  assert.ok(!prompt.includes(oldGoal));
+  const ordinary = await r.agent.decideTurn();
+  assert.ok(ordinary?.kind === "reply" && !ordinary.intervention);
+  assert.equal(r.thinkCalls.length, 1);
+  assert.deepEqual(r.sent, []);
+});
+
+test("a review is bound to the current life, expires by absolute game round and respects hunger", async () => {
+  for (const mode of ["expired", "changed life", "cancelled", "hungry", "busy", "expired after decision"]) {
+    const r = setup(mode === "hungry" ? { food: 4 } : {});
+    // No automatic detector candidate in this scenario.
+    r.agent.trace!.turns.splice(0, 15);
+    let round = 5298;
+    r.A.hooks.turns.n = () => round;
+    r.agent.reviewReflectUntil = 5300;
+    if (mode === "expired") round = 5301;
+    if (mode === "changed life") r.A.lifeSeq++;
+    if (mode === "cancelled") r.agent.reviewReflectUntil = undefined;
+    const plan = await r.agent.decideTurn();
+    assert.ok(plan?.kind === "reply");
+    if (mode === "busy" || mode === "expired after decision") {
+      assert.ok(plan.intervention);
+      const gate = new ThinkGate(1);
+      r.A.hooks.thinkGate = gate;
+      const slot = mode === "busy" ? gate.tryAcquire() : null;
+      if (!slot) round = 5301;
+      await r.agent.actTurn(plan);
+      slot?.release();
+    } else assert.ok(!plan.intervention);
+    assert.equal(r.agent.reviewReflectUntil, mode === "hungry" || mode === "busy" ? 5300 : undefined);
+    assert.equal(r.agent.goal, oldGoal);
     assert.equal(r.thinkCalls.length, 0);
     assert.deepEqual(r.sent, []);
   }

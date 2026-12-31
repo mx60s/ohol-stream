@@ -1,0 +1,357 @@
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -4521,12 +4521,24 @@
+ // Birth eligibility only.  Nursing and the stock baby/mother ratio
+ // still use the full fertile population.  The saved birth history also
+ // covers forced-parent logins and generations beyond the early cap.
++static char mtsBirthAttackNearby( GridPos inMother );
++
+ static char mtsBirthEligible( LiveObject *inPlayer, int inDaughterAge ) {
+-    // West pilot: delay births without changing nursing or existing families.
+-    return isFertileAge( inPlayer ) && computeAge( inPlayer ) >= 25 &&
+-        ( inDaughterAge <= 0 ||
+-          ( computeAge( inPlayer ) >= inDaughterAge &&
+-            inPlayer->babyBirthTimes->size() == 0 ) );
++    if( inPlayer->error || inPlayer->dying || inPlayer->holdingWound ||
++        ! isFertileAge( inPlayer ) ) {
++        return false;
++        }
++    // Three full nursing years must remain.  Do not round age to years.
++    double age = computeAge( inPlayer );
++    if( age < 25 || age > 37 ||
++        ( inDaughterAge > 0 &&
++          ( age < inDaughterAge || inPlayer->babyBirthTimes->size() != 0 ) ) ) {
++        return false;
++        }
++    // This is the location used for placing a baby, including mid-walk.
++    GridPos here = getPlayerPos( inPlayer );
++    return ! mtsBirthAttackNearby( here ) &&
++        ! mtsBirthMapDangerNearby( here.x, here.y );
+     }
+ 
+ 
+@@ -15091,6 +15103,32 @@
+ 
+ 
+ SimpleVector<KillState> activeKillStates;
++
++
++// Match the player view's inclusive 12-tile square.  A bystander or a
++// person holding a weapon is not by itself evidence of an active attack.
++static char mtsBirthAttackNearby( GridPos inMother ) {
++    for( int i=0; i<activeKillStates.size(); i++ ) {
++        KillState *s = activeKillStates.getElement( i );
++        LiveObject *killer = getLiveObject( s->killerID );
++        LiveObject *target = getLiveObject( s->targetID );
++        // Same stale-state exclusions as pending KILL processing.
++        if( killer == NULL || target == NULL ||
++            killer->error || target->error ||
++            killer->holdingID != s->killerWeaponID || target->heldByOther ) {
++            continue;
++            }
++        for( int p=0; p<2; p++ ) {
++            GridPos pos = getPlayerPos( p == 0 ? killer : target );
++            long long dx = (long long)pos.x - inMother.x;
++            long long dy = (long long)pos.y - inMother.y;
++            if( dx >= -12 && dx <= 12 && dy >= -12 && dy <= 12 ) {
++                return true;
++                }
++            }
++        }
++    return false;
++    }
+ 
+ 
+ 
+--- a/server/map.h
++++ b/server/map.h
+@@ -338,6 +338,11 @@
+ int getMapObjectRaw( int inX, int inY );
+ 
+ 
++// West pilot only.  Inspect contact threats in the 8-tile view square
++// without looking at, materializing, or advancing any tiles.
++char mtsBirthMapDangerNearby( int inX, int inY );
++
++
+ 
+ // next landing strip in line, in round-the-world circuit across all
+ // landing positions
+--- a/server/map.cpp
++++ b/server/map.cpp
+@@ -1413,7 +1413,8 @@
+ static int getBaseMapCallCount = 0;
+ 
+ 
+-static int getBaseMap( int inX, int inY, char *outGridPlacement = NULL ) {
++static int getBaseMap( int inX, int inY, char *outGridPlacement = NULL,
++                       char inPeekOnly = false ) {
+     
+     if( inX > xLimit || inX < -xLimit ||
+         inY > yLimit || inY < -yLimit ) {
+@@ -1431,7 +1432,9 @@
+         return cachedID;
+         }
+     
+-    getBaseMapCallCount ++;
++    if( ! inPeekOnly ) {
++        getBaseMapCallCount ++;
++        }
+ 
+ 
+     if( outGridPlacement != NULL ) {
+@@ -1474,12 +1477,16 @@
+                                                 &secondPlaceGap );
+         
+             if( pickedBiome == -1 ) {
+-                mapCacheInsert( inX, inY, 0 );
++                if( ! inPeekOnly ) {
++                    mapCacheInsert( inX, inY, 0 );
++                    }
+                 return 0;
+                 }
+ 
+             if( gp->permittedBiomes.getElementIndex( pickedBiome ) != -1 ) {
+-                mapCacheInsert( inX, inY, gp->id, true );
++                if( ! inPeekOnly ) {
++                    mapCacheInsert( inX, inY, gp->id, true );
++                    }
+ 
+                 if( outGridPlacement != NULL ) {
+                     *outGridPlacement = true;
+@@ -1520,7 +1527,9 @@
+                                             &secondPlaceGap );
+         
+         if( pickedBiome == -1 ) {
+-            mapCacheInsert( inX, inY, 0 );
++            if( ! inPeekOnly ) {
++                mapCacheInsert( inX, inY, 0 );
++                }
+             return 0;
+             }
+         
+@@ -1529,7 +1538,7 @@
+         // map cells (wide, tall, moving objects, etc.)
+         // getBaseMap is always called for our cell in question first
+         // before examining neighboring cells if needed
+-        if( lastCheckedBiome == -1 ) {    
++        if( ! inPeekOnly && lastCheckedBiome == -1 ) {
+             lastCheckedBiome = biomes[pickedBiome];
+             lastCheckedBiomeX = inX;
+             lastCheckedBiomeY = inY;
+@@ -1564,7 +1573,9 @@
+         int numObjects = naturalMapIDs[pickedBiome].size();
+ 
+         if( numObjects == 0  ) {
+-            mapCacheInsert( inX, inY, 0 );
++            if( ! inPeekOnly ) {
++                mapCacheInsert( inX, inY, 0 );
++                }
+             return 0;
+             }
+ 
+@@ -1648,23 +1659,32 @@
+ 
+                 // make sure it's not a moving object (animal)
+                 // those are locked to their target biome only
+-                TransRecord *t = getPTrans( -1, returnID );
++                // Only the move flag is needed.  A peek must not draw
++                // from the probabilistic transition stream.
++                TransRecord *t = inPeekOnly ? getTrans( -1, returnID ) :
++                    getPTrans( -1, returnID );
+                 if( t != NULL && t->move != 0 ) {
+                     // put empty tile there instead
+                     returnID = 0;
+                     }
+                 }
+ 
+-            mapCacheInsert( inX, inY, returnID );
++            if( ! inPeekOnly ) {
++                mapCacheInsert( inX, inY, returnID );
++                }
+             return returnID;
+             }
+         else {
++            if( ! inPeekOnly ) {
++                mapCacheInsert( inX, inY, 0 );
++                }
++            return 0;
++            }
++        }
++    else {
++        if( ! inPeekOnly ) {
+             mapCacheInsert( inX, inY, 0 );
+-            return 0;
+-            }
+-        }
+-    else {
+-        mapCacheInsert( inX, inY, 0 );
++            }
+         return 0;
+         }
+     
+@@ -6657,12 +6677,12 @@
+ 
+ 
+ 
+-int getTweakedBaseMap( int inX, int inY ) {
++int getTweakedBaseMap( int inX, int inY, char inPeekOnly = false ) {
+     
+     // nothing in map
+     char wasGridPlacement = false;
+         
+-    int result = getBaseMap( inX, inY, &wasGridPlacement );
++    int result = getBaseMap( inX, inY, &wasGridPlacement, inPeekOnly );
+ 
+     if( result > 0 ) {
+         ObjectRecord *o = getObject( result );
+@@ -6675,7 +6695,7 @@
+                  dx <= ( o->rightBlockingRadius + maxR ); dx++ ) {
+                     
+                 if( dx != 0 ) {
+-                    int nID = getBaseMap( inX + dx, inY );
++                    int nID = getBaseMap( inX + dx, inY, NULL, inPeekOnly );
+                         
+                     if( nID > 0 ) {
+                         ObjectRecord *nO = getObject( nID );
+@@ -6735,20 +6755,20 @@
+             // midline measure just to keep the map the same
+ 
+             // south
+-            int sID = getBaseMap( inX, inY - 1 );
++            int sID = getBaseMap( inX, inY - 1, NULL, inPeekOnly );
+                         
+             if( sID > 0 && getObjectHeight( sID ) >= 2 ) {
+                 return 0;
+                 }
+                 
+-            int s2ID = getBaseMap( inX, inY - 2 );
++            int s2ID = getBaseMap( inX, inY - 2, NULL, inPeekOnly );
+                         
+             if( s2ID > 0 && getObjectHeight( s2ID ) >= 3 ) {
+                 return 0;
+                 }                
+             }
+ 
+-        if( o->forceBiome != -1 &&
++        if( ! inPeekOnly && o->forceBiome != -1 &&
+             biomeDBGet( inX, inY ) == -1 &&
+             getBiomeIndex( o->forceBiome ) != -1 ) {
+             
+@@ -6820,7 +6840,7 @@
+ 
+ 
+ 
+-int getMapObjectRaw( int inX, int inY ) {
++static int mtsRawMapCell( int inX, int inY, char inPeekOnly ) {
+     
+     int barrier = getPossibleBarrier( inX, inY );
+ 
+@@ -6831,12 +6851,80 @@
+     int result = dbGet( inX, inY, 0 );
+     
+     if( result == -1 ) {
+-        result = getTweakedBaseMap( inX, inY );
++        result = getTweakedBaseMap( inX, inY, inPeekOnly );
+         }
+     
+     return result;
+     }
+ 
++
++
++
++int getMapObjectRaw( int inX, int inY ) {
++    return mtsRawMapCell( inX, inY, false );
++    }
++
++
++// Match contact damage, including stationary hazards and mosquitoes.
++// Loose weapons are not dangerous merely because someone could use them.
++static char mtsBirthContactDanger( int inX, int inY ) {
++    int id = mtsRawMapCell( inX, inY, true );
++    ObjectRecord *o = id > 0 ? getObject( id ) : NULL;
++    return o != NULL && o->permanent && o->deadlyDistance > 0;
++    }
++
++
++static char mtsBirthMapScan( int inX, int inY ) {
++    double now = Time::getCurrentTime();
++
++    // The DB stores a moving animal at its destination immediately.  Match
++    // getDeadlyMovingMapObject's interpolated tile instead.  A killed animal
++    // or a superseded movement must no longer count.
++    for( int i=0; i<liveMovements.size(); i++ ) {
++        MovementRecord *m = liveMovements.getElement( i );
++        if( ! m->deadly || m->totalTime <= 0 || m->etaTime <= now ) {
++            continue;
++            }
++        double progress = ( m->totalTime - ( m->etaTime - now ) )
++            / m->totalTime;
++        if( progress < 0 || progress > 1 ) {
++            continue;
++            }
++        int x = lrint( ( m->x - m->sourceX ) * progress + m->sourceX );
++        int y = lrint( ( m->y - m->sourceY ) * progress + m->sourceY );
++        if( x < inX - 8 || x > inX + 8 || y < inY - 8 || y > inY + 8 ) {
++            continue;
++            }
++        char found;
++        double eta = liveMovementEtaTimes.lookup( m->x, m->y, 0, 0, &found );
++        if( found && eta == m->etaTime && mtsBirthContactDanger( m->x, m->y ) ) {
++            return true;
++            }
++        }
++
++    for( int y=inY-8; y<=inY+8; y++ ) {
++        for( int x=inX-8; x<=inX+8; x++ ) {
++            if( mtsBirthContactDanger( x, y ) ) {
++                char found;
++                double eta = liveMovementEtaTimes.lookup( x, y, 0, 0, &found );
++                if( ! found || eta <= now ) {
++                    return true;
++                    }
++                }
++            }
++        }
++    return false;
++    }
++
++
++char mtsBirthMapDangerNearby( int inX, int inY ) {
++    // Even a read of unmodified terrain can change the XY noise seed.
++    uint32_t seedA, seedB;
++    getXYRandomSeed( &seedA, &seedB );
++    char result = mtsBirthMapScan( inX, inY );
++    setXYRandomSeed( seedA, seedB );
++    return result;
++    }
+ 
+ 
+ 
+--- a/commonSource/fractalNoise.h
++++ b/commonSource/fractalNoise.h
+@@ -1,4 +1,8 @@
+ #include <stdint.h>
++
++
++// Save and restore terrain noise state around a read-only birth check.
++void getXYRandomSeed( uint32_t *outSeedA, uint32_t *outSeedB );
+ 
+ 
+ // sets seed for all subsequent calls
+--- a/commonSource/fractalNoise.cpp
++++ b/commonSource/fractalNoise.cpp
+@@ -14,6 +14,12 @@
+ static uint32_t xxSeedA = 0U;
+ static uint32_t xxSeedB = 0U;
+ 
++
++
++void getXYRandomSeed( uint32_t *outSeedA, uint32_t *outSeedB ) {
++    *outSeedA = xxSeedA;
++    *outSeedB = xxSeedB;
++    }
+ 
+ 
+ void setXYRandomSeed( uint32_t inSeedA, uint32_t inSeedB ) {

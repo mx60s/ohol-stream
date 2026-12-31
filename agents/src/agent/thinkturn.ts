@@ -2,9 +2,9 @@
 //
 // One of the agent's actions is to spend its turn thinking ("think"). Its body then stands still for THINK_TURNS
 // rounds while the world goes on, and one long model call runs in the background (the life's own model, a fresh
-// observation, a thinking budget of THINK_TOKENS). It comes back at the decide phase
-// THINK_TURNS rounds after the round it started in, also when the call finished early, so every thinker loses the
-// same number of rounds; an unfinished call is waited for there until THINK_DEADLINE_S after it began, then dropped.
+// observation, a thinking budget of THINK_TOKENS). Early results wait until the decide phase THINK_TURNS rounds later.
+// If a call is still running then, the world waits by default. With THINK_BACKGROUND=1 only the thinker keeps waiting
+// and the other agents keep playing. In both modes the call expires THINK_DEADLINE_S after it began.
 // With EXCLUSIVE_ACTIONS and THINK_REMEMBER_MAX=0 the reply must set or reaffirm a goal. A thought is optional.
 // An urgent salient event (salience.ts) ends it at once: the call is aborted (no other call is made) and what it had
 // thought so far is shown on the next turn, as the last complete sentences of the streamed reasoning (thoughtExcerpt),
@@ -65,7 +65,7 @@ export interface ThinkCounts {
 export const THINK_PARTIAL_MIN_TOKENS = 20;
 /** the excerpt of an interrupted thought shown on the next turn: about this many characters */
 export const THINK_PARTIAL_CHARS = 500;
-/** THINK_DEADLINE_S at most this: the world waits up to it at a thinker's return round */
+/** Maximum THINK_DEADLINE_S, expressed in milliseconds, in either mode. */
 export const THINK_DEADLINE_MAX_MS = 300_000;
 /** ... and in the recent thoughts, where it would otherwise appear twice: its last sentences up to about this many */
 export const THINK_POINTER_CHARS = 200;
@@ -332,7 +332,7 @@ export function readThinkReply(text: string, rememberMax: number, exclusiveActio
 }
 
 type ThinkCfg = {
-  thinkTurn?: boolean; turnClock?: boolean; thinkTurns?: number; turnGameS?: number; foodBonusS?: number; thinkDeadlineMs?: number;
+  thinkTurn?: boolean; thinkBackground?: boolean; turnClock?: boolean; thinkTurns?: number; turnGameS?: number; foodBonusS?: number; thinkDeadlineMs?: number;
   turnDecideTimeoutMs?: number; thinkModel?: string; thinkTokens?: number; thinkAnswerTokens?: number; thinkHint?: boolean;
 };
 
@@ -342,13 +342,12 @@ export function thinkTurnProblems(c: ThinkCfg): string[] {
   const out: string[] = [];
   if (!c.turnClock) out.push("THINK_TURN=1 needs TURN_CLOCK=1 (a thinking turn is counted in the coordinator's rounds)");
   const gameS = (c.thinkTurns ?? 3) * (c.turnGameS ?? 2.4);
-  // the prompt says thinking costs less than one food pip: the fastest drain is 4 game s + the per-life bonus per pip
-  const pip = 4 + (c.foodBonusS ?? 18);
-  if (gameS >= pip) out.push(`THINK_TURNS x TURN_GAME_S (${gameS} game s) is not less than the fastest food drain per pip (${pip} game s): the prompt's food statement would be false`);
-  // the return round's wait (before the decide phase, for an unfinished thinking call) is bounded by THINK_DEADLINE_S
-  // itself, not by TURN_DECIDE_TIMEOUT_S (ordinary replies take seconds; a thought up to the deadline): at most 5 minutes
+  // Only the fixed-duration prompt promises that less than one pip drains while thinking.
+  const pip = 20 + (c.foodBonusS ?? 120);
+  if (!c.thinkBackground && gameS >= pip) out.push(`THINK_TURNS x TURN_GAME_S (${gameS} game s) is not less than the fastest food drain per pip (${pip} game s): the prompt's food statement would be false`);
+  // The thinking deadline is independent of TURN_DECIDE_TIMEOUT_S.
   if (c.turnClock && (c.thinkDeadlineMs ?? 0) > THINK_DEADLINE_MAX_MS)
-    out.push(`THINK_DEADLINE_S (${(c.thinkDeadlineMs ?? 0) / 1000}) exceeds ${THINK_DEADLINE_MAX_MS / 1000}: the world would wait that long at a thinker's return round`);
+    out.push(`THINK_DEADLINE_S (${(c.thinkDeadlineMs ?? 0) / 1000}) exceeds ${THINK_DEADLINE_MAX_MS / 1000}${c.thinkBackground ? "" : ": the world would wait that long at a thinker's return round"}`);
   if (!c.thinkModel) out.push("THINK_MODEL is empty (use \"route\" for the life's own model)");
   return out;
 }

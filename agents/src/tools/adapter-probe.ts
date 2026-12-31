@@ -121,9 +121,12 @@ export function resumedSettingsProblems(logDir: string, want: Record<string, unk
     // A build predating the exclusive pilot always allowed side fields. It can resume only in that mode.
     if (!("exclusiveActions" in got)) got.exclusiveActions = false;
     if (!("goalAgeReminder" in got)) got.goalAgeReminder = false;
+    // Older runs paused the colony for a thinker that had not returned yet.
+    if (!("thinkBackground" in got)) got.thinkBackground = false;
     // added with the year blocks and OBS_THOUGHTS: a run recorded before showed 10 thoughts and one line per year
     if (!("obsThoughts" in got)) got.obsThoughts = 10;
     if (!("memoryYearBlocks" in got)) got.memoryYearBlocks = false;
+    if (!("memoryLifetimeOverview" in got)) got.memoryLifetimeOverview = false;
     if (!("memoryBlockYears" in got)) got.memoryBlockYears = 5;
     if (!("emberShaftSeconds" in got)) got.emberShaftSeconds = 10;
     if (!("objectTimerMultiplier" in got)) got.objectTimerMultiplier = 1;

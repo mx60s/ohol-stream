@@ -16,6 +16,28 @@ const update = note.replace("large", "tall");
 const other = "The family met a visitor.";
 const large = note + "x".repeat(637 - note.length);
 
+test("remember describes privacy and sharing at every age, including when carried", () => {
+  for (const age of [0, 1, 3, 5, 14, 39, 59]) {
+    const tool = traceTools({ age, thinkTurns: age < 3 ? null : 6, carried: age < 3 })
+      .find(t => t.function.name === "remember")!.function;
+    assert.match(tool.description, /^Save a private memory for the rest of your life\. Other players cannot read it, and it dies with you\. To pass knowledge on, tell someone\./);
+    assert.match(tool.description, /Use up to 200 characters\. Some symbols count as two\. Saving something close to a note you already have replaces that note\./);
+  }
+});
+
+test("remember receipts distinguish a save, an existing note, replacement, eviction and refusal", () => {
+  const receipt = (raw: string) => resultText('remember "x"', raw);
+  assert.equal(receipt("kept"), "Saved to your private memory.");
+  assert.equal(receipt("already remembered"), "That note is already in your private memory.");
+  assert.equal(receipt("you already had a note like this; it was updated"), "Saved to your private memory. It replaced a similar note.");
+  for (const raw of ["kept; your oldest note was dropped", 'kept; you forgot the oldest: "old text"']) {
+    assert.equal(receipt(raw), "Saved to your private memory. Your oldest note was dropped to make room.");
+  }
+  assert.equal(receipt("kept; you'll know the woman with the white poppy as LIRA"),
+    "Saved to your private memory. You will know the woman with the white poppy as LIRA.");
+  assert.equal(receipt("not kept: no words to keep"), "Nothing happened: no words to keep.");
+});
+
 test("remember states the limit on the tool and keeps long calls readable on both wires", () => {
   const tool = tools.find(t => t.function.name === "remember")!.function;
   assert.equal(REMEMBER_CHARS, 200);
@@ -63,11 +85,12 @@ for (const native of [false, true]) {
     r.agent.kept.remember = (...args) => { writes++; return old(...args); };
     await r.until(() => r.calls.length >= 7);
     assert.equal(writes, 4);
-    assert.match(r.world(1), /Saved\./);
+    assert.match(r.world(1), /Saved to your private memory\./);
     assert.match(r.world(3), /637 characters.*Nothing was saved.*Try again with 200/);
     assert.match(r.world(4), /201 characters.*Nothing was saved.*Try again with 200/);
-    assert.match(r.world(5), /You already have that note\./);
-    assert.match(r.world(6), /You already had a note like this\. It was replaced\./);
+    assert.match(r.world(5), /That note is already in your private memory\./);
+    assert.match(r.world(6), /Saved to your private memory\. It replaced a similar note\./);
+    for (const i of [3, 4, 5]) assert.doesNotMatch(r.world(i), /Saved to your private memory/);
     assert.deepEqual(r.agent.kept.texts, [update, other]);
     assert.equal(r.events.filter(e => e.kind === "action" && e.data?.remember).length, 4);
     assert.equal(r.events.filter(e => e.data?.parseError).length, 0);

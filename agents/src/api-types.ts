@@ -918,8 +918,10 @@ export interface AgentSpecSettings {
   reasoningMaxTokens: number;
   /** LLM_ORDINARY_THINKING: "off" = ordinary turns answer directly, without reasoning (absent = "on") */
   ordinaryThinking?: "on" | "off";
-  /** thinking turns (THINK_TURN=1): turns an agent stands still while thinking at length, and the reasoning budget; null = off */
+  /** Turns spent still while thinking (minimum in background mode), or null when thinking is off. */
   thinkTurns?: number | null;
+  /** If true, a late reflection holds only the thinker. Older specs default to false. */
+  thinkBackground?: boolean;
   thinkTokens?: number | null;
   decisionMaxTokens: number;
   /** the full token budget (uncapped calls and retries) */

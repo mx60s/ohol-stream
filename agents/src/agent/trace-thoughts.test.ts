@@ -1,12 +1,44 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { callText, emptyTrace, traceMessages, type TraceTurn } from "./trace.ts";
+import { callText, emptyTrace, renderTrace, traceMessages, traceNativeMessages, type TraceTurn } from "./trace.ts";
 
 const use = (target: string): TraceTurn => ({ name: "use", args: { target }, thought: "I want the " + target + ".", world: "You picked it up.", snap: "old view" });
 const saved = (turns: TraceTurn[]) => ({ ...emptyTrace(), opening: "first view", turns });
 const render = (turns: TraceTurn[], compactThoughts = true, draft = "now") =>
   traceMessages("rules", saved(turns), draft, { toolResponse: true, compactThoughts });
 const a = use("A"), b = use("B");
+
+test("history omits punctuation-only action notes without changing calls, results, or saved replies", () => {
+  const turns = [
+    { ...a, name: "say", args: { text: "Hana: wait!" }, thought: ":", world: 'You said "HANA: WAIT!"' },
+    { ...b, thought: " … ?!\u200b：" },
+    { ...a, name: "think", args: {}, thought: "...", world: "You thought for 4 turns. I need a skewer." },
+    { ...b, thought: "次：火。" },
+    { ...a, thought: "🌱" },
+    { ...b, thought: "2!", world: null },
+  ];
+  const tr = saved(turns), before = structuredClone(tr);
+  const clean = saved(turns.map((turn, i) => i < 3 ? { ...turn, thought: "" } : turn));
+  const draft = "Now: hunger.";
+  for (const thoughtArg of [false, true]) {
+    const options = { toolResponse: true, thoughtArg };
+    const shown = renderTrace("rules", tr, draft, options);
+    const expected = traceMessages("rules", clean, draft, options);
+    assert.deepEqual(shown.messages, expected);
+    for (const [i, turn] of clean.turns.entries()) {
+      assert.equal(shown.messages[2 + i * 2].content, callText(turn, thoughtArg));
+    }
+    for (const cache of [false, true]) {
+      const native = traceNativeMessages("rules", tr, draft, { cache });
+      assert.deepEqual(native, shown.native(cache));
+      assert.deepEqual(native, traceNativeMessages("rules", clean, draft, { cache }));
+      assert.deepEqual(native.slice(2).filter((_, i) => i % 2 === 0).map(m => (m as { content: string | null }).content),
+        [null, null, null, "次：火。", "🌱", "2!"]);
+    }
+  }
+  assert.deepEqual(tr, before);
+  assert.ok(callText(tr.turns[0]).startsWith(":\n"));
+});
 
 test("only duplicate thoughts disappear, preserving every result, call, order, and the earliest lap", () => {
   const xy = { ...a, args: { x: 2, y: 5 } };

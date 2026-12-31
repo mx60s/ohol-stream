@@ -1,8 +1,10 @@
+import { ALTERNATING_PICKUPS, CARRIED_RETURN, FAILED_USES, PINE_REVERSAL } from "./repeated-work.ts";
 import { meanwhileText, peopleAround, type ViewCtx } from "./traceview.ts";
 
 /** Only completed forced reflections count. The index is the number of choices
- * through the last drop, before the forced think, including any window cuts. */
+ * before the forced think, including any window cuts. */
 export type LoopRecord = { key: string; recoveries: number; at: number };
+export const REVIEW_REFLECTION = "review-reflection";
 
 // repeatedWorkLoop requires at least twelve decisions. Allow the forced think
 // and up to three other choices (e.g. a meal or a look) between complete runs.
@@ -27,6 +29,8 @@ function recurrence(previous: LoopRecord | undefined, key: string, now: number, 
 /** A third, entirely new repetition is required after two completed recoveries.
  * The caller clears earlier evidence as soon as a productive action succeeds. */
 export function planRecovery(previous: LoopRecord | undefined, key: string, now: number, turns: number): "reflect" | "retire" {
+  // Carried returns, alternating pickups and reversible assembly warrant reflection only.
+  if (key === FAILED_USES || key === REVIEW_REFLECTION || key.startsWith(CARRIED_RETURN)) return "reflect";
   return recurrence(previous, key, now, turns) === 2 ? "retire" : "reflect";
 }
 
@@ -54,8 +58,16 @@ export function nearbyActivity(c: ViewCtx, cycleMs: number): string {
   return text?.replace(/^Meanwhile:/, "You saw this nearby in the last five turns.") ?? "";
 }
 
-export function loopRecap(items: string[], passes: number, turns: number): string {
+export function loopRecap(items: string[], passes: number, turns: number, key?: string): string {
+  if (key === REVIEW_REFLECTION)
+    return "Take a moment to look around and consider what you would like to do next.";
+  if (key === FAILED_USES)
+    return `You tried to use things on different tiles over the last ${turns} actions. None of those attempts worked.`;
+  if (key?.startsWith(PINE_REVERSAL))
+    return `Over the last ${turns} actions, you combined a Long Straight Shaft and Pine Needles ${passes * 2} times and immediately separated them each time. Both materials ended up back where they started.`;
   const objects = items.length === 1 ? items[0] : items.slice(0, -1).join(", ") + " and " + items.at(-1);
+  if (key?.startsWith(ALTERNATING_PICKUPS))
+    return `Over the last ${turns} actions, you picked up and put down the ${objects} ${passes} times each.`;
   const returned = items.length === 1 ? "put it back in the same place" : "put each back in the same place";
   return `Over the last ${turns} actions, you repeated the same sequence ${passes} times. Each time you picked up the ${objects} and ${returned}.`;
 }

@@ -1,0 +1,59 @@
+--- a/server/server.cpp
++++ b/server/server.cpp
+@@ -4505,6 +4505,19 @@
+ 
+ 
+ 
++// West pilot only.  Count births over the mother's entire life, including
++// children who have died.  Both readiness and admission use this test.
++static char mtsWestBirthCap( int inGen, int inBabies, int inCap, int inGens ) {
++    if( inCap <= 0 || inGen > inGens ) {
++        return false;
++        }
++    if( inCap == 2 && inGens == 5 && inGen <= 2 ) {
++        return inBabies >= 1;
++        }
++    return inBabies >= inCap;
++    }
++
++
+ // Birth eligibility only.  Nursing and the stock baby/mother ratio
+ // still use the full fertile population.  The saved birth history also
+ // covers forced-parent logins and generations beyond the early cap.
+@@ -10723,9 +10736,9 @@
+                 continue;
+                 }
+ 
+-            if( mtsEarlyMaxBabies > 0 &&
+-                player->parentChainLength <= mtsEarlyMaxGenerations &&
+-                player->babyBirthTimes->size() >= mtsEarlyMaxBabies ) {
++            if( mtsWestBirthCap( player->parentChainLength,
++                                player->babyBirthTimes->size(),
++                                mtsEarlyMaxBabies, mtsEarlyMaxGenerations ) ) {
+                 // MTS patch: early-birth cap, in every pass (also when
+                 // cooldowns are ignored); no mother left = a new Eve
+                 continue;
+@@ -11076,9 +11089,9 @@
+                 player->curseStatus.curseLevel > 0 &&
+                 mtsBirthEligible( player, daughterAge ) &&
+                 // MTS patch: early-birth cap
+-                ! ( mtsEarlyMaxBabies > 0 &&
+-                    player->parentChainLength <= mtsEarlyMaxGenerations &&
+-                    player->babyBirthTimes->size() >= mtsEarlyMaxBabies ) ) {
++                ! ( mtsWestBirthCap( player->parentChainLength,
++                                player->babyBirthTimes->size(),
++                                mtsEarlyMaxBabies, mtsEarlyMaxGenerations ) ) ) {
+                 
+                 parentChoices.push_back( player );
+                 }
+@@ -21368,8 +21381,8 @@
+             ! mtsBirthEligible( o, daughterAge ) ) {
+             continue;
+             }
+-        if( earlyMax > 0 && o->parentChainLength <= earlyGens &&
+-            o->babyBirthTimes->size() >= earlyMax ) {
++        if( mtsWestBirthCap( o->parentChainLength, o->babyBirthTimes->size(),
++                            earlyMax, earlyGens ) ) {
+             continue;
+             }
+         if( countLivingChildren( o->id ) >= maxLiving ) {

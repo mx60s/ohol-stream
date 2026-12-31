@@ -525,7 +525,7 @@ export function thingName(w: World, gd: GameData, pv: PeopleView, x: number, y: 
   const s = gd.describeStack(obj) + ownerLabel(w, gd, pv, x, y, obj.id);
   const e = gd.isFreshGrave(obj.id) ? w.graveBook.at(x, y) : undefined;
   if (!e) {
-    const g = PARITY && gd.isGrave(obj.id) ? w.oldGraves.get(`${x},${y}`) : undefined;
+    const g = PARITY && gd.isGrave(obj.id) ? w.graveIdentity(x, y) : undefined;
     if (!g) return s;
     const name = gd.name(obj.id);
     const shown = pv.graveNames === "shown" ? g.name : pv.visibleName(g.id, g.name, g);

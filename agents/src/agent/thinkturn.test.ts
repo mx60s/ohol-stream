@@ -138,7 +138,7 @@ test("the thinking reply: goal, thought, remember capped, actions noticed; setti
   assert.deepEqual(thinkTurnProblems({ thinkTurn: false }), []);
   assert.deepEqual(thinkTurnProblems({ ...thinkCfg, foodBonusS: 18, turnDecideTimeoutMs: 120_000 }), []);
   assert.match(thinkTurnProblems({ ...thinkCfg, turnClock: false }).join(), /needs TURN_CLOCK=1/);
-  assert.match(thinkTurnProblems({ ...thinkCfg, foodBonusS: 0 }).join(), /food statement would be false/);
+  assert.match(thinkTurnProblems({ ...thinkCfg, thinkTurns: 10, foodBonusS: 0 }).join(), /food statement would be false/);
   assert.deepEqual(thinkTurnProblems({ ...thinkCfg, foodBonusS: 18, thinkDeadlineMs: 120_000, turnDecideTimeoutMs: 30_000 }), [], "a thought's deadline may exceed the ordinary decide timeout");
   assert.match(thinkTurnProblems({ ...thinkCfg, thinkDeadlineMs: 400_000, turnDecideTimeoutMs: 30_000 }).join(), /THINK_DEADLINE_S \(400\) exceeds 300/);
 });
@@ -191,7 +191,7 @@ test("a held baby's cry is urgent but doesn't end a thinking turn; an unheld one
 
 // --- the turn itself, under the turn clock
 
-type Step = string | { delayMs?: number; text: string; hang?: boolean; partial?: string; partialTokens?: number; partialReply?: string; error?: Error; reasoning?: string };
+type Step = string | { delayMs?: number; release?: Promise<void>; text: string; hang?: boolean; partial?: string; partialTokens?: number; partialReply?: string; error?: Error; reasoning?: string };
 
 interface Rig {
   coord: TurnCoordinator;
@@ -224,7 +224,8 @@ function rig(n: number, decisions: Step[][], thinks: Step[][], over: Record<stri
       const r = typeof s === "string" ? { text: s } : s;
       return new Promise<any>((resolve, reject) => {
         const done = () => r.error ? reject(r.error) : resolve({ text: r.text, promptTokens: 0, completionTokens: 0, costUsd: 0, latencyMs: 1, model: "fake", finishReason: "stop", reasoningText: r.reasoning });
-        const t = r.hang ? null : setTimeout(done, r.delayMs ?? 0);
+        const t = r.hang || r.release ? null : setTimeout(done, r.delayMs ?? 0);
+        if (r.release) void r.release.then(done);
         signal?.addEventListener("abort", () => {
           if (t) clearTimeout(t);
           reject(new LlmAbortedError(0));
@@ -312,6 +313,97 @@ test("an unfinished call: the decide phase of the return round waits for it (rec
   assert.equal(line.outcome, "kept");
   assert.ok(line.returnWaitMs > 0, `waited ${line.returnWaitMs} ms`);
   assert.equal(R.gate.counts().returnWaits, 1);
+});
+
+test("THINK_BACKGROUND with one turn: simultaneous thinkers each return on the first decision after their own reply", async () => {
+  let answer!: () => void;
+  const release = new Promise<void>((resolve) => { answer = resolve; });
+  const jump = '{"action":{"type":"jump"}}';
+  const R = rig(2, [[THINK, jump, jump, jump], [THINK, jump]], [
+    ['{"goal":"look for water"}'], [{ text: '{"goal":"collect clay"}', release }],
+  ], { thinkBackground: true, thinkTurns: 1 }, 3000, {
+    onPhase: (phase: string) => { if (phase === "act" && R.coord.n === 3) answer(); },
+  });
+  await until(R, () => R.calls.length >= 6);
+  const fast = R.calls.filter((c) => c.agent === "a1");
+  const slow = R.calls.filter((c) => c.agent === "a2");
+  assert.deepEqual(fast.map((c) => c.turn), [1, 2, 3, 4]);
+  assert.deepEqual(slow.map((c) => c.turn), [1, 4]);
+  assert.match(fast[1].obs, /think -> you thought for 1 turn; goal set: "look for water"/);
+  assert.match(slow[1].obs, /think -> you thought for 3 turns; goal set: "collect clay"/);
+  const records = R.lines.filter((l) => l.kind === "think");
+  assert.deepEqual(records.map((l) => [l.outcome, l.startRound, l.endRound, l.roundsOut, l.returnWaitMs]),
+    [["kept", 1, 2, 1, 0], ["kept", 1, 4, 3, 0]]);
+  assert.equal(R.thinkCalls.length, 2);
+  assert.equal(R.gate.running, 0);
+});
+
+test("THINK_BACKGROUND: an overdue reply holds only its owner, then records all five committed turns", async () => {
+  // Release from inside the fifth act window. The fifth decision must already have run without a1.
+  let answer!: () => void;
+  const release = new Promise<void>((resolve) => { answer = resolve; });
+  const actions = Array.from({ length: 6 }, () => '{"action":{"type":"jump"}}');
+  const R = rig(2, [[THINK], actions], [[{ text: '{"goal":"gather reeds"}', release }], []], { thinkBackground: true }, 3000, {
+    onPhase: (phase: string) => { if (phase === "act" && R.coord.n === 5) answer(); },
+  });
+  const owner = () => R.calls.filter((c) => c.agent === "a1");
+  await until(R, () => owner().length >= 2);
+  assert.deepEqual(owner().map((c) => c.turn), [1, 6]);
+  assert.deepEqual(R.calls.filter((c) => c.agent === "a2").map((c) => c.turn), [1, 2, 3, 4, 5, 6]);
+  assert.match(owner()[1].obs, /think -> you thought for 5 turns; goal set: "gather reeds"/);
+  assert.match(owner()[1].obs, /you thought deeply 5 turns ago; possible again in 20 turns/);
+  assert.equal(R.thinkCalls.length, 1);
+  assert.ok(!R.thinkCalls[0].aborted());
+  const lines = R.lines.filter((l) => l.kind === "think");
+  assert.equal(lines.length, 1);
+  const [line] = lines;
+  assert.deepEqual([line.outcome, line.startRound, line.endRound, line.roundsOut, line.heldRounds, line.returnWaitMs], ["kept", 1, 6, 5, 0, 0]);
+  assert.equal(R.gate.counts().returnWaits, 0);
+  assert.equal(R.gate.running, 0);
+});
+
+test("THINK_BACKGROUND: an early reply waits for the configured minimum, excluding held rounds", async () => {
+  const R = rig(1, [[THINK]], [['{"goal":"find water"}']], { thinkBackground: true, thinkTurns: 2 }, 3000, {
+    holdWhen: () => R.coord.n === 2, holdMs: 10,
+  });
+  await until(R, () => R.calls.length >= 2);
+  assert.deepEqual(R.calls.map((c) => c.turn), [1, 4]);
+  assert.match(String(R.calls[0].messages[0].content), /stands still for at least 2 turns/);
+  assert.match(R.thinkCalls[0].user, /Thinking takes at least 2 turns/);
+  assert.doesNotMatch(R.thinkCalls[0].user, /less than one food pip|won't run out of food/);
+  assert.match(R.calls[1].obs, /think -> you thought for 2 turns; goal set: "find water"/);
+  const line = R.lines.find((l) => l.kind === "think")!;
+  assert.deepEqual([line.outcome, line.roundsOut, line.heldRounds, line.returnWaitMs], ["kept", 2, 1, 0]);
+});
+
+test("THINK_BACKGROUND: the deadline frees a hung thinker on a later decide phase with no world wait", async () => {
+  const R = rig(1, [[THINK]], [[{ hang: true, text: '{"goal":"discard this"}' }]], {
+    thinkBackground: true, thinkTurns: 1, thinkDeadlineMs: 1200,
+  });
+  await until(R, () => R.calls.length >= 2);
+  const line = R.lines.find((l) => l.kind === "think")!;
+  assert.ok(line.roundsOut > 1, "a deadline longer than one act window kept only the thinker busy");
+  assert.deepEqual([line.outcome, line.endRound, line.roundsOut, line.returnWaitMs], ["deadline", R.calls[1].turn, R.calls[1].turn - 1, 0]);
+  assert.match(R.calls[1].obs, /think -> your thoughts did not come together; nothing was kept/);
+  assert.ok(R.thinkCalls[0].aborted());
+  assert.equal(R.agents[0].goal, null);
+  assert.equal(R.gate.running, 0);
+});
+
+test("THINK_BACKGROUND: urgent news aborts an overdue request and restores play on the next turn", async () => {
+  const R = rig(1, [[THINK]], [[{ hang: true, text: "" }]], { thinkBackground: true }, 3000, {
+    onActEnd: (n: number) => {
+      if (n === 4) R.agents[0].noteSalient({ reason: "you are starving", urgent: true, t: Date.now() });
+    },
+  });
+  await until(R, () => R.calls.length >= 2);
+  assert.deepEqual(R.calls.map((c) => c.turn), [1, 5]);
+  assert.match(R.calls[1].obs, /think -> interrupted after 4 turns: you are starving/);
+  assert.equal(R.thinkCalls.length, 1);
+  assert.ok(R.thinkCalls[0].aborted());
+  const line = R.lines.find((l) => l.kind === "think")!;
+  assert.deepEqual([line.outcome, line.endRound, line.roundsOut, line.returnWaitMs], ["interrupted", 4, 4, 0]);
+  assert.equal(R.gate.running, 0);
 });
 
 test("past THINK_DEADLINE_S the call is dropped at the return round: nothing kept, the agent plays on", async () => {
@@ -731,7 +823,7 @@ test("THINK_TURNS and THINK_TOKENS are free settings: the text states the config
   assert.match(six, /6 turns is less time than one food pip/);
   assert.match(thinkSuffix(thinkPromptOptions({ ...thinkCfg, thinkTurns: 6 })!), /stands still for 6 turns/);
   assert.deepEqual(thinkTurnProblems({ ...thinkCfg, thinkTurns: 6, foodBonusS: 18 }), []);
-  assert.match(thinkTurnProblems({ ...thinkCfg, thinkTurns: 10, foodBonusS: 18 }).join(), /24 game s\) is not less than the fastest food drain per pip \(22 game s\)/);
+  assert.match(thinkTurnProblems({ ...thinkCfg, thinkTurns: 20, foodBonusS: 18 }).join(), /48 game s\) is not less than the fastest food drain per pip \(38 game s\)/);
   const R = rig(1, [[THINK, '{"action":{"type":"jump"}}']], [['{"thought":"ok"}']], { thinkTurns: 1, thinkTokens: 1200 });
   await until(R, () => R.calls.length >= 2);
   assert.equal(R.calls[1].turn, 2, "1 turn out: back at the next decide phase");
@@ -794,6 +886,9 @@ test("a resumed run must have been started with the same thinking, reply and dan
   const was = { llmOrdinaryThinking: "on", thinkTurns: 3, thinkHintText: "", controlAdapter: null };
   writeFileSync(path.join(dir, "r1-a-1", "settings.json"), JSON.stringify({ effective: { config: was } }));
   assert.deepEqual(resumedSettingsProblems(dir, was, false).problems, []);
+  assert.ok(RESUME_FIELDS.includes("thinkBackground"));
+  assert.deepEqual(resumedSettingsProblems(dir, { ...was, thinkBackground: false }, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...was, thinkBackground: true }, false).problems[0], /thinkBackground false; the settings now say true/);
   assert.ok(RESUME_FIELDS.includes("studentLifeRoute"));
   assert.deepEqual(resumedSettingsProblems(dir, { ...was, studentLifeRoute: false }, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...was, studentLifeRoute: true }, false).problems[0], /studentLifeRoute false/);
@@ -846,6 +941,10 @@ test("a resumed run must have been started with the same thinking, reply and dan
   writeFileSync(path.join(dir, "r1-a-1", "settings.json"), JSON.stringify({ effective: { config: brief } }));
   assert.deepEqual(resumedSettingsProblems(dir, brief, false).problems, []);
   assert.match(resumedSettingsProblems(dir, { ...brief, traceBriefMemory: false }, false).problems[0], /traceBriefMemory true; the settings now say false/);
+  const background = { ...was, thinkBackground: true };
+  writeFileSync(path.join(dir, "r1-a-1", "settings.json"), JSON.stringify({ effective: { config: background } }));
+  assert.deepEqual(resumedSettingsProblems(dir, background, false).problems, []);
+  assert.match(resumedSettingsProblems(dir, { ...background, thinkBackground: false }, false).problems[0], /thinkBackground true; the settings now say false/);
   const directYears = { ...was, memoryYearThinking: false };
   writeFileSync(path.join(dir, "r1-a-1", "settings.json"), JSON.stringify({ effective: { config: directYears } }));
   assert.deepEqual(resumedSettingsProblems(dir, directYears, false).problems, []);

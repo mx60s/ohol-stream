@@ -1,3 +1,4 @@
+import { evidence as eventExcerpts, excerptSystem } from "./evidence.ts";
 // Yearly notes by a separate note-taker (replaces the per-turn notebook).
 // Every N of the agent's turns (a game year under the turn clock: N * the turn
 // length of the game-paced clock; otherwise N decisions) a background call to
@@ -29,6 +30,7 @@
 // In trace mode with LIFE_STAGES, the agent resets this record at age three.
 // Its first retained block then starts at three. Blocks are saved with year lines.
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ChatMessage, LlmResult } from "./llm.ts";
@@ -52,20 +54,27 @@ export const MEMORY_LINE_CHARS = 160;
 export const YEAR_LINE_CHARS = 240;
 /** input budget for the transcript plus the previous notes (~3,000 tokens at ~4 chars per token) */
 export const SUMMARY_INPUT_CHARS = 12_000;
-export const SUMMARY_TIMEOUT_MS = 30_000;
+export const SUMMARY_TIMEOUT_MS = 95_000;
 /** visible reply room for the notes: 10 lines of 160 chars (13 with remember items) and 5 headings at ~3 chars per token */
 export const SUMMARY_REPLY_TOKENS = 800;
 
+const EVIDENCE_RULES =
+  'Keep who did what and whether it worked, failed or remained unfinished. Only report success when the record shows it. Attribute speech and preserve uncertainty. Keep offers, promises and attempts distinct from completed actions. Omit details you cannot fit. No guesses, advice or instructions. Reply with the line only.';
+
 export const YEAR_LINE_SYSTEM =
-  `You write one line of a player's life record in a survival game. From the transcript of one year of their life, write ONE line in second person ("you"), at most ${YEAR_LINE_CHARS} characters: what they did and made, where, who they were with, and notable events (births, deaths, injuries). You may say at a high level what they were trying to do ("goal:" lines: "you tried to...", "you wanted to...") and whether it worked, failed or was left unfinished. Otherwise only what the transcript shows happened: no advice, guesses, how-to or plans for later. Say what people said as said, not as fact. Reply with the line only.`;
+  `You write one line of a player's life record in a survival game. Use only this year's transcript. Write in second person ("you") in one or two complete sentences, about 150 characters total (limit ${YEAR_LINE_CHARS}). Prioritize lasting outcomes, births, deaths and injuries. Keep relevant names and places. Treat claims and goals as such. ${EVIDENCE_RULES}`;
 /** Visible reply room for a 240-character year line. This is the total output limit when year-line thinking is off. */
 export const YEAR_LINE_REPLY_TOKENS = 200;
 /** a block's length (several years in one line) */
 export const YEAR_BLOCK_CHARS = 400;
+export const PERIOD_SYSTEM = excerptSystem;
+export const periodSystem = (tries = 0) => PERIOD_SYSTEM + retryGuidance(tries);
+const OLDER_BLOCK_CHARS = 240;
+const OLDER_BLOCK_PREFIX = "Older years, from the original annual records. Write one or two complete sentences, about 150 characters total. Focus on lasting events and outcomes.\n\n";
 /** the age a person becomes a child: blocks are counted from here, and no block is shown before */
 export const BLOCK_START_AGE = 3;
 export const yearBlockSystem = (chars = YEAR_BLOCK_CHARS) =>
-  `You shorten a player's life record in a survival game. Below is one line for each of several years of their life, oldest first. Write ONE line in second person ("you"), at most ${chars} characters, that covers these years together: what they did and made, where, who they were with, notable events (births, deaths, injuries), and what they were trying to do and whether it worked. Keep names and places. Only what the lines say: no advice, guesses or plans for later. Reply with the line only.`;
+  `You shorten a player's life record in a survival game. Use only the annual records below, oldest first. Write one line in second person ("you") using short complete sentences, about ${chars === YEAR_BLOCK_CHARS ? 250 : 150} characters total (limit ${chars}). Focus on lasting events, outcomes, names and places. Preserve reported claims and goals as such. ${EVIDENCE_RULES}`;
 /** attempts at one year's line before that year is dropped */
 export const YEAR_LINE_TRIES = 3;
 /** year lines kept per life (only the last MEMORY_YEAR_LINES are shown) */
@@ -188,6 +197,11 @@ export function yearLineInput(from: number, to: number, entries: string[], maxCh
   return transcriptText(`The player's age during this year: ${ages}.\n\n`, "this year", entries, maxChars);
 }
 
+/** Direct memory writer. A five-year period gets three annual transcript budgets. */
+export function periodInput(from: number, to: number, entries: string[]): string {
+  return transcriptText(`The player's ages during this period: ${from} to ${to}.\n\n`, "this period", entries, SUMMARY_INPUT_CHARS * 3);
+}
+
 /** several years of this life in one line: ages (whole years) at its start and end, its line, and how many year lines are in it */
 export interface YearBlock {
   from: number;
@@ -217,18 +231,56 @@ export function isJsonReply(text: string): boolean {
   return text.replace(/<think>[\s\S]*?<\/think>/gi, "").trimStart().startsWith("{");
 }
 
-/** The writer's reply as one line: the first line with words, bullets, quotes and an echoed "Age 30-31:" label stripped, at most YEAR_LINE_CHARS; "" if none. */
-export function trimYearLine(text: string, maxChars = YEAR_LINE_CHARS): string {
+/** Normalize before measuring. cleanText's ellipsis would become a permanent part of the life record. */
+function yearReply(text: string): string {
   for (const raw of text.replace(/<think>[\s\S]*?<\/think>/gi, "").split(/\r?\n/)) {
     if (/^\s*```/.test(raw)) continue;
     let l = raw.replace(/^\s*(?:[-*•·–—]+|\d+[.)]|#+)\s*/, "").replace(/^\*\*(.*)\*\*$/, "$1").trim();
     l = l.replace(/^(?:\*\*)?(?:age|ages|year)\s*\d+(?:\s*(?:-|–|to)\s*\d+)?(?:\*\*)?\s*[:.\-–—]\s*/i, "");
     l = l.replace(/^"(.*)"$/, "$1").replace(/^“(.*)”$/, "$1");
-    const line = cleanText(l, maxChars);
+    const line = cleanText(l, l.length);
     if (line && /\p{L}/u.test(line)) return line;
   }
   return "";
 }
+
+const CUT_END = /(?:…|\.{3,})["'”’)]*$/;
+
+/** An invalid line needs a new draft from its source, never a mid-word slice. */
+export function trimYearLine(text: string, maxChars = YEAR_LINE_CHARS): string {
+  const line = yearReply(text);
+  return line.length > maxChars || CUT_END.test(line) ? "" : line;
+}
+
+/** Rescue only statements that finished before a historical cut or a failed final rewrite. */
+function completePrefix(line: string, limit: number): string {
+  const before = line.slice(0, limit + 1);
+  const ends = [...before.matchAll(/(?:[^.\s]\.|[!?])["”’)]*(?=\s)/gu)];
+  const last = ends.at(-1);
+  if (last) return before.slice(0, last.index + last[0].length);
+  // Some old single-sentence records join two independent statements with a semicolon.
+  const clause = before.lastIndexOf("; ");
+  return clause > 0 ? before.slice(0, clause).trimEnd() + "." : "";
+}
+
+function storedLine(text: string, limit: number): string {
+  if (text.length <= limit && !CUT_END.test(text)) return text;
+  return completePrefix(text, limit);
+}
+
+/** All retries use the original evidence. The rejected prose never enters another request. */
+function checkedLine(text: string, limit: number, finalAttempt: boolean): string {
+  const clean = trimYearLine(text, limit);
+  if (clean) return clean;
+  const line = yearReply(text);
+  if (!line) throw new Error("empty memory");
+  // A failed older overview already has a lossless fallback: the original blocks.
+  const prefix = finalAttempt && completePrefix(line, limit);
+  if (prefix && /\p{L}/u.test(prefix) && !CUT_END.test(prefix)) return prefix;
+  throw new Error(line.length > limit ? `memory exceeded ${limit} characters (${line.length})` : "incomplete memory");
+}
+
+const retryGuidance = (tries: number) => tries ? " Write just one short complete sentence about the best-supported outcome. Use at most 20 words." : "";
 
 /** what is saved per agent for year lines (one file, the current life) */
 export interface YearLinesFile {
@@ -236,6 +288,15 @@ export interface YearLinesFile {
   years: YearLine[];
   /** MEMORY_YEAR_BLOCKS=1: the blocks made from them so far, oldest first */
   blocks?: YearBlock[];
+  /** Optional opening-only summaries keyed by the digest of the original annual input. */
+  older?: Record<string, OlderSummary>;
+  /** Private, same-life retry queue. Never part of the displayed memory. */
+  pendingPeriods?: YearBatch[];
+}
+
+interface OlderSummary {
+  text?: string;
+  tries: number;
 }
 
 /** where an agent's year lines are saved: LOG_DIR/research/year-lines/<run>/<agent>.json */
@@ -254,12 +315,16 @@ function rememberKey(text: string): string {
 }
 
 export interface YearMemoryOptions {
+  /** Store one direct record per five years. Do not recursively summarize these records. */
+  directPeriods?: boolean;
   /** "notes" (MEMORY_SUMMARY=1): rewrite the headed notes; "years" (MEMORY_SUMMARY=years): one line per completed year */
   mode?: "notes" | "years";
   /** years mode: where this life's lines are saved (yearLinesPath); null/absent = not saved */
   yearsFile?: string | null;
   /** years mode, MEMORY_YEAR_BLOCKS=1: years per block (MEMORY_BLOCK_YEARS, 2-10); 0/absent = no blocks */
   blockYears?: number;
+  /** Keep this many recent blocks unabridged and pair earlier ones in the opening. Zero or absent disables this. */
+  olderBlocks?: number;
   /** summarize every this many turns (MEMORY_SUMMARY_TURNS) */
   everyTurns: number;
   /** turn clock: count turns as time on the game-paced clock (cycleMs per turn) instead of decisions */
@@ -288,6 +353,23 @@ interface YearBatch {
   to: number;
   entries: string[];
   tries: number;
+  retryAt?: number;
+}
+
+// A life ends at 60. A slow writer can retain all of its five-year periods
+// without exposing a transcript to another player or recursively summarizing it.
+const MAX_PERIODS = 24;
+const MAX_BACKOFF = 15 * 60_000;
+function pendingPeriod(batch: YearBatch, after: number): YearBatch | null {
+  if (!batch || !Number.isInteger(batch.from) || !Number.isInteger(batch.to) ||
+      batch.from < Math.max(BLOCK_START_AGE, after) || batch.to < batch.from || batch.to > 60 ||
+      !Number.isInteger(batch.tries) || batch.tries < 0 || batch.tries >= YEAR_LINE_TRIES ||
+      !Array.isArray(batch.entries) || !batch.entries.length || batch.entries.length > 5 * LOG_MAX ||
+      batch.entries.some(l => typeof l !== "string" || !/^(?:you|game|saw|claim|goal): [^\r\n]+$/.test(l) ||
+        l.length > ENTRY_CHARS || cleanText(l, ENTRY_CHARS) !== l)) return null;
+  const { from, to, entries, tries } = batch;
+  const retryAt = Number.isFinite(batch.retryAt) ? Math.min(batch.retryAt!, Date.now() + MAX_BACKOFF) : 0;
+  return { from, to, entries, tries, retryAt };
 }
 
 export class YearMemory {
@@ -319,6 +401,7 @@ export class YearMemory {
   blocks: YearBlock[] = [];
   /** blocks whose line is to be written again (a year line landed in them), with the tries so far */
   private blockQueue: { block: YearBlock; tries: number }[] = [];
+  private older = new Map<string, OlderSummary>();
 
   constructor(private o: YearMemoryOptions) {}
 
@@ -334,7 +417,7 @@ export class YearMemory {
     const l = cleanText(line, ENTRY_CHARS);
     if (!l) return;
     this.entries.push(l);
-    if (this.entries.length > LOG_MAX) this.entries.shift();
+    if (this.entries.length > LOG_MAX * (this.o.directPeriods ? 5 : 1)) this.entries.shift();
   }
 
   /** an action of the agent and its result */
@@ -393,12 +476,18 @@ export class YearMemory {
    * summary or its queued retries put the repeated task back into memory. */
   setAsideLoop(items: string[]): void {
     this.cancelPending();
+    // A merged line can connect the loop objects even when no individual year does.
+    // Drop the cache, and don't ask for the same offending summary again after a restart.
+    const matches = loopMemoryMatch(items);
+    for (const [source, row] of this.older) {
+      if (row.text && matches(row.text)) this.older.set(source, { tries: YEAR_LINE_TRIES });
+      else if (row.text) this.older.delete(source);
+    }
     this.entries = [];
     this.queue = [];
     this.decisions = 0;
     this.lastAt = null;
     this.yearFrom = null;
-    const matches = loopMemoryMatch(items);
     this.asked = this.asked.filter(r => !matches(r.text));
     this.memory = this.memory.filter(line => !matches(line))
       .filter((line, i, all) => !headingOf(line) || (i + 1 < all.length && !headingOf(all[i + 1])));
@@ -434,6 +523,7 @@ export class YearMemory {
     this.queue = [];
     this.blocks = [];
     this.blockQueue = [];
+    this.older.clear();
     if (playerId !== undefined) {
       this.playerId = playerId;
       this.saveYears();
@@ -442,19 +532,51 @@ export class YearMemory {
 
   /** years mode, the same life after a restart: the year lines saved for it (false if none were saved for this player) */
   restoreYears(playerId: number): boolean {
+    if (this.o.olderBlocks || this.o.directPeriods) this.cancelPending();
+    if (this.o.directPeriods) this.queue = [];
     this.playerId = playerId;
     this.years = [];
     this.blocks = [];
     this.blockQueue = [];
+    this.older.clear();
     if (!this.o.yearsFile) return false;
     try {
       const d = JSON.parse(readFileSync(this.o.yearsFile, "utf8")) as YearLinesFile;
       if (d?.playerId !== playerId || !Array.isArray(d.years)) return false;
-      for (const y of d.years) if (typeof y?.text === "string" && y.text && Number.isFinite(y.from) && Number.isFinite(y.to)) this.years.push({ from: y.from, to: y.to, text: y.text });
+      for (const y of d.years) {
+        if (typeof y?.text !== "string" || !Number.isFinite(y.from) || !Number.isFinite(y.to)) continue;
+        const text = storedLine(y.text, this.o.directPeriods ? YEAR_BLOCK_CHARS : YEAR_LINE_CHARS);
+        if (text) this.years.push({ from: y.from, to: y.to, text });
+      }
       this.years = this.years.slice(-YEAR_LINES_KEPT);
+      if (this.o.directPeriods && Array.isArray(d.pendingPeriods)) {
+        let after = this.years.at(-1)?.to ?? BLOCK_START_AGE;
+        for (const saved of d.pendingPeriods.slice(0, MAX_PERIODS)) {
+          const batch = pendingPeriod(saved, after);
+          if (!batch) continue;
+          this.queue.push(batch);
+          after = batch.to;
+        }
+      }
       if (this.blockLen) {
-        for (const b of Array.isArray(d.blocks) ? d.blocks : []) if (typeof b?.text === "string" && b.text && Number.isFinite(b.from) && Number.isFinite(b.to)) this.blocks.push({ from: b.from, to: b.to, text: b.text, years: Number.isFinite(b.years) ? b.years : 1 });
+        for (const b of Array.isArray(d.blocks) ? d.blocks : []) {
+          if (typeof b?.text !== "string" || !b.text || !Number.isFinite(b.from) || !Number.isFinite(b.to)) continue;
+          const block = { from: b.from, to: b.to, text: storedLine(b.text, YEAR_BLOCK_CHARS), years: Number.isFinite(b.years) ? b.years : 1 };
+          if (!block.text) {
+            // If no statement survived, show the latest retained year until resumeBlocks rebuilds it.
+            const last = this.blockMembers(block).at(-1);
+            if (!last) continue;
+            Object.assign(block, { text: last.text, to: last.to, years: 1 });
+          }
+          this.blocks.push(block);
+        }
         this.resumeBlocks();
+        for (const { source } of this.olderPairs()) {
+          const row = d.older?.[source];
+          if (!row || !Number.isInteger(row.tries) || row.tries < 0 || row.tries > YEAR_LINE_TRIES) continue;
+          if (row.text !== undefined && (typeof row.text !== "string" || !row.text || row.text.length > OLDER_BLOCK_CHARS || CUT_END.test(row.text))) continue;
+          this.older.set(source, row);
+        }
       }
       return true;
     } catch {
@@ -465,6 +587,10 @@ export class YearMemory {
   private resumeBlocks() {
     this.blockQueue = [];
     if (!this.blockLen) return;
+    if (this.o.directPeriods) {
+      this.blocks = this.years.map(y => ({ ...y, years: 1 }));
+      return;
+    }
     // Year lines saved without blocks (the setting came on in this life): group them now.
     if (!this.blocks.length) for (const y of this.years) this.foldYear(y, false);
     // A block behind its year lines is written again.
@@ -477,7 +603,13 @@ export class YearMemory {
     try {
       mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ playerId: this.playerId, years: this.years, ...(this.blockLen ? { blocks: this.blocks } : {}) } satisfies YearLinesFile) + "\n");
+      const data: YearLinesFile = { playerId: this.playerId, years: this.years };
+      if (this.blockLen) data.blocks = this.blocks;
+      if (this.older.size) data.older = Object.fromEntries(this.older);
+      if (this.o.directPeriods && this.queue.length) {
+        data.pendingPeriods = this.queue.filter(b => b.from >= BLOCK_START_AGE);
+      }
+      writeFileSync(tmp, JSON.stringify(data) + "\n");
       renameSync(tmp, file);
     } catch (e) {
       console.error("year lines save failed", e);
@@ -494,7 +626,8 @@ export class YearMemory {
     this.decisions++;
     this.turns++;
     if (this.lastAt == null) this.lastAt = now;
-    const due = this.o.lockstep ? now - this.lastAt >= this.o.everyTurns * this.o.cycleMs : this.decisions >= this.o.everyTurns;
+    const interval = this.o.everyTurns * (this.o.directPeriods ? 5 : 1);
+    const due = this.o.lockstep ? now - this.lastAt >= interval * this.o.cycleMs : this.decisions >= interval;
     if (this.mode === "years") return this.tickYears(now, due, age);
     if (!due || this.inFlight || (!this.entries.length && !this.asked.length)) return null;
     this.decisions = 0;
@@ -512,16 +645,26 @@ export class YearMemory {
       const entries = this.entries.splice(0);
       // a year with nothing in its transcript gets no line
       if (entries.length) {
-        this.queue.push({ from, to, entries, tries: 0 });
-        if (this.queue.length > YEAR_QUEUE_MAX) this.queue.shift();
+        // Keep only the evidence that would have been submitted. Store it
+        // before dispatch so a reconnect during an outage cannot lose it.
+        const evidence = this.o.directPeriods
+          ? periodInput(from, to, eventExcerpts(entries)).split("\n").slice(3).map(l => l.slice(2))
+          : entries;
+        this.queue.push({ from, to, entries: evidence, tries: 0 });
+        if (this.queue.length > (this.o.directPeriods ? MAX_PERIODS : YEAR_QUEUE_MAX)) this.queue.shift();
+        if (this.o.directPeriods) this.saveYears();
       }
       this.decisions = 0;
       this.lastAt = now;
       this.yearFrom = whole ?? to;
     }
     if (this.inFlight) return null;
-    if (this.queue.length) return this.startYear(this.queue[0]);
-    return this.blockQueue.length ? this.startBlock(this.blockQueue[0]) : null;
+    if (this.queue.length) {
+      if ((this.queue[0].retryAt ?? 0) > Date.now()) return null;
+      return this.startYear(this.queue[0]);
+    }
+    if (this.blockQueue.length) return this.startBlock(this.blockQueue[0]);
+    return this.o.olderBlocks ? this.startOlderBlock() : null;
   }
 
   /** years per block (0 = no blocks) */
@@ -532,8 +675,57 @@ export class YearMemory {
 
   /** the year lines a block is made of */
   private blockMembers(b: YearBlock): YearLine[] {
+    if (this.o.directPeriods) return this.years.filter(y => y.from === b.from && y.to === b.to);
     const end = blockEnd(b, this.blockLen);
     return this.years.filter((y) => y.from >= b.from && y.from < end);
+  }
+
+  /** Pair from the beginning of the life so advancing the window never shifts an existing pair. */
+  private *olderPairs(blocks = blocksShown(this.blocks, this.blocks.length)) {
+    if (this.o.directPeriods) return;
+    const recent = Math.floor(this.o.olderBlocks ?? 0);
+    if (!(recent > 0) || !this.blockLen) return;
+    for (let i = 0; i + 1 < blocks.length - recent; i += 2) {
+      const a = blocks[i], b = blocks[i + 1];
+      if (a.from < BLOCK_START_AGE || a.to !== b.from) continue;
+      // Never bridge a missing or forgotten year or feed another summary back to the writer.
+      const members = [...this.blockMembers(a), ...this.blockMembers(b)];
+      if (members.length !== a.years + b.years || members[0]?.from !== a.from || members.at(-1)?.to !== b.to ||
+          members.some((y, index) => index > 0 && members[index - 1].to !== y.from)) continue;
+      const input = OLDER_BLOCK_PREFIX + yearBlockInput(members);
+      const source = createHash("sha256").update(input).digest("hex");
+      yield { i, input, source, from: a.from, to: b.to, years: members.length };
+    }
+  }
+
+  /** Opening only. Full recall and reflection continue to read the original blocks. */
+  openingBlocks(): YearBlock[] {
+    const blocks = blocksShown(this.blocks, this.blocks.length);
+    const result = blocks.slice();
+    let replaced = 0;
+    for (const { i, source, from, to, years } of this.olderPairs(blocks)) {
+      const text = this.older.get(source)?.text;
+      if (text) {
+        result.splice(i - replaced, 2, { from, to, text, years });
+        replaced++;
+      }
+    }
+    return result;
+  }
+
+  private startOlderBlock(): Promise<void> | null {
+    for (const { input, source, from, to } of this.olderPairs()) {
+      const previous = this.older.get(source);
+      if (previous?.text || (previous?.tries ?? 0) >= YEAR_LINE_TRIES) continue;
+      return this.writeBlock(input, OLDER_BLOCK_CHARS, line => {
+        this.older.set(source, { text: line, tries: 0 });
+        return { from, to };
+      }, () => {
+        this.older.set(source, { tries: (previous?.tries ?? 0) + 1 });
+        this.saveYears();
+      });
+    }
+    return null;
   }
 
   /**
@@ -543,6 +735,10 @@ export class YearMemory {
   private foldYear(y: YearLine, queue = true) {
     const len = this.blockLen;
     if (!len) return;
+    if (this.o.directPeriods) {
+      this.blocks.push({ ...y, years: 1 });
+      return;
+    }
     const cur = this.blocks.at(-1);
     if (!cur || y.from >= blockEnd(cur, len)) {
       this.blocks.push({ from: y.from, to: y.to, text: y.text, years: 1 });
@@ -566,28 +762,34 @@ export class YearMemory {
       if (members.length) Object.assign(job.block, { from: members[0].from, to: members[0].to, text: members[0].text, years: 1 });
       return Promise.resolve();
     }
-    const input = yearBlockInput(members);
+    return this.writeBlock(yearBlockInput(members), YEAR_BLOCK_CHARS, line => {
+      Object.assign(job.block, { from: members[0].from, to: Math.max(...members.map((m) => m.to)), text: line, years: members.length });
+      done();
+      return job.block;
+    }, () => {
+      // After three failed attempts the block keeps its old line until its next year lands.
+      if (++job.tries >= YEAR_LINE_TRIES) done();
+    }, job.tries);
+  }
+
+  private writeBlock(input: string, chars: number, store: (line: string) => { from: number; to: number }, failed: () => void, tries = 0): Promise<void> {
     return this.run([
-      { role: "system", content: yearBlockSystem() },
+      { role: "system", content: yearBlockSystem(chars) + retryGuidance(tries) },
       { role: "user", content: input },
     ], input, (text) => {
       if (isJsonReply(text)) throw new Error('year block rejected: the reply begins with "{"');
-      const line = trimYearLine(text, YEAR_BLOCK_CHARS);
-      if (!line) throw new Error("empty year block");
-      Object.assign(job.block, { from: members[0].from, to: Math.max(...members.map((m) => m.to)), text: line, years: members.length });
-      done();
+      const line = checkedLine(text, chars, tries + 1 >= YEAR_LINE_TRIES);
+      const range = store(line);
       this.saveYears();
-      return [`${yearLabel(job.block)}: ${line}`];
-    }, () => {
-      // tried again on the next decisions; after YEAR_LINE_TRIES the block keeps its old line until its next year lands
-      if (++job.tries >= YEAR_LINE_TRIES) done();
-    }, true);
+      return [`${yearLabel(range)}: ${line}`];
+    }, failed, true);
   }
 
   private startYear(batch: YearBatch): Promise<void> {
-    const input = yearLineInput(batch.from, batch.to, batch.entries);
+    const direct = this.o.directPeriods;
+    const input = (direct ? periodInput : yearLineInput)(batch.from, batch.to, batch.entries);
     return this.run([
-      { role: "system", content: YEAR_LINE_SYSTEM },
+      { role: "system", content: direct ? periodSystem(batch.tries) : YEAR_LINE_SYSTEM + retryGuidance(batch.tries) },
       { role: "user", content: input },
     ], input, (text) => {
       // JSON where one line of text was asked (e.g. an adapter that writes "{" right after its thought): rejected like a
@@ -596,17 +798,24 @@ export class YearMemory {
         this.jsonRejects++;
         throw new Error('year line rejected: the reply begins with "{"');
       }
-      const line = trimYearLine(text);
-      if (!line) throw new Error("empty year line");
+      const line = checkedLine(text, direct ? YEAR_BLOCK_CHARS : YEAR_LINE_CHARS, batch.tries + 1 >= YEAR_LINE_TRIES);
       this.years.push({ from: batch.from, to: batch.to, text: line });
       if (this.years.length > YEAR_LINES_KEPT) this.years.shift();
       this.queue = this.queue.filter((b) => b !== batch);
       this.foldYear(this.years.at(-1)!);
       this.saveYears();
       return [`${yearLabel(batch)}: ${line}`];
-    }, () => {
-      // retried on the next decisions; after YEAR_LINE_TRIES that year gets no line (never merged into the next)
-      if (++batch.tries >= YEAR_LINE_TRIES) this.queue = this.queue.filter((b) => b !== batch);
+    }, (error, result) => {
+      // A busy writer did not supply a candidate. Don't consume one of the
+      // three attempts reserved for checking prose, or block ordinary actions.
+      const { status, retryAfterMs } = (error ?? {}) as { status?: number; retryAfterMs?: number };
+      if (direct && !result && status !== 422) {
+        const wait = Number.isFinite(retryAfterMs) ? retryAfterMs! : 30_000;
+        batch.retryAt = Date.now() + Math.max(5_000, Math.min(MAX_BACKOFF, wait));
+      } else if (++batch.tries >= YEAR_LINE_TRIES) {
+        this.queue = this.queue.filter(b => b !== batch);
+      }
+      if (direct) this.saveYears();
     });
   }
 
@@ -635,7 +844,7 @@ export class YearMemory {
    * One background call: `accept` turns the reply into what is stored (throws if unusable),
    * `failed` restores state after an error. A reply from an earlier life is dropped.
    */
-  private run(messages: ChatMessage[], input: string, accept: (text: string) => string[], failed: () => void, block = false): Promise<void> {
+  private run(messages: ChatMessage[], input: string, accept: (text: string) => string[], failed: (error: unknown, result?: LlmResult) => void, block = false): Promise<void> {
     const tag = block ? { block: true } : {};
     const gen = this.gen;
     const writer = this.writer = new AbortController();
@@ -665,9 +874,10 @@ export class YearMemory {
         }
       } catch (e) {
         if (gen !== this.gen) return;
-        failed();
+        failed(e, result);
         try {
-          this.o.onDone?.({ ok: false, input, error: String((e as Error)?.message ?? e), ...(this.o.visibleReply && result ? {result}:{}), ...tag });
+          const message = this.o.directPeriods && !result ? "period writer unavailable" : String((e as Error)?.message ?? e);
+          this.o.onDone?.({ ok: false, input, error: message, ...(this.o.visibleReply && result ? {result}:{}), ...tag });
         } catch {
           // ignore
         }

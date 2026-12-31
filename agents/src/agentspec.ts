@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SPEECH_BY_AGE } from "./game/speech.ts";
 import { config, FULL_SPEECH, MAX_KINDS, MAX_PEOPLE, OBS_LEGACY, PEOPLE_RADIUS, VIEW_RADIUS, type Config } from "./config.ts";
-import { actionList, decisionQuestion, systemPromptFor, thinkPromptOptions } from "./agent/prompt.ts";
+import { actionList, decisionQuestion, systemPromptFor, thinkDuration, thinkPromptOptions } from "./agent/prompt.ts";
 import { parseExclusiveReply, checkExclusiveAction, parseReply, parseForget, parseRemember, checkActions, validActionTypes, type Action } from "./agent/reply.ts";
 import { turnClock, turnsFor } from "./agent/turns.ts";
 import { MAX_ACT_DIST, sayLimit } from "./game/body.ts";
@@ -181,6 +181,7 @@ export function specSettings(cfg: Config, env: NodeJS.ProcessEnv = process.env):
     reasoningMaxTokens: cfg.llmReasoningMaxTokens,
     ordinaryThinking: cfg.llmOrdinaryThinking === "off" ? "off" : "on",
     thinkTurns: cfg.thinkTurn && clock.lockstep ? cfg.thinkTurns : null,
+    thinkBackground: !!(cfg.thinkTurn && clock.lockstep && cfg.thinkBackground),
     thinkTokens: cfg.thinkTurn && clock.lockstep ? cfg.thinkTokens : null,
     decisionMaxTokens: cfg.llmDecisionMaxTokens,
     maxTokens: cfg.llmMaxTokens,
@@ -249,7 +250,13 @@ export function interventions(cfg: Config, s: AgentSpecSettings): AgentSpecInter
     cfg.llmOrdinaryThinking === "off"
       ? { id: "reasoning-cap", name: "Ordinary turns without reasoning", category: "beyond-human", on: true, detail: `each ordinary turn answers directly (no reasoning, up to ${cfg.llmReplyMaxTokens} tokens)` }
       : { id: "reasoning-cap", name: "Mild reasoning cap", category: "beyond-human", on: cfg.llmReasoningCap, detail: `about ${cfg.llmReasoningMaxTokens} reasoning tokens within ${cfg.llmDecisionMaxTokens} in total` },
-    ...(s.thinkTurns ? [{ id: "think-turn", name: "Thinking turns", category: "beyond-human" as const, on: true, detail: `an agent may spend a turn thinking at length: it stands still for ${cfg.thinkTurns} turns with up to about ${cfg.thinkTokens} reasoning tokens; anything urgent ends it${cfg.exclusiveActions ? (cfg.thinkRememberMax > 0 ? ". It may return a conclusion, set a goal or save a memory, in any combination." : ". It must set or reaffirm a goal and may include a short conclusion. Saving a memory takes a separate turn.") : ""}` }] : []),
+    ...(s.thinkTurns ? [{
+      id: "think-turn", name: "Thinking turns", category: "beyond-human" as const, on: true,
+      detail: (s.thinkBackground
+        ? `The agent stands still ${s.thinkTurns === 1 ? "until the first decision after the reply arrives" : "for " + thinkDuration(s.thinkTurns, true)} and has up to about ${cfg.thinkTokens} reasoning tokens. Urgent events can interrupt it. Other agents keep playing`
+        : `an agent may spend a turn thinking at length: it stands still for ${cfg.thinkTurns} turns with up to about ${cfg.thinkTokens} reasoning tokens; anything urgent ends it`)
+        + (cfg.exclusiveActions ? (cfg.thinkRememberMax > 0 ? ". It may return a conclusion, set a goal or save a memory, in any combination." : ". It must set or reaffirm a goal and may include a short conclusion. Saving a memory takes a separate turn.") : s.thinkBackground ? "." : ""),
+    }] : []),
     { id: "kept-memory", name: "Agent-kept memory", category: "beyond-human", on: true, detail: `up to ${keptMaxOf(cfg)} entries the agent chooses, verbatim: each "remember" (max ${L.rememberChars} chars) is listed every turn under THINGS YOU CHOSE TO REMEMBER, numbered, oldest first, with its age in turns; "forget" lets one go by number or text; a new entry on a full list drops the oldest and the agent is told; no rewriting, filtering or summarising. Saved per life across restarts` },
     { id: "memory-summary", name: "Yearly notes", category: "beyond-human", on: cfg.memorySummary, detail: `off by default (MEMORY_SUMMARY=1 turns it on): every ${cfg.memorySummaryTurns} turns a separate note-taker call (the agents' own model) rewrites this life's notes in the background from a transcript of the year (actions and results, what was seen nearby, notices, what people said as claims; not the agent's thoughts): at most ${L.memoryLines} lines of facts under headings, no plans, shown every turn; things the agent asked to remember are included, with up to ${REMEMBER_EXTRA_LINES} more lines; notes cut off by the length limit are discarded` },
     { id: "year-lines", name: "Year lines", category: "beyond-human", on: !!cfg.memoryYears && !cfg.memorySummary, detail: `off by default (MEMORY_SUMMARY=years turns it on): every ${cfg.memorySummaryTurns} turns (a game year) a separate call to the agents' own model writes one line (max ${YEAR_LINE_CHARS} chars, second person) of facts from that year's transcript alone (actions and results, what was seen nearby, notices, what people said as claims; not the agent's thoughts, not earlier lines): what you did and made, where, with whom, births, deaths, injuries; no advice or plans. YOUR PAST YEARS shows the last ${cfg.memoryYearLines ?? 2} (MEMORY_YEAR_LINES) of this life; saved per life across restarts` },

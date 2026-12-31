@@ -20,13 +20,12 @@ diff --git a/server/server.cpp b/server/server.cpp
  
      char *cursedName = noCurses ? NULL : isCurseNamingSay( inToSay );
  
-@@ -21536,6 +21537,141 @@
+@@ -21536,6 +21537,127 @@
      }
  
  
-+// Full speech keeps ordinary numbers. Remove map locations before the
-+// length limit so that a coordinate at the boundary cannot leak in part.
-+// These are text spans, not numbers to parse into machine integers.
++// A location is ordinary speech even after a naming or order prefix.
++// Recognize it using the same text rules as the full-speech client.
 +static const char *mtsSkipSpace( const char *p ) {
 +    while( *p == ' ' ) {
 +        p++;
@@ -49,22 +48,21 @@ diff --git a/server/server.cpp b/server/server.cpp
 +
 +
 +static const char *mtsCoordinateEnd( const char *p ) {
-+    char close = *p == '(' ? ')' : *p == '[' ? ']' : *p == '{' ? '}' : 0;
++    char close = *p == '(';
 +    if( close ) {
 +        p = mtsSkipSpace( p + 1 );
 +        }
 +    char axis = *p == 'X' || *p == 'Y' ? *p : 0;
-+    char explicitAxis = false;
 +    if( axis ) {
 +        p = mtsSkipSpace( p + 1 );
-+        explicitAxis = *p == '=' || *p == ':';
-+        if( explicitAxis ) {
++        if( *p == '=' || *p == ':' ) {
 +            p = mtsSkipSpace( p + 1 );
 +            }
 +        }
 +    const char *end = mtsNumberEnd( p );
-+    if( ! end ) {
-+        return NULL;
++    // A single axis such as X 24 is enough, including normalized X=24.
++    if( ! end || axis ) {
++        return end;
 +        }
 +
 +    const char *q = mtsSkipSpace( end );
@@ -73,29 +71,19 @@ diff --git a/server/server.cpp b/server/server.cpp
 +    if( comma ) {
 +        q = mtsSkipSpace( q + 1 );
 +        }
-+    if( axis ) {
-+        if( *q != ( axis == 'X' ? 'Y' : 'X' ) ) {
-+            // Also mask a single explicit axis, e.g. X=-510.
-+            return explicitAxis ? end : NULL;
-+            }
-+        q = mtsSkipSpace( q + 1 );
-+        if( *q == '=' || *q == ':' ) {
-+            q = mtsSkipSpace( q + 1 );
-+            }
-+        }
-+    else if( q == end ) {
++    if( q == end ) {
 +        return NULL;
 +        }
 +    const char *next = mtsNumberEnd( q );
 +    if( ! next ) {
-+        return explicitAxis ? end : NULL;
++        return NULL;
 +        }
-+    if( close && *mtsSkipSpace( next ) == close ) {
++    if( close && *mtsSkipSpace( next ) == ')' ) {
 +        return mtsSkipSpace( next ) + 1;
 +        }
 +    // Bare "2, 3 more needed" is ambiguous. Favor ordinary counts unless
 +    // there is a sign, no space after the comma, or two large map values.
-+    if( axis || *p == '-' || *p == '+' || *q == '-' || *q == '+' ||
++    if( *p == '-' || *p == '+' || *q == '-' || *q == '+' ||
 +        tight || ( comma && end - p >= 3 && next - q >= 3 ) ) {
 +        return next;
 +        }
@@ -103,51 +91,49 @@ diff --git a/server/server.cpp b/server/server.cpp
 +    }
 +
 +
-+static char mtsMaskCoordinates( char *text ) {
-+    // Normalize the UTF-8 minus sign and non-ASCII bytes before indexing
-+    // the normal ASCII character table. Neither pass increases the length.
++static void mtsNormalizeSpeech( char *text ) {
++    // Normalize before the ASCII character limit. Never increase length.
 +    char *out = text;
 +    for( const char *s = text; *s; s++ ) {
 +        if( strncmp( s, "\xE2\x88\x92", 3 ) == 0 ) {
 +            *out++ = '-';
 +            s += 2;
 +            }
++        else if( *s == '[' || *s == '{' ) {
++            *out++ = '(';
++            }
++        else if( *s == ']' || *s == '}' ) {
++            *out++ = ')';
++            }
 +        else {
 +            *out++ = ( *s < ' ' || *s > '~' ) ? ' ' : *s;
 +            }
 +        }
 +    *out = '\0';
++    }
 +
-+    char masked = false;
-+    out = text;
++
++static char mtsHasCoordinates( const char *text ) {
 +    for( const char *p = text; *p; ) {
 +        // A final X or Y in BOX or DAY is not an axis label.
 +        char word = p > text && p[-1] >= 'A' && p[-1] <= 'Z';
-+        const char *end = word && ( *p == 'X' || *p == 'Y' ) ?
-+            NULL : mtsCoordinateEnd( p );
-+        if( end ) {
-+            // The shortest match is "1,2" or "X=1" (three bytes).
-+            *out++ = '.';
-+            *out++ = '.';
-+            *out++ = '.';
-+            p = end;
-+            masked = true;
++        if( !( word && ( *p == 'X' || *p == 'Y' ) ) &&
++            mtsCoordinateEnd( p ) ) {
++            return true;
++            }
++        // Do not rescan each suffix of a long number.
++        if( *p >= '0' && *p <= '9' ) {
++            while( *p >= '0' && *p <= '9' ) {
++                p++;
++                }
 +            }
 +        else {
-+            // Do not rescan each suffix of a long number.
-+            if( *p >= '0' && *p <= '9' ) {
-+                while( *p >= '0' && *p <= '9' ) {
-+                    *out++ = *p++;
-+                    }
-+                }
-+            else {
-+                *out++ = *p++;
-+                }
++            p++;
 +            }
 +        }
-+    *out = '\0';
-+    return masked;
++    return false;
 +    }
++
 +
 +// A number after a naming prefix ("I'M 59", "YOU ARE 2") is an age,
 +// not a name. Never pass that to the fuzzy name chooser.
@@ -162,7 +148,7 @@ diff --git a/server/server.cpp b/server/server.cpp
  int main( int inNumArgs, const char **inArgs ) {
      // use the serverSettings folder if it's available
      setUseServerSettings();
-@@ -21589,6 +21725,9 @@
+@@ -21589,6 +21711,9 @@
      for( int i=0; i<numAllowed; i++ ) {
          allowedSayCharMap[ (int)( allowedSayChars[i] ) ] = true;
          }
@@ -172,22 +158,25 @@ diff --git a/server/server.cpp b/server/server.cpp
      
  
      nextID = 
-@@ -26373,6 +26512,14 @@
+@@ -26373,6 +26498,17 @@
                      else if( m.type == SAY && m.saidText != NULL &&
                               mtsMaySay( nextPlayer->lastSayTimeSeconds ) ) {
  
 +                        // The fifth birthday unlocks full speech. Check
-+                        // once so the cap, digits and masking stay in sync.
++                        // once so the cap and characters stay in sync.
 +                        double sayAge = computeAge( nextPlayer );
 +                        char mtsFullSpeech =
 +                            mtsEnableFullSpeech && sayAge >= 5.0;
++                        if( mtsFullSpeech ) {
++                            mtsNormalizeSpeech( m.saidText );
++                            }
 +                        char speechOnly = mtsFullSpeech &&
-+                            mtsMaskCoordinates( m.saidText );
++                            mtsHasCoordinates( m.saidText );
 +
                          FILE *sayLogFile = fopen( "sayLog.txt", "a" );
  
                          if( sayLogFile != NULL ) {
-@@ -26410,7 +26557,9 @@
+@@ -26410,7 +26546,9 @@
                          nextPlayer->lastSayTimeSeconds =
                              Time::getCurrentTime();
  
@@ -198,29 +187,30 @@ diff --git a/server/server.cpp b/server/server.cpp
                          
                          char speechTruncated = strlen( m.saidText ) > sayLimit;
                          if( speechTruncated ) {
-@@ -26422,8 +26571,9 @@
+@@ -26422,8 +26560,11 @@
                          
                          // replace not-allowed characters with spaces
                          for( int c=0; c<len; c++ ) {
 -                            if( ! allowedSayCharMap[ 
 -                                    (int)( m.saidText[c] ) ] ) {
 +                            unsigned char ch = m.saidText[c];
-+                            if( ! allowedSayCharMap[ ch ] &&
-+                                !( mtsFullSpeech && ch >= '0' && ch <= '9' ) ) {
++                            char extra = mtsFullSpeech &&
++                                ( ( ch >= '0' && ch <= '9' ) ||
++                                  ch == '(' || ch == ')' );
++                            if( ! allowedSayCharMap[ ch ] && ! extra ) {
                                  
                                  m.saidText[c] = ' ';
                                  }
-@@ -26459,6 +26609,9 @@
+@@ -26459,6 +26600,8 @@
                          m.saidText = cleanedString;
                          
                          
-+                        // Redaction must never synthesize a command.
-+                        // Ordinary spoken phrases keep all native effects.
++                        // Ignore command prefixes when sharing locations.
 +                        if( ! speechOnly ) {
                          char somePropertyGivingSay = false;
                          char givingMessageSent = false;
                          
-@@ -27006,7 +27159,8 @@
+@@ -27006,7 +27149,8 @@
                                      }
                                  }
                              else {
@@ -230,7 +220,7 @@ diff --git a/server/server.cpp b/server/server.cpp
                                  if( name != NULL && name[0] != '\0' &&
                                      ! isEveNamingBlocked( nextPlayer ) &&
                                      ! mtsEveNamingRefused( nextPlayer, name ) ) {
-@@ -27674,7 +27828,8 @@
+@@ -27674,7 +27818,8 @@
                                  getLiveObject( - nextPlayer->holdingID );
                              
                              if( babyO != NULL && ! babyO->isEve && babyO->name == NULL ) {
@@ -240,7 +230,7 @@ diff --git a/server/server.cpp b/server/server.cpp
  
                                  if( name != NULL && strcmp( name, "" ) != 0 ) {
                                      nameBaby( nextPlayer, babyO, name,
-@@ -27688,7 +27843,8 @@
+@@ -27688,7 +27833,8 @@
                          else {
                              // not holding anyone
                          
@@ -250,7 +240,7 @@ diff --git a/server/server.cpp b/server/server.cpp
                                  
                              if( name != NULL && strcmp( name, "" ) != 0 ) {
                                  // still, check if we're naming a nearby,
-@@ -27746,12 +27902,15 @@
+@@ -27746,12 +27892,15 @@
                                      }
                                  }
  
@@ -258,7 +248,7 @@ diff --git a/server/server.cpp b/server/server.cpp
 +                            }
 +                        } // end of spoken commands
 +
-+                        // Writing keeps its own limit and uses masked text.
++                        // Writing keeps its own limit.
 +                        if( nextPlayer->holdingID > 0 ) {
                              unsigned char metaData[ MAP_METADATA_LENGTH ];
                              int len = strlen( m.saidText );
@@ -270,7 +260,7 @@ diff --git a/server/server.cpp b/server/server.cpp
                                  getObject( 
                                      nextPlayer->holdingID )->writable &&
                                  // and no metadata already on it
-@@ -27848,7 +28007,7 @@
+@@ -27848,7 +27997,7 @@
                          char *cleanSay = trimWhitespace( m.saidText );
                          
                          if( strcmp( cleanSay, "" ) != 0 ) {

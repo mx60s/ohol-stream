@@ -865,6 +865,143 @@ test("year blocks: saved with the year lines and restored; year lines saved with
   }
 });
 
+function gradedMemory(file?: string, older = async () => res("You grew wheat with Iris.")) {
+  const inputs: string[] = [];
+  let y = 14;
+  const rig = blocksWith({
+    yearsFile: file, olderBlocks: 2,
+    call: async ([system, user]) => {
+      if (system.content === YEAR_LINE_SYSTEM) return res(`Annual fact ${y++}.`);
+      if (system.content === yearBlockSystem()) return res("Ordinary five-year block.");
+      assert.equal(system.content, yearBlockSystem(240));
+      inputs.push(user.content);
+      return older();
+    },
+  });
+  return { ...rig, inputs };
+}
+
+test("older years: pair only after both blocks age out, using the annual records without recursion", async () => {
+  const { m, year, start, inputs, done } = gradedMemory();
+  start(14);
+  for (let age = 15; age <= 29; age++) await year(age);
+  assert.equal(inputs.length, 0);
+  assert.deepEqual(m.openingBlocks(), m.blocks);
+  await year(30);
+  assert.equal(inputs.length, 1);
+  assert.match(inputs[0], /^Older years,.*complete sentences.*150 characters/);
+  assert.ok(inputs[0].endsWith(yearBlockInput(m.years.slice(0, 10))));
+  assert.doesNotMatch(inputs[0], /Ordinary|wheat/);
+  assert.equal((done.at(-1) as { block?: boolean }).block, true);
+  assert.deepEqual(m.openingBlocks(), [
+    { from: 14, to: 24, years: 10, text: "You grew wheat with Iris." }, ...m.blocks.slice(2),
+  ]);
+  assert.equal(m.blocks.length, 4);
+  for (let age = 31; age <= 35; age++) await year(age);
+  assert.equal(inputs.length, 1, "unpaired older block stays full");
+  assert.deepEqual(m.openingBlocks().slice(1), m.blocks.slice(2));
+  for (let age = 36; age <= 40; age++) await year(age);
+  assert.equal(inputs.length, 2);
+  assert.ok(inputs[1].endsWith(yearBlockInput(m.years.slice(10, 20))));
+  assert.doesNotMatch(inputs[1], /wheat/);
+  assert.deepEqual(m.openingBlocks().map(b => [b.from, b.to]), [[14, 24], [24, 34], [34, 39], [39, 40]]);
+  assert.equal(m.tick(52_000, 40), null, "no per-turn calls");
+});
+
+test("older years: weaning drops baby history and loop recovery clears an already cached overview", async () => {
+  const { m, start, year, inputs } = gradedMemory();
+  m.reset(3);
+  start(0);
+  for (let age = 1; age <= 3; age++) await year(age);
+  assert.deepEqual(m.openingBlocks(), []);
+  m.reset(3);
+  await m.tick(6000, 3);
+  for (let age = 4; age <= 19; age++) await year(age);
+  assert.equal(inputs.length, 1);
+  assert.match(inputs[0], /ages in these years: 3 to 13/);
+  assert.doesNotMatch(inputs[0], /Annual fact 1[456]\./);
+  assert.equal(m.openingBlocks()[0].text, "You grew wheat with Iris.");
+  m.setAsideLoop(["wheat", "Iris"]);
+  assert.deepEqual(m.openingBlocks(), m.blocks);
+  assert.equal(m.tick(38_000, 19), null, "the same input cannot resurrect a suppressed summary");
+});
+
+test("older years: restored cache is tied to retained annual evidence, and ordinary work runs first", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "older-years-"));
+  try {
+    const file = yearLinesPath(dir, "run", "a1");
+    const a = gradedMemory(file);
+    a.m.reset(7);
+    a.start(14);
+    for (let age = 15; age <= 30; age++) await a.year(age);
+    const b = gradedMemory(file);
+    assert.ok(b.m.restoreYears(7));
+    assert.deepEqual(b.m.openingBlocks(), a.m.openingBlocks());
+    assert.equal(b.m.tick(0, 30), null);
+    const off = blocksWith({ yearsFile: file });
+    assert.ok(off.m.restoreYears(7));
+    assert.deepEqual(off.m.openingBlocks(), a.m.blocks);
+    assert.equal(off.m.tick(0, 30), null);
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.years[2].text = "Updated year.";
+    saved.blocks[2].years--;
+    writeFileSync(file, JSON.stringify(saved));
+    assert.ok(b.m.restoreYears(7));
+    assert.deepEqual(b.m.openingBlocks(), b.m.blocks, "old text cannot survive edited evidence");
+    await b.m.tick(0, 30);
+    assert.equal(b.inputs.length, 0, "the unfinished normal block is written first");
+    await b.m.tick(0, 30);
+    assert.equal(b.inputs.length, 1);
+    assert.match(b.inputs[0], /Updated year/);
+    saved.years.splice(3, 1);
+    saved.blocks[2].years++;
+    writeFileSync(file, JSON.stringify(saved));
+    assert.ok(b.m.restoreYears(7));
+    assert.equal(b.m.tick(0, 30), null, "no joining across an unretained year");
+    assert.deepEqual(b.m.openingBlocks(), b.m.blocks);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("older years: bounded retries and full original blocks on truncated replies or writer failures", async () => {
+  let n = 0;
+  const { m, year, start, inputs } = gradedMemory(undefined, async () => {
+    if (++n === 1) return res("You made " + "long ".repeat(60));
+    if (n === 2) return { ...res("You made"), finishReason: "length" };
+    throw new Error("offline");
+  });
+  start(14);
+  for (let age = 15; age <= 30; age++) await year(age);
+  for (let i = 0; i < 10; i++) await m.tick(32_000, 30);
+  assert.equal(inputs.length, YEAR_LINE_TRIES);
+  assert.deepEqual(m.openingBlocks(), m.blocks);
+});
+
+test("older years: recovery discards matching evidence and no in-flight summary crosses a reset", async () => {
+  for (const reset of [false, true]) {
+    const pending = deferred<LlmResult>();
+    const { m, year, start, inputs } = gradedMemory(undefined, () => pending.promise);
+    start(14);
+    for (let age = 15; age <= 29; age++) await year(age);
+    m.years[1].text = "You repeatedly picked up a Stone and a Basket.";
+    m.add("another year");
+    await m.tick(32_000, 30);
+    const writing = m.tick(32_000, 30);
+    await Promise.resolve();
+    assert.equal(inputs.length, 1);
+    assert.deepEqual(m.openingBlocks(), m.blocks, "pending summaries don't hide old blocks");
+    if (reset) m.reset(8);
+    else m.setAsideLoop(["Stone", "Basket"]);
+    pending.resolve(res("You repeatedly used the Basket and Stone."));
+    await writing;
+    for (let i = 0; i < 5; i++) await m.tick(32_000, 30);
+    assert.equal(inputs.length, 1);
+    assert.doesNotMatch(JSON.stringify([m.years, m.openingBlocks()]), /Basket|Stone/);
+    if (reset) assert.deepEqual(m.openingBlocks(), []);
+  }
+});
+
 test("agent with MEMORY_YEAR_BLOCKS=1: YOUR PAST YEARS shows blocks, the note says so, block calls are logged as yearblock", async () => {
   let n = 0;
   const { A, seen, logged } = agent(

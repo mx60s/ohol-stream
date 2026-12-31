@@ -352,7 +352,7 @@ export class Population implements SpeechSink {
     this.router = lives
       ? new LifeRouter(
         {
-          studyArm: cfg.studyArm ?? null, llmModel: cfg.llmModel, controlAdapter: fixed, mixedIdentity: cfg.studyArm === "mixed" ? cfg.mixedIdentity ?? null : null,
+          genomeRelay: cfg.genomeRelay, studyArm: cfg.studyArm ?? null, llmModel: cfg.llmModel, controlAdapter: fixed, mixedIdentity: cfg.studyArm === "mixed" ? cfg.mixedIdentity ?? null : null,
           pods: cfg.pods ?? { pods: [{ name: "default", llm: cfg.llmBaseUrl, mixer: null }], explicit: false },
           mixerApiKey: cfg.mixerApiKey ?? "", mixerSet: cfg.mixerSet ?? "cleaned", mixerTimeoutMs: cfg.mixerTimeoutMs ?? 120_000,
           mixerRetryMaxMs: cfg.mixerRetryMaxMs ?? 60_000, motherWaitMs: cfg.motherWaitMs ?? 30_000,
@@ -780,7 +780,9 @@ export class Population implements SpeechSink {
       if (age < 3) babies++;
       else if (me.female && age >= 14 && age <= 40) {
         fertile++;
-        if ((!daughterAge || age >= daughterAge) && !this.atBirthCap(me.id)) moms++;
+        if (age >= 25 && age <= 37 && !me.dying &&
+            !(me.held?.id > 0 && this.gd.condition(me.held.id)?.kind === "wound") &&
+            (!daughterAge || age >= daughterAge) && !this.atBirthCap(me.id)) moms++;
       }
     }
     // the server's readiness file (mtsNoCooldownBypass=1): it knows cooldowns. No woman ready but one coming
@@ -845,7 +847,8 @@ export class Population implements SpeechSink {
     const lifeId = this.extras.lives?.playerFields(playerId).lifeId;
     const life = lifeId ? this.extras.lives?.get(lifeId) : null;
     if (!life || (!this.cfg.singleDaughterAge && life.generation > this.cfg.earlyMaxGenerations)) return false;
-    return (life.childLifeIds?.length ?? 0) >= this.cfg.earlyMaxBabies;
+    const cap = this.cfg.earlyMaxBabies === 2 && this.cfg.earlyMaxGenerations === 5 && life.generation <= 2 ? 1 : this.cfg.earlyMaxBabies;
+    return (life.childLifeIds?.length ?? 0) >= cap;
   }
   private lastEveAt = -Infinity;
 
@@ -1483,18 +1486,25 @@ export class Population implements SpeechSink {
   }
 
   /** Reconcile any birth/death written after the last phase checkpoint. Old runs can reconstruct their completed lives. */
+  // Keep the native clock, cumulative life indices and round number. Birth
+  // staggering and the one-time founder burst belong to this cohort only.
+  succession: {firstId: number; newCohort: boolean} | null = null;
   private restoreAdmissions(saved: AdmissionState | null) {
+    if (this.succession?.newCohort) {
+      if (this.extras.resume?.slots.length || this.logins.phase !== "burst") throw Error("Founder admission requires an empty world");
+      return;
+    }
     const state = saved ?? this.logins.snapshot();
     const latest = new Map<string, LifeCore>();
     const first = new Map<string, LifeCore>();
     for (const life of this.extras.lives?.book.lives?.values() ?? []) {
-      if (life.runId !== this.cfg.runId) continue;
+      if (life.runId !== this.cfg.runId || life.playerId < (this.succession?.firstId ?? 0)) continue;
       if (!first.has(life.agentId) || first.get(life.agentId)!.bornAt > life.bornAt) first.set(life.agentId, life);
       if (!latest.has(life.agentId) || latest.get(life.agentId)!.bornAt < life.bornAt) latest.set(life.agentId, life);
     }
     const missedFirst = [...first.keys()].some(id => !(id in state.births));
     for (const [id, life] of latest) {
-      const n = life.lifeIndex ?? 1;
+      const n = (life.lifeIndex ?? 1) - (first.get(id)!.lifeIndex ?? 1) + 1;
       const newer = n > (state.births[id] ?? 0);
       state.births[id] = Math.max(state.births[id] ?? 0, n);
       if (life.diedAt != null || life.lostAt != null) {
@@ -2099,7 +2109,20 @@ export class Population implements SpeechSink {
         const [x, y] = w.posOf(p);
         players.push([p.id, x, y, Math.round(w.currentAge(p) * 10) / 10, p.held.id, w.isWalking(p) ? 1 : 0]);
       }
-      if (!players.length) return;
+      // A terminal frame is a clock receipt, with no inferred positions. A
+      // disconnected roster or an unconfirmed pause cannot establish death.
+      if (!players.length) {
+        if (!this.succession || !this.turns || turn == null || this.turns.n !== turn ||
+            gameTime == null || !Number.isFinite(gameTime) || !this.deaths || !this.extras.lives) return;
+        const firstId = this.succession.firstId;
+        const group = [...this.extras.lives.book.lives.values()].filter(l => l.runId === this.cfg.runId && l.playerId >= firstId);
+        if (group.length < 3 || group.some(l => l.diedAt == null || l.lostAt != null)) return;
+        const now = new FileClockPort(this.cfg.clockDir).read();
+        if (!now?.paused || now.saveFailures || Math.abs(now.gameTime - gameTime) >= .001) return;
+        this.log.write("positions.jsonl", { t: Date.now(), turn, gameTime, players: [], states: {}, terminal: true,
+          heldMs: Math.round(this.turns.heldMs) });
+        return;
+      }
       players.sort((a, b) => a[0] - b[0]);
       // with the turn clock: what each of our characters did this round (deciding, walking, waiting, thinking, ...)
       const states = this.turns

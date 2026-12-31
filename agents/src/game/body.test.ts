@@ -401,7 +401,7 @@ test("concurrent USE reports only the observed tile and hands, without crediting
   body.resultHints = true;
   const raw = await body.use(1, 0);
   assert.equal(resultText("use", raw, { action: { type: "use" }, from: [-1, 0], to: [0, 0] }),
-    "You walked 1 tile. Someone else changed the tile at (1, 0) during your attempt. It now holds a Fire Bow Drill. You still hold Juniper Tinder.");
+    "You walked 1 tile to (0, 0). Someone else changed the tile at (1, 0) during your attempt. It now holds a Fire Bow Drill. You still hold Juniper Tinder.");
   assert.deepEqual(madeNames(raw), []);
   assert.equal(body.lastNoop, null);
 
@@ -685,6 +685,44 @@ test("give puts the held item on an empty tile next to the person and says where
   assert.equal(g.world.objAt(r.at![0], r.at![1]).id, SHARP_STONE);
   assert.match(r.text, /put the Sharp Stone down next to #2 at/);
   assert.equal((await body.give(2)).text, "not holding anything to give");
+});
+
+test("only an immediate pickup on the gift tile reports the prior placement to the giver", async () => {
+  const squash = gd.idByName("Wild Squash")!;
+  assert.ok(squash > 0);
+  for (const scenario of ["next turn", "same turn", "later", "another tile", "another item", "plain drop", "unclocked", "legacy"] as const) {
+    const g = setup(squash, [99, 99]);
+    g.addPlayer({ id: 2, x: 1, y: 0, age: 21, held: 0, female: true });
+    if (scenario === "another tile") g.setTile(-1, 0, squash);
+    g.start();
+    let round = 939;
+    const body = new Body(g.conn, g.world, gd, scenario === "unclocked" ? undefined : {
+      n: () => round, now: Date.now, actWindow: async () => {}, turns: async () => 0,
+    });
+    body.traceRecipeOnly = scenario !== "legacy";
+    body.who = () => "HANA";
+    if (scenario === "plain drop") await body.drop(1, 0);
+    else {
+      const gift = await body.give(2);
+      assert.deepEqual(gift, { text: "put the Wild Squash down next to HANA at (1,0); they can pick it up",
+        at: [1, 0], item: "Wild Squash" });
+    }
+    if (scenario === "another item") {
+      g.setTile(1, 0, SHARP_STONE);
+      g.start();
+    }
+    round += scenario === "same turn" ? 0 : scenario === "later" ? 2 : 1;
+    const x = scenario === "another tile" ? -1 : 1;
+    const raw = await body.use(x, 0);
+    const item = scenario === "another item" ? SHARP_STONE : squash;
+    assert.equal(g.world.self!.held.id, item, scenario);
+    assert.equal(g.world.objAt(x, 0).id, 0);
+    assert.equal(g.world.players.get(2)!.held.id, 0);
+    const extra = scenario === "next turn" ? " You just left a Wild Squash on this tile for HANA." : "";
+    assert.equal(resultText("use", raw, { recipeData: gd }), `You picked up the ${gd.name(item)}.${extra}`, scenario);
+    assert.deepEqual(madeNames(raw), []);
+    assert.deepEqual(body.lastUseProducts, []);
+  }
 });
 
 test("give only notifies a separate recipient when the child was still carried at DROP", async () => {

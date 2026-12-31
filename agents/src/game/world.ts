@@ -5,6 +5,7 @@
 import type { ServerMessage, ObjStack, OldGrave, PlayerUpdate } from "../protocol/types.ts";
 import { withArticle, type Condition, type GameData } from "./gameData.ts";
 import { cleanText } from "../safety.ts";
+import { GraveLedger } from "./graveLedger.ts";
 import { config, FULL_SPEECH, OBS_LEGACY, VIEW_RADIUS, PEOPLE_RADIUS } from "../config.ts";
 import { turnClock } from "../agent/turns.ts";
 import { BABY_NAMING_PHRASES, FAMILY_NAMING_PHRASES, firstNameKey, surnameOf } from "../agent/naming.ts";
@@ -176,7 +177,11 @@ export class GraveBook {
   /** the flower a player wears (set by Population), noted with the death */
   flowerOf?: (playerId: number) => string | null;
 
-  constructor(readonly file: string | null = null) {}
+  readonly restored: GraveLedger;
+
+  constructor(readonly file: string | null = null) {
+    this.restored = new GraveLedger(file);
+  }
 
   private load() {
     if (this.loaded) return;
@@ -486,11 +491,46 @@ export class World {
   seenMergeMs = turnClock(config).cycleMs;
   /** people within PEOPLE_RADIUS at the last check; null until our own first update */
   private inView: Set<number> | null = null;
-  /** where and when (World.now) each person was when they last went out of our view */
-  lastInView = new Map<number, { x: number; y: number; t: number }>();
-  private noteLeftView(p: Player, now = this.now()) {
-    const [x, y] = this.posOf(p, now);
-    this.lastInView.set(p.id, { x, y, t: now });
+  /** Legacy departure location and time, plus an optional witnessed step for trace messages. */
+  lastInView = new Map<number, { x: number; y: number; t: number; onFoot?: boolean; step?: [number, number] }>();
+  /** A client's own sightings only. New connections start without a movement history. */
+  private visible = new Map<number, {
+    at: [number, number]; eye: [number, number]; onFoot: boolean;
+    move?: Player["move"]; done: number; step?: [number, number];
+  }>();
+
+  private observePerson(p: Player, eye: [number, number], now: number, leaving: boolean) {
+    const old = this.visible.get(p.id);
+    const onFoot = this.currentAge(p) >= 3 && !this.carrierOf(p);
+    const move = onFoot ? p.move : undefined;
+    const done = move ? this.walkSteps(p, now) : 0;
+    let at = old?.at;
+    let step: [number, number] | undefined;
+    // Only elapsed, adjacent steps seen during this uninterrupted sighting count.
+    // If our own view shifted, keep any step already witnessed, without guessing
+    // which parts of their route we would have seen along the way.
+    if (move && old && old.move === move && at) {
+      const sameEye = eye[0] === old.eye[0] && eye[1] === old.eye[1];
+      if (sameEye || this.isWalking(p, now)) step = old.step;
+      if (sameEye) {
+        for (let i = old.done; i < done; i++) {
+          const next = move.path[i];
+          if (Math.max(Math.abs(next[0] - eye[0]), Math.abs(next[1] - eye[1])) > PEOPLE_RADIUS) break;
+          const dx = next[0] - at[0], dy = next[1] - at[1];
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== 1) break;
+          step = [dx, dy];
+          at = next;
+        }
+      }
+    }
+    if (leaving) {
+      this.visible.delete(p.id);
+      const [x, y] = this.posOf(p, now);
+      this.lastInView.set(p.id, { x, y, t: now, onFoot: old?.onFoot && onFoot, step });
+    } else {
+      const walking = this.isWalking(p, now);
+      this.visible.set(p.id, { at: this.posOf(p, now), eye, onFoot, move: walking ? move : undefined, done, step: walking ? step : undefined });
+    }
   }
   /** others' held object before their last change, for what a map change was done with */
   private heldBefore = new Map<number, { id: number; t: number }>();
@@ -499,6 +539,8 @@ export class World {
   private animalSeq = 0;
   /** fresh graves and whose body each is: shared by the agents of one world (Agent sets Population's) */
   graveBook = new GraveBook();
+  /** Continuous server game seconds, so offline time cannot age a restored grave. */
+  graveGameTime?: () => number;
   /** deaths and new fresh graves seen in the last moments, not linked yet */
   private pendingDeaths: { p: DeadPerson; x: number; y: number; t: number }[] = [];
   private pendingGraves: { x: number; y: number; t: number }[] = [];
@@ -673,11 +715,15 @@ export class World {
     const c = this.carrierOf(p);
     if (c) return this.posOf(c, now);
     if (p.id === this.selfId || !this.isWalking(p, now) || !p.move) return [p.x, p.y];
-    const { from, path, totalMs } = p.move;
+    const done = this.walkSteps(p, now);
+    return done === 0 ? p.move.from : p.move.path[done - 1];
+  }
+
+  private walkSteps(p: Player, now: number): number {
+    if (!p.move) return 0;
+    const { path, totalMs } = p.move;
     const left = (p.moveEndsAt - now) / Math.max(1, totalMs);
-    const steps = path.length;
-    const done = Math.max(0, Math.min(steps, Math.floor((1 - left) * steps)));
-    return done === 0 ? from : path[done - 1];
+    return Math.max(0, Math.min(path.length, Math.floor((1 - left) * path.length)));
   }
 
   /** someone else is walking right now (their x,y is where they're going) */
@@ -706,6 +752,7 @@ export class World {
             const c = chunk.cells[cy * chunk.w + cx];
             if (!c) continue;
             const k = `${chunk.x + cx},${chunk.y + cy}`;
+            this.checkGraveTile(k, c.obj.id);
             const prev = this.cells.get(k);
             const keep = prev && prev.obj.id === c.obj.id && prev.since != null;
             this.cells.set(k, { biome: c.biome, floor: c.floor, obj: c.obj, t: now, since: keep ? prev.since : now, sinceExact: keep ? prev.sinceExact : false });
@@ -719,6 +766,7 @@ export class World {
       case "MX":
         for (const ch of m.changes) {
           const k = `${ch.x},${ch.y}`;
+          this.checkGraveTile(k, ch.obj.id);
           const prev = this.cells.get(k);
           const by = ch.responsibleId < -1 ? -ch.responsibleId : ch.responsibleId;
           const same = prev && prev.obj.id === ch.obj.id && prev.since != null;
@@ -778,7 +826,7 @@ export class World {
           if (id === this.selfId) continue;
           const p = this.players.get(id);
           if (p && this.inView?.delete(id)) {
-            this.noteLeftView(p);
+            if (this.self) this.observePerson(p, this.posOf(this.self, now), now, true);
             this.pushSeen("view", "{0} went out of view", [this.snap(p)], `view:${id}`);
           }
           this.players.delete(id);
@@ -982,7 +1030,11 @@ export class World {
         break;
       }
       case "GO":
-        for (const g of m.graves) this.oldGraves.set(`${g.x},${g.y}`, { ...g, t: now });
+        for (const g of m.graves) {
+          const key = `${g.x},${g.y}`;
+          if (g.id > 0) this.graveBook.restored.clear(key, g.id);
+          this.oldGraves.set(key, { ...g, t: now });
+        }
         break;
       case "CR":
         this.craving = m.craving.foodId;
@@ -1013,6 +1065,27 @@ export class World {
     this.updateView(now);
   }
 
+  // Only explicit map reports count as removals. An unseen tile is never
+  // negative evidence, and a fresh grave decaying into bones is still a grave.
+  private checkGraveTile(key: string, id: number) {
+    if (!(this.graveBook.restored.has(key) || this.graveAsked.has(key) || this.oldGraves.has(key))) return;
+    if (this.gd.isGrave?.(id) || this.gd.isFreshGrave?.(id)) return;
+    this.graveBook.restored.clear(key);
+    this.graveAsked.delete(key);
+    this.oldGraves.delete(key);
+  }
+
+  graveIdentity(x: number, y: number): (OldGrave & { t: number }) | undefined {
+    const k = `${x},${y}`;
+    const g = this.oldGraves.get(k);
+    if (!g || g.id !== 0 || g.yearsDead !== -1 || g.name != null || g.eveId != null
+        || g.displayId !== 0 || g.ancestors.length || !this.graveAsked.has(k)
+        || !this.gd.isGrave?.(this.objAt(x,y).id) || !this.graveGameTime
+        || !this.graveBook.restored.has(k)) return g;
+    const person = this.graveBook.restored.resolve(k, this.graveGameTime(), STOCK_SECONDS_PER_YEAR);
+    return person ? { ...person, t: this.now() } : g;
+  }
+
   /**
    * Graves in view to ask the server about (GRAVE x y), as the client does when the mouse is over
    * one: every grave or bones (origGrave) within VIEW_RADIUS not asked about yet and not already
@@ -1031,7 +1104,9 @@ export class World {
           if (this.graveAsked.delete(k)) this.oldGraves.delete(k);
           continue;
         }
-        if (this.graveAsked.has(k) || this.graveBook.at(x, y)) continue;
+        if (this.graveAsked.has(k) || (this.gd.isFreshGrave?.(id) && this.graveBook.at(x, y))) continue;
+        // A stale or unsolicited unknown response cannot authorize a lookup.
+        if (this.oldGraves.get(k)?.id === 0) this.oldGraves.delete(k);
         this.graveAsked.add(k);
         out.push([x, y]);
       }
@@ -1278,6 +1353,7 @@ export class World {
         this.pendingDeaths.push({ p: { id: d.id, name: d.name, female: d.female, age: d.age, ancestors: [...d.ancestors], eveId: d.eveId }, x: dx, y: dy, t: now });
         this.linkGraves(now);
         this.inView?.delete(p.id);
+        this.visible.delete(p.id);
         if (this.inSight([dx, dy], PEOPLE_RADIUS)) {
           const cause = deathCause(this.gd, reason);
           this.pushSeen("died", `{0} died at (${dx}, ${dy})${cause ? `: ${cause}` : ""}`, [this.snap(p)]);
@@ -1327,6 +1403,8 @@ export class World {
     p.heat = u.heat;
     p.lastSeen = ++sightingSequence;
     if (u.doneMovingSeq > 0 || u.forced) {
+      const sight = this.visible.get(p.id);
+      if (u.forced && sight) sight.move = undefined;
       p.x = u.x;
       p.y = u.y;
       p.moving = false;
@@ -1421,14 +1499,16 @@ export class World {
   }
 
   /** people coming into and going out of view; the first check after we appear only notes who is there */
-  private updateView(now: number) {
+  updateView(now = this.now()) {
     const me = this.self;
     if (!me || this.dead) return;
     const seed = !this.inView;
     const view = (this.inView ??= new Set());
+    const eye = this.posOf(me, now);
     for (const p of this.players.values()) {
       if (p.id === me.id) continue;
       const inR = this.inSight(this.posOf(p, now), PEOPLE_RADIUS);
+      if (inR || view.has(p.id)) this.observePerson(p, eye, now, !inR);
       if (inR && !view.has(p.id)) {
         view.add(p.id);
         if (!seed) {
@@ -1437,7 +1517,6 @@ export class World {
         }
       } else if (!inR && view.has(p.id)) {
         view.delete(p.id);
-        this.noteLeftView(p, now);
         if (!seed) this.pushSeen("view", "{0} went out of view", [this.snap(p)], `view:${p.id}`);
       }
     }
@@ -1540,6 +1619,12 @@ export class World {
 
   /** GV: the grave at x,y holds player `id`: described from their death if we saw it, else from what we know of them */
   private graveOf(x: number, y: number, id: number, now: number) {
+    const k = `${x},${y}`;
+    this.graveBook.restored.clear(k, id);
+    if (this.oldGraves.get(k)?.id !== id) {
+      this.oldGraves.delete(k);
+      this.graveAsked.delete(k);
+    }
     const seen = [...this.deaths].reverse().find((d) => d.id === id);
     const lin = this.lineage.get(id);
     const person: DeadPerson = seen
