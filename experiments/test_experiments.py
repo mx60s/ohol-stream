@@ -1,0 +1,114 @@
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import cli
+import records
+from config import HERE, digest, merge, read, sha, validate
+
+
+def defaults():
+    return read(HERE / "defaults.json")
+
+
+class ExperimentTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.enterContext(patch.object(records, "RUNS", self.root))
+
+    def plan(self, *args):
+        log = io.StringIO()
+        with contextlib.redirect_stdout(log):
+            result, _ = cli.configure(cli.parser().parse_args(["plan", *args]))
+        return result, log.getvalue()
+
+    def test_pin_west_defaults_and_ignore_shell_settings(self):
+        with patch.dict(os.environ, LLM_MODEL="wrong", AGENT_COUNT="99", OPENROUTER_API_KEY="dummy-credential"):
+            p, _ = self.plan("west", "--paid", "--json")
+        self.assertNotIn("dummy-credential", json.dumps(p))
+        self.assertEqual(p["effective"]["config"]["agentCount"], 24)
+        self.assertEqual(p["env"]["LLM_MODEL"], "deepseek/deepseek-v4.1-flash-1214")
+        self.assertEqual(p["route"]["provider"], "wafer/us")
+        self.assertEqual(p["stream"]["director"], "jev")
+        self.assertEqual(p["stream"]["narratorIntervalMs"], 0)
+        self.assertEqual(p["env"]["OHOL_STEERING"], "0")
+        self.assertEqual(p["native"]["patches"], "8b8dc498536284a21cc16bd6806a5c602f024066164e052406bff3cafd48d8bd")
+        self.assertEqual(sha(p["prompts"]["think"].encode()), "67f912268790a6283dc53ed500d00ba7e3818606318d9a7f29ab88e56b9e9e04")
+        self.assertEqual(sha(p["prompts"]["decision"].encode()), "411616bb36363891c065fa001b24ba6a521f8cd58c909434c948407917ec49c0")
+        self.assertIn('"jump"', p["prompts"]["stages"]["infant"])
+        self.assertNotIn('"pick_up_baby"', p["prompts"]["stages"]["child"])
+        self.assertIn("thought", p["prompts"]["thinkSuffix"])
+
+    def test_named_plans_inherit_and_guard_overrides(self):
+        p, _ = self.plan("a", "--model", "example/test", "--set", "budgetUsd=1")
+        self.assertEqual(p["stream"]["director"], "heuristic")
+        self.assertEqual(p["env"]["MEMORY_PERIOD_MODEL"], "example/test")
+        folder = records.folder("a")
+        folder.mkdir()
+        records.write(folder / "resolved.json", p)
+        records.write(folder / "final.json", {"failed": False})
+        same, log = self.plan("b", "--from", "a")
+        self.assertIn("No differences", log)
+        self.assertEqual(same["prompts"], p["prompts"])
+        self.plan("b", "--from", "a", "--expect", same["sha256"])
+        with self.assertRaisesRegex(ValueError, "Plan changed"):
+            self.plan("b", "--from", "a", "--set", "budgetUsd=1.5", "--expect", same["sha256"])
+        other, log = self.plan("c", "--from", "a", "--set", "player.clothing=true")
+        self.assertIn("prompts.decision", log)
+        self.assertIn('"undress"', other["prompts"]["decision"])
+        self.assertEqual(p["prompts"]["think"], other["prompts"]["think"])
+
+    def test_settings_are_typed_and_checked(self):
+        for obj in [{"typo": 1}, {"player": {"roles": 1}}, {"stream": {"port": 1}}, {"personality": {"gain": 0.5}},
+                    {"game": {"founders": ["1,1", "01,1", "2,1"]}}, {"budgetUsd": 121}]:
+            with self.subTest(obj=obj), self.assertRaises(ValueError):
+                validate(merge(defaults(), obj))
+        c = merge(defaults(), read(HERE / "qwen.json"))
+        merge(c, {"personality": {"gain": 0}})
+        validate(merge(c, {"personality": {"gain": .5}}))
+        with self.assertRaises(ValueError):
+            validate(merge(c, {"route": {"provider": "unknown"}}))
+
+    def test_archives_are_private_and_checksummed(self):
+        for name in ("", "..", "self/other", "UPPER"):
+            with self.assertRaises(ValueError):
+                records.folder(name)
+        where = records.folder("one")
+        where.mkdir()
+        p = dict(schema=1, name="one")
+        records.write(where / "resolved.json", dict(p, sha256=digest(p)))
+        with self.assertRaises(ValueError):
+            records.archive("one")
+        records.write(where / "final.json", {"failed": False})
+        records.write(where / "private.json", {"private": True})
+        (where / "logs").mkdir()
+        (where / "logs" / "link").symlink_to(where / "private.json")
+        (where / "logs" / "events.jsonl").write_text("{}\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            records.archive("one")
+        bundle = self.root / "one.tar.gz"
+        self.assertEqual(hashlib.sha256(bundle.read_bytes()).hexdigest(), (self.root / "one.tar.gz.sha256").read_text().split()[0])
+        with tarfile.open(bundle) as archive:
+            self.assertEqual(set(archive.getnames()), {"one/final.json", "one/resolved.json", "one/logs", "one/logs/events.jsonl"})
+        with self.assertRaises(FileExistsError):
+            records.archive("one")
+        (where / "resolved.json").write_text('{"schema":1,"sha256":"bad"}')
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            records.record("one")
+
+    def test_handshake_failure_closes_record(self):
+        plan = {"name": "test", "native": {"binary": "sample"}}
+        with patch.object(cli, "configure", return_value=(plan, None)), patch.object(cli, "play", side_effect=ValueError), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(ValueError):
+            cli.start(cli.parser().parse_args(["run", "test"]))
+        self.assertEqual(read(self.root / "test/final.json")["stopReason"], "launch-failed")
+        self.assertFalse(cli.completed(plan))

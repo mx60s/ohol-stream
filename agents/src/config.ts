@@ -300,6 +300,8 @@ export const config = {
    * the food facts in the system prompt and the newborn window; the per-turn
    * food line uses the server's own drain time.
    */
+  foodMinS: num("OHOL_SETTING_minFoodDecrementSeconds", 20),
+  foodMaxS: num("OHOL_SETTING_maxFoodDecrementSeconds", 100),
   foodBonusS: Math.max(0, num("FOOD_BONUS_S", 18)),
   /**
    * Fixed decision cadence (comparability across models): at least this many ms

@@ -140,7 +140,12 @@ async function play(gd: GameData) {
   while (!stopReason) {
     save("status.json", status("playing"));
     const elapsed = (performance.now() - start) / 1000;
-    if (existsSync(join(dir, "STOP"))) stop("stop-request");
+    if (existsSync(join(dir, "STOP"))) {
+      if (existsSync(join(dir, "relay-stop.json"))) {
+        const {reason} = JSON.parse(read("relay-stop.json"));
+        stop("relay: " + reason, true);
+      } else stop("stop-request");
+    }
     if (elapsed >= plan.durationSeconds) stop("deadline");
     if (pop.outage) stop("service-outage", true);
     if (pop.halted || pop.turns?.saveFailures()) stop("population-halted", true);

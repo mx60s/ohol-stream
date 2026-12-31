@@ -332,7 +332,7 @@ export function readThinkReply(text: string, rememberMax: number, exclusiveActio
 }
 
 type ThinkCfg = {
-  thinkTurn?: boolean; thinkBackground?: boolean; turnClock?: boolean; thinkTurns?: number; turnGameS?: number; foodBonusS?: number; thinkDeadlineMs?: number;
+  thinkTurn?: boolean; thinkBackground?: boolean; turnClock?: boolean; thinkTurns?: number; turnGameS?: number; foodMinS?: number; foodBonusS?: number; thinkDeadlineMs?: number;
   turnDecideTimeoutMs?: number; thinkModel?: string; thinkTokens?: number; thinkAnswerTokens?: number; thinkHint?: boolean;
 };
 
@@ -343,7 +343,7 @@ export function thinkTurnProblems(c: ThinkCfg): string[] {
   if (!c.turnClock) out.push("THINK_TURN=1 needs TURN_CLOCK=1 (a thinking turn is counted in the coordinator's rounds)");
   const gameS = (c.thinkTurns ?? 3) * (c.turnGameS ?? 2.4);
   // Only the fixed-duration prompt promises that less than one pip drains while thinking.
-  const pip = 20 + (c.foodBonusS ?? 120);
+  const pip = (c.foodMinS ?? 20) + (c.foodBonusS ?? 120);
   if (!c.thinkBackground && gameS >= pip) out.push(`THINK_TURNS x TURN_GAME_S (${gameS} game s) is not less than the fastest food drain per pip (${pip} game s): the prompt's food statement would be false`);
   // The thinking deadline is independent of TURN_DECIDE_TIMEOUT_S.
   if (c.turnClock && (c.thinkDeadlineMs ?? 0) > THINK_DEADLINE_MAX_MS)

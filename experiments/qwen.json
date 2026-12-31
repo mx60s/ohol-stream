@@ -1,0 +1,5 @@
+{
+  "model": "qwen/qwen3.8-27b",
+  "route": {"kind": "vllm", "provider": "self-hosted", "providerName": "Self-hosted"},
+  "personality": {"gain": 0.5}
+}

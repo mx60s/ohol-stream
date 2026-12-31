@@ -15,7 +15,7 @@ import { ISSUE_FIELD } from "./tester.ts";
 import { EMOTES } from "./reply.ts";
 import { requiresThinkingGoal } from "./thinkturn.ts";
 import { SPEECH_BY_AGE } from "../game/speech.ts";
-import { FULL_SPEECH, OBS_LEGACY } from "../config.ts";
+import { config, FULL_SPEECH, OBS_LEGACY } from "../config.ts";
 
 /** the prompt additions of the human-parity work; off with OBS_LEGACY=1 (config.ts) */
 const PARITY = !OBS_LEGACY;
@@ -265,8 +265,9 @@ export function foodBonusOf(cfg: object): number {
  * min 20 + up to 100 by heat, + the per-life bonus). Multiply by timeScale for wall seconds.
  */
 export function drainSecondsPerPip(heat: number, bonusS = 0): number {
-  const v = 100 * 2 * heat;
-  return 20 + (v > 100 ? 100 - (v - 100) : v) + bonusS;
+  const { foodMinS, foodMaxS } = config;
+  const v = foodMaxS * 2 * heat;
+  return foodMinS + (v > foodMaxS ? foodMaxS - (v - foodMaxS) : v) + bonusS;
 }
 
 /** Game seconds until an unheld newborn starves: it starts with 2 food and dies on the 3rd pip (cold, conservative). */

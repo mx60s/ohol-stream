@@ -1,0 +1,80 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash-1214",
+  "reflectionModel": "",
+  "memoryModel": "",
+  "budgetUsd": 120.0,
+  "durationSeconds": 43200,
+  "route": {
+    "kind": "openrouter",
+    "provider": "wafer/us",
+    "providerName": "Wafer",
+    "reasoning": "medium",
+    "maxPromptPrice": 0.036,
+    "maxCompletionPrice": 0.35,
+    "thinkTokens": 65536
+  },
+  "game": {
+    "seed": "4166624042 2565079105",
+    "admissionSeed": 20271438,
+    "identitySeed": "v38-89-west-r1-my6j8hi7",
+    "founders": ["-513,257", "-508,257", "-509,253"],
+    "population": 24,
+    "earlyCaps": "25:12,45:16",
+    "founderGraceYears": 4,
+    "earlyMaxBabies": 2,
+    "earlyGenerations": 5,
+    "foodBonusSeconds": 120,
+    "foodIntervalScale": 5,
+    "objectTimerMultiplier": 2,
+    "emberSeconds": 16,
+    "wildFoodSeconds": {
+      "emptyWildBush": 360, "cactusBare": 150, "cactusFlower": 150,
+      "emptyBananaPlant": 720, "wateredWildBush": 120
+    },
+    "fullSpeech": true,
+    "checkpointRounds": 10,
+    "logLimitMiB": 393216
+  },
+  "player": {
+    "roles": true,
+    "clothing": false,
+    "community": true,
+    "homeBase": true,
+    "edibleLabels": true,
+    "loopRecovery": true,
+    "hideFailedRepeats": true,
+    "memoryYears": 5,
+    "thinkBackground": true,
+    "thinkTurns": 1,
+    "thinkNudgeRounds": 25,
+    "thinkRepeatCount": 5,
+    "historyMax": 75,
+    "historyKeep": 50
+  },
+  "personality": {
+    "gain": 0.0,
+    "seed": 20271438,
+    "namespace": "west81-pair-2",
+    "profiles": [3, 4, 5],
+    "noiseSeeds": [3, 4, 2],
+    "founderSd": 0.21,
+    "motherWeight": 0.97,
+    "communityWeight": 0.01,
+    "mutationSd": 0.06,
+    "noiseSd": 0.02
+  },
+  "stream": {
+    "enabled": true,
+    "port": 8790,
+    "narratorIntervalMs": 0,
+    "narratorModel": "anthropic/claude-sonnet-5.5",
+    "director": "jev",
+    "jevModel": "typesafe/jev-1.13",
+    "intervalMs": 10000,
+    "minDwellMs": 30000,
+    "maxDwellMs": 240000,
+    "deathHoldMs": 8000,
+    "cutawayMs": 10000,
+    "cutawayP": 0.7
+  }
+}
