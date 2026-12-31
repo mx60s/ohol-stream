@@ -55,13 +55,19 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(p["env"]["OHOL_STEERING"], "0")
         self.assertEqual(p["native"]["patches"], "8b8dc498536284a21cc16bd6806a5c602f024066164e052406bff3cafd48d8bd")
         self.assertEqual(sha(p["prompts"]["think"].encode()), "67f912268790a6283dc53ed500d00ba7e3818606318d9a7f29ab88e56b9e9e04")
-        self.assertEqual(sha(p["prompts"]["decision"].encode()), "411616bb36363891c065fa001b24ba6a521f8cd58c909434c948407917ec49c0")
+        self.assertEqual(p["env"]["TRACE_CLOTHING"], "1")
+        self.assertEqual(sha(p["prompts"]["decision"].encode()), "25c75635cb0193c6112f6eb7f77f518d314fecdc63eb10623840bc47c37abd28")
+        for tool in ('"wear"', '"undress"'):
+            self.assertIn(tool, p["prompts"]["decision"])
+            self.assertNotIn(tool, p["prompts"]["stages"]["infant"])
+            self.assertNotIn(tool, p["prompts"]["stages"]["carried"])
         self.assertIn('"jump"', p["prompts"]["stages"]["infant"])
         self.assertNotIn('"pick_up_baby"', p["prompts"]["stages"]["child"])
         self.assertIn("thought", p["prompts"]["thinkSuffix"])
 
     def test_named_plans_inherit_and_guard_overrides(self):
-        p, _ = self.plan("a", "--model", "example/test", "--set", "budgetUsd=1")
+        p, _ = self.plan("a", "--model", "example/test", "--set", "budgetUsd=1", "--set", "player.clothing=false")
+        self.assertEqual(sha(p["prompts"]["decision"].encode()), "411616bb36363891c065fa001b24ba6a521f8cd58c909434c948407917ec49c0")
         self.assertEqual(p["stream"]["director"], "heuristic")
         self.assertEqual(p["env"]["MEMORY_PERIOD_MODEL"], "example/test")
         folder = records.folder("a")
@@ -70,6 +76,7 @@ class ExperimentTests(unittest.TestCase):
         records.write(folder / "final.json", {"failed": False})
         same, log = self.plan("b", "--from", "a")
         self.assertIn("No differences", log)
+        self.assertEqual(same["env"]["TRACE_CLOTHING"], "0")
         self.assertEqual(same["prompts"], p["prompts"])
         self.plan("b", "--from", "a", "--expect", same["sha256"])
         with self.assertRaisesRegex(ValueError, "Plan changed"):

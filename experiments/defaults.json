@@ -37,7 +37,7 @@
   },
   "player": {
     "roles": true,
-    "clothing": false,
+    "clothing": true,
     "community": true,
     "homeBase": true,
     "edibleLabels": true,

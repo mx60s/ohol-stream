@@ -33,7 +33,7 @@
   "game.checkpointRounds": "Save every N completed rounds, N ≥ 1. A rehearsal lasts one interval unless --rounds selects a multiple.",
   "game.logLimitMiB": "Pruning threshold in MiB for eligible rotated logs over 24 hours old. Active files, checkpoints and world data are outside this threshold.",
   "player.roles": "Ask founders to choose roles during year one. Ask mothers to assign a role when a surviving child turns five. Each prompt lasts one year.",
-  "player.clothing": "Offer wear and undress from age three, clothing searches and a worn-item list. Off in session 009.",
+  "player.clothing": "Offer wear and undress from age three on the ground, clothing searches and a worn-item list. Set false for the session 009 menu.",
   "player.community": "Add community planning and division of labor to the player prompt. Players decide whether to follow it.",
   "player.homeBase": "Add guidance to establish a home base and share supplies. It does not assign a location.",
   "player.edibleLabels": "Append (edible) to food items. Hunger advice is separate. Players still choose what to eat.",
