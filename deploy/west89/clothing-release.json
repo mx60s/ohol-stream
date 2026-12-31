@@ -1,0 +1,29 @@
+{
+  "sourceCommit": "65373b69d3ba8f3d3b2c79a67323a06069450d28",
+  "parent": "f8c7144511f31d1c68ef02bf2071d4806a38911977a2425d8753f4a222e948f9",
+  "version": "e32b9688f9898108aee74a94c7002735948d4e94fa33bea81683026d8330e7fc",
+  "firstSlot": 10,
+  "agentSha256": {
+    "agent.ts": "2c20fcdf7e29ce11bafb7e88dcc9fb356afcb694fe21d10a7e3e4089882754cb",
+    "trace.ts": "3c64da2a4cf72cfdb2abc8fbfea710b84a7913566725c40688db81aa3b219e3f",
+    "traceview.ts": "5d35a12e870956f78f363c9b7fe0757958ae6b136d9570a589614071d925c570",
+    "body.ts": "43dca553de7e64e2c33c98105c6a53d5493df3520fe26201142f2441acd5a95b"
+  },
+  "testSha256": {
+    "fakeGame.ts": "c0fb778706f46d64bc499a723f6d1c3ecc728ba657c1a4c1020372475440e73d",
+    "trace-clothing-search.test.ts": "699d3ae440e6a73d08a237ec6818d3f035dddcedb3579da243e8301ef6f9af93",
+    "trace-wear.test.ts": "f2a3313c2ebd63d28a4c9e162d234ef64d80cdd732ce6ae510875c567245c3de"
+  },
+  "deploymentSha256": {
+    "clothing_reader.py": "568b8614535175d76940bb316ccf0e301f539f72b3181fb0ad1dec472bb92ba6",
+    "clothing_release.py": "587015fa7229a30f9af775af617b33763a1c522384d405dfc5af15ccfa78c567",
+    "roll_clothing.py": "aed589f1cd23f57f95179ab4a2d125b4c99edea62c28d4705133557e83876920"
+  },
+  "offlineProof": {
+    "sha256": "ca46d1c92d37e19d74dd732ac8dbbf62f5c46582448fb318e288d7219fcea9ca",
+    "verified": true,
+    "systemHash": "67f912268790a6283dc53ed500d00ba7e3818606318d9a7f29ab88e56b9e9e04",
+    "nativeHash": "1ebc79df6249f4dd75a955872798accf273046285d43e04a307e85b833a4915d",
+    "tools": 17
+  }
+}

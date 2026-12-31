@@ -13,7 +13,7 @@ import { cleanGoal, EMOTES, REMEMBER_CHARS, WORN_SLOTS, type Action } from "./re
 import { fullSpeechAt, FULL_SPEECH_AGE, FULL_SPEECH_RULE, FULL_SPEECH_LIMIT } from "../game/speech.ts";
 import { SPEECH_RADIUS_TILES, thinkTimingLine } from "./prompt.ts";
 import type { ChatMessage, LlmResult } from "./llm.ts";
-import { emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
+import { TRACE_CLOTHING, emptyMemory, readMemory, type TraceMemory } from "./traceview.ts";
 
 const LOOKUP = "To look up a recipe, call recall with the name of what you want to make as the topic.";
 const RECIPE_BOOK = `Recipe book
@@ -112,13 +112,13 @@ export function traceTools(o: ToolOptions): ToolDef[] {
     tool("eat", "Eat the food you hold. With no food in hand, pick and eat the nearest food, or the food you name. When you are full you only pick the food, and you need empty hands for that.", { target: str }),
     tool("give", "Give what you hold to another person by name or flower. Food is offered directly to a child under 5. Otherwise you set the item down beside the person. Refused food is also set down.", { person: str }, ["person"]),
   );
-  if (o.age >= 3 && !o.carried) out.push(
+  if (TRACE_CLOTHING && o.age >= 3 && !o.carried) out.push(
     tool("wear", "Put on the clothing you hold. If it replaces something, you take the old item in hand."),
     tool("undress", `With empty hands, take off one item by slot: ${WORN_SLOTS.map((name, i) => `${i} ${name}`).join(", ")}.`,
       { slot: { ...int, minimum: 0, maximum: WORN_SLOTS.length - 1 } }, ["slot"]),
   );
   if (o.age >= 3) out.push(tool("use_on_person",
-    "Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress a child under 5 on the ground or treat a wound. Food does not heal wounds.",
+    `Use what you hold or your bare hands directly on another person, by name or flower. You walk to them first. You can feed someone with food, dress ${TRACE_CLOTHING ? "a child under 5 on the ground" : "a small child"} or treat a wound. Food does not heal wounds.`,
     { person: str }, ["person"]));
   if (o.age >= 10) out.push(tool("pick_up_baby", 'Pick up a child under 5 with empty hands. Use a name, a flower or "my baby" for your own baby in view. A woman aged 14 to 40 automatically nurses any hungry baby she picks up. Each pickup costs her 1 food, even if the baby refuses. The child’s food stops draining in her arms.', { person: str }, ["person"]));
   out.push(

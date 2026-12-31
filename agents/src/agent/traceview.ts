@@ -537,12 +537,14 @@ export function traceWeather(heat: number): string {
   return `${label}.`;
 }
 
+export const TRACE_CLOTHING = process.env.TRACE_CLOTHING !== "0";
+
 /** The closing line of every world message: hands, food and heat as they are now. */
 export function statusLine(c: ViewCtx): string {
   const w = c.w;
   // Keep the final line machine-readable. Identical shoes occupy different slots.
   const worn = w.self?.clothing.flatMap((item, slot) => item.id > 0 ? [slot + " " + c.gd.name(item.id)] : []) ?? [];
-  return (worn.length ? "Wearing (slot and item): " + worn.join(", ") + ".\n" : "") +
+  return (TRACE_CLOTHING && worn.length ? "Wearing (slot and item): " + worn.join(", ") + ".\n" : "") +
     `Hands: ${handsText(c)}. Food: ${w.food} of ${w.foodCapacity}. Weather: ${traceWeather(w.heat)}`;
 }
 
@@ -1724,11 +1726,13 @@ indexTopic("furnace|kiln furnace|smelter", "Adobe Kiln", "Forge", "Adobe Oven");
 indexTopic("water container|water vessel|carry water|water carrier|water storage", "Bowl of Water", "Empty Water Pouch", "Full Water Pouch", "Empty Bucket");
 indexTopic("collect water in a bowl|water bowl|bowl filled with water|bowl with water|water in a bowl|clay bowl of water|fill bowl with water", "Bowl of Water");
 indexTopic("water pouch|water bag|water skin|waterskin|canteen|water flask", "Empty Water Pouch", "Full Water Pouch");
-indexTopic("fur pouch|rabbit fur pouch|rabbit skin pouch|pouch from rabbit fur|rabbit fur water pouch", "Empty Water Pouch");
-indexTopic("forge bellows|bellows for forge|smithing bellows|blacksmith bellows", "Bellows");
-indexTopic("iron ingot|bar of iron|iron bar", "Wrought Iron");
-indexTopic("hog cut treatment|treat hog cut", "Clean Hog Cut", "Sterile Wool Pad");
-indexTopic("copper needle|sewing needle substitute", "Bone Needle", "Needle and Thread");
+if (TRACE_CLOTHING) {
+  indexTopic("fur pouch|rabbit fur pouch|rabbit skin pouch|pouch from rabbit fur|rabbit fur water pouch", "Empty Water Pouch");
+  indexTopic("forge bellows|bellows for forge|smithing bellows|blacksmith bellows", "Bellows");
+  indexTopic("iron ingot|bar of iron|iron bar", "Wrought Iron");
+  indexTopic("hog cut treatment|treat hog cut", "Clean Hog Cut", "Sterile Wool Pad");
+  indexTopic("copper needle|sewing needle substitute", "Bone Needle", "Needle and Thread");
+}
 indexTopic("bucket|wooden bucket|water bucket|bucket of water", "Empty Bucket", "Full Bucket of Water");
 indexTopic("water source|freshwater|fresh water|water supply|watering hole|pond water", "Canada Goose Pond", "Natural Spring", "Shallow Well");
 indexTopic("goose pond|pond with goose|pond with egg|water pond", "Canada Goose Pond", "Canada Goose Pond with Egg");
@@ -1894,10 +1898,13 @@ const gameProducts = new Map<string, { products: string[]; removal?: string }>([
 
 // Cross-references appear in the explicit lookup answer. They are separate
 // from the retained page and never get added to sightings or receipts.
-const bookReferences = new Map<string, string[]>([
+const clothingReferences: [string, string[]][] = TRACE_CLOTHING ? [
   ["Rabbit Fur", ["Rabbit Fur Loincloth", "Rabbit Fur Hat", "Rabbit Fur Coat"]],
   ["Two Pieces of Cut Rabbit Fur", ["Rabbit Fur Shoe", "Four Pieces of Cut Rabbit Fur"]],
   ["Four Pieces of Cut Rabbit Fur", ["Empty Water Pouch"]],
+] : [];
+const bookReferences = new Map<string, string[]>([
+  ...clothingReferences,
   ["Cold Goose Egg", ["Omelette"]],
   ["Hot Flat Rock", ["Omelette"]],
   ["Cooked Omelette (still on hot rock)", ["Omelette"]],
@@ -2013,7 +2020,7 @@ function garmentTitles(gd: GameData, words: string): string[] {
 
 function subjectTitles(gd: GameData, topic: string, words: string): string[] {
   const key = subjectKey(words.replace(/^how (?:can i|do i|to) /, ""));
-  const garments = garmentTitles(gd, words);
+  const garments = TRACE_CLOTHING ? garmentTitles(gd, words) : [];
   if (garments.length) return garments;
   // A shared note is a physical item. Only an explicit topic opens this part
   // of the catalog. Personal notes, people and exact object names retain priority.
@@ -2326,7 +2333,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const where = /^(?:where (?:is|are|to find|can i find)|find|location of|nearest|closest) (?:an? |the )?(.+)$/.exec(t.toLowerCase().trim());
   const dress = /^(?:how (?:do i|can i|to) )?(wear|put on|take off|remove|undress)(?: (?:my |a |the )?(.+))?$/.exec(key);
   const garment = dress?.[2] ? c.gd.idByName(single(dress[2])) : null;
-  if (c.traceRecipeOnly && dress && (dress[2]
+  if (TRACE_CLOTHING && c.traceRecipeOnly && dress && (dress[2]
     ? /^(?:clothes|clothing|garments?|shoes?|hat|coat|skirt|backpack)$/.test(dress[2]) ||
       (garment != null && /^[hbtsp]$/.test(c.gd.get(garment)?.clothing ?? ""))
     : /^(?:wear|undress)$/.test(dress[1]))) {
