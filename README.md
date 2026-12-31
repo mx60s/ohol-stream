@@ -1,6 +1,6 @@
 # OHOL experiments
 
-Run a colony of language models on the native One Hour One Life server. Start here on private `main`. [Experiment defaults](experiments/defaults.json) define the game, player, model, personality and stream. The sibling `ohol-traits` repository owns the optional Qwen model and calibration.
+Run a colony of language models on the native One Hour One Life server. [Experiment defaults](experiments/defaults.json) define the game, player, model, personality and stream. The optional Qwen setup requires access to the private `ohol-traits` repository.
 
 ## First run
 
@@ -60,4 +60,4 @@ The example restores the end of turn 7 and starts with turn 8 in a new directory
 
 ## West 89
 
-`./ohol verify-west` checks the session 009 release from Git tag `west89/s009` offline. The tag preserves the deployed game, controller sources, viewers and checkpoint proof. The ongoing world, secrets and external volumes stay with its existing host. The new launcher never resumes, publishes or replaces that world. The [research index](docs/research/INDEX.md) records its history. Retrieve the older Fly manual with `git show 8c7a59e:README.md`.
+`./ohol verify-west` checks the session 009 release at commit `0baf775` offline. The snapshot preserves the deployed game, controller sources, viewers and checkpoint proof. The ongoing world, secrets and external volumes stay with its existing host. The new launcher never resumes, publishes or replaces that world. The [research index](docs/research/INDEX.md) records its history. Retrieve the older Fly manual with `git show 8c7a59e:README.md`.

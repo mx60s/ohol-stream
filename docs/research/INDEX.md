@@ -6,7 +6,7 @@ Where to find things, with a short summary of each run. All times are Pacific.
 
 **Verified on 31 December 2026, session 009, release `f8c7144511f3`.** The live [stream](https://mvonebers.com/ohol-agents/stream.html) and [research site](https://mvonebers.com/ohol-agents/index.html?west=89) use a Modal game. The Fly instructions below describe older runs. Booting Fly would start a different world.
 
-For new experiments use the [launcher on private main](../../README.md) and [versioned defaults](../../experiments/defaults.json). Run `./ohol verify-west` for the pinned session 009 archive. Inspect its release with `git show west89/s009:opt/client/release.json`. The [clothing overlay](../../deploy/west89/clothing-release.json) records the planned change from session 010.
+For new experiments use the [experiment launcher](../../README.md) and [versioned defaults](../../experiments/defaults.json). Run `./ohol verify-west` for the pinned session 009 archive. Inspect its release with `git show 0baf775:opt/client/release.json`. The [clothing overlay](../../deploy/west89/clothing-release.json) records the planned change from session 010.
 
 The following table documents the original host handoff under `~/Documents/Codex/2026-12-15/he/work/west89/`. These historical paths are unnecessary for new runs.
 
@@ -30,7 +30,7 @@ On December 31 the public camera returned to the original TypeScript director wi
 
 ### What Git can recover
 
-- `~/ohol-stream` has two remotes. `origin` is `MTS-Now/ohol-multiagent`. `public` is `mx60s/ohol-agents`, which publishes the viewer. The 13 commits from `678963f` to `bf5ab07` changed only `viewer/`. Their accompanying server tree predates West 89.
+- The experiment code lives in [mx60s/ohol-stream](https://github.com/mx60s/ohol-stream). The separate [mx60s/ohol-agents](https://github.com/mx60s/ohol-agents) repository publishes the viewer. The 13 commits from `678963f` to `bf5ab07` changed only `viewer/`. Their accompanying server tree predates West 89.
 - The West manifest names `9b360be` as its base. Excluding the generated commit marker, 431 of 490 files match, 48 differ and 11 are absent at that revision. The differences include tests, prompts, loop recovery, memory and native patches. Verify the client against `checkpoint89/delta/client.sha256` and `frozen.sha256` before treating a checkout as equivalent.
 - `~/.codex/worktrees/qwen-repeat-pilot/ohol-stream/deploy/study/west/` and the sibling study folder `work/traits50/` describe earlier Qwen experiments. `~/ohol-traits` is a separate repository. These are useful for ancestry. The release and recorded calls establish what West 89 used.
 
