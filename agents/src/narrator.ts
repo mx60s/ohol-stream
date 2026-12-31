@@ -6,8 +6,6 @@
 // PERSONA and README). Facts come from the input; the comedy is in the framing.
 
 import type { Llm } from "./agent/llm.ts";
-import type { EventLog } from "./events.ts";
-import type { Population } from "./population.ts";
 import type { AgentView, RunEvent } from "./api-types.ts";
 import { cleanProse, quoteData } from "./safety.ts";
 import { config } from "./config.ts";
@@ -37,6 +35,12 @@ import { inQuietHours } from "./quiet.ts";
 
 const DIRS = ["east", "northeast", "north", "northwest", "west", "southwest", "south", "southeast"];
 
+interface NarratorLog {
+  since(seq: number, max: number): RunEvent[];
+  emitEvent(kind: "narration", line: { text: string }): void;
+  write(file: string, record: unknown): void;
+}
+
 export class Narrator {
   private lastSeq = 0;
   private history: string[] = [];
@@ -44,7 +48,13 @@ export class Narrator {
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
 
-  constructor(private pop: Population, private log: EventLog, private llm: Llm, private intervalMs: number, private model?: string) {}
+  constructor(
+    private pop: { halted: boolean; state(): { agents: AgentView[] } },
+    private log: NarratorLog,
+    private llm: Pick<Llm, "chat" | "overBudget">,
+    private intervalMs: number,
+    private model?: string,
+  ) {}
 
   start() {
     this.timer = setInterval(() => void this.tick(), this.intervalMs);
@@ -54,7 +64,7 @@ export class Narrator {
     if (this.timer) clearInterval(this.timer);
   }
 
-  private async tick() {
+  async tick() {
     if (this.busy) return;
     if (inQuietHours(config.narratorQuietHours, config.narratorQuietTz)) return;
     if (this.pop.halted) return this.stop();

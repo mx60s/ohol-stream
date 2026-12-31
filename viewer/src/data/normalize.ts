@@ -96,6 +96,10 @@ function normRun(v: unknown): RunInfo {
   const ds = isObj(r.dailySpend) ? r.dailySpend : null;
   return {
     id: str(r.id, "unknown"),
+    label: strOrNull(r.label) ?? undefined,
+    narration: strOrNull(r.narration) ?? undefined,
+    activeMs: numOrNull(r.activeMs) ?? undefined,
+    round: numOrNull(r.round) ?? undefined,
     startedAt: num(r.startedAt),
     model: str(r.model, "unknown model"),
     memoryMode: r.memoryMode === "persistent" ? "persistent" : "per-life",
@@ -369,6 +373,20 @@ export function normMap(v: unknown): MapResponse {
 export function normMinimap(v: unknown): MinimapResponse {
   const r = isObj(v) ? v : {};
   const block = typeof r.block === "number" && r.block >= 1 && r.block <= 64 ? Math.floor(r.block) : 1;
+  if (typeof r.runId === "string" && Array.isArray(r.rows)) {
+    let count = 0, previousY = -Infinity, end = -Infinity;
+    for (const row of r.rows) {
+      if (!Array.isArray(row) || row.length !== 4 || !row.every(Number.isSafeInteger)) throw new Error("Invalid map row");
+      const [x, y, biome, n] = row;
+      if (Math.abs(x) > 1e7 || Math.abs(y) > 1e7 || n < 1 || biome < 0 || biome > 255 ||
+          y < previousY || (y === previousY && x < end) || (count += n) > 2_000_000)
+        throw new Error("Invalid map coverage");
+      previousY = y;
+      end = x + n;
+    }
+    if (count !== r.count || block !== 1) throw new Error("Incomplete map");
+    return {block, runId:r.runId, count, rows:r.rows, cells:[]};
+  }
   return { block, cells: normMap({ cells: r.cells }).cells, ...(typeof r.runId === "string" ? { runId: r.runId } : {}) };
 }
 

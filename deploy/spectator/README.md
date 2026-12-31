@@ -1,30 +1,42 @@
-# Live Jev director
+# Spectator
 
-This is the camera integration for the [live stream](https://mvonebers.com/ohol-agents/stream.html). It runs separately from the game, does not change the players' inputs and leaves narration off.
+Run `./ohol stream NAME` from the repository root. Open [the browser source](http://127.0.0.1:8790/stream.html) in OBS at 1920 × 1080 or use the [overview](http://127.0.0.1:8790/index.html). The command prints the actual URLs if the port differs. Ctrl-C closes only this viewer and camera. A stopped run displays its last position without making model calls.
 
-## What controls the picture
+## Setup
 
-1. The West 89 observer publishes an already filtered frame. The private Modal service `ohol-west89-jev` takes no input from the browser. Its single worker reads the latest frame from that feed. Only the worker has an OpenRouter key. There is no game volume or game control connection.
-2. `engine/engine.mts` maps the people, speech, public actions, inventions and visible animals to the original [Director](../../agents/src/director.ts) and [Jev client](../../agents/src/jev.ts). The five imported source files are byte-identical to those in the original November checkout. The generated Git export under `engine/original/` is ignored. The build verifies every file against the pinned Git commit. Do not edit the export.
-3. The settings match the original Fly setup. TypeSafe Jev 1.13 weighs in on the subject and cutaways. Model and local scores have equal weight. The director checks for a switch after at least 30 seconds on a person, normally checks every 10 seconds thereafter, and rotates by four minutes. The death hold is eight seconds. Cutaways last up to ten seconds with a 0.70 threshold. Timing follows fresh public frames, so a slow round can delay a switch. Private goals, model notes and narrator lines are unavailable to this camera.
-4. `selection.py` is mounted in the existing spectator API. The API requests a decision for each new active frame while people view the site. It shares the result across viewers without blocking the picture on a model reply. It checks identity by life, including a death immediately followed by a newborn in the same slot. Only the selected subject, shot timing and validated cutaway are public. A viewer may pin a living player locally.
-5. If a Jev call fails the original director can use its local scores. The spectator uses the frame's family rotation while warming up or if there is no valid, recent selection. The in-game heuristic director also still writes its old logs. Those logs are not evidence of what the public stream showed.
+Use Node 24 and Python 3.12. The root setup provides the Python environment. Install the viewer once with `npm --prefix viewer ci` and generate its art with `npm --prefix viewer run assets`. The generated PNGs and object index must match [the recorded digest](../../viewer/art.sha256). They use OneLifeData7 at the [server data revision](../../server/sources.env). Each stream builds into a fresh temporary directory and serves only that build and the read-only API.
 
-## Reproduction and checks
+## Before running the game
 
-The existing spectator lives under `$WEST89_ROOT/stream89`. On the study Mac the parent is `~/Documents/Codex/2026-12-15/he/work/west89`. The API entry point is `station89.py`. Its `view` function binds the private worker's `decide` method to `Selection`. In `routes89.py`, the state handler applies the selection after retrieving a cached frame. This allows the shot to change between map updates. The API resolves this folder via `OHOL_SPECTATOR_SOURCE` or `~/ohol-stream/deploy/spectator`. The site is the separate `public/main` worktree under `stream89/pages`. See the [source map](../../docs/research/INDEX.md#west-89-source-map).
+Set the [stream options](../../experiments/defaults.json) on the experiment. The viewer reads the saved `resolved.json` for that run.
 
-Run these checks from this directory with Node 24, the study environment's Python 3.12 and a local Git object for the commit in `engine/pins.json`. The pin command regenerates only local build inputs. The tests use no model credits.
+| Setting | Effect |
+| --- | --- |
+| `enabled`, `port` | Enable the separate stream command and select its loopback port. |
+| `director`, `jevModel` | Use the shared TypeScript director in `jev` or `heuristic` mode. |
+| `intervalMs`, `minDwellMs`, `maxDwellMs` | Reconsider a shot every 10 seconds after at least 30 seconds. Jev rotates families by four minutes. |
+| `deathHoldMs`, `cutawayMs`, `cutawayP` | Stay with a death for eight seconds and allow ten-second cutaways at a 0.70 threshold. |
+| `narratorIntervalMs`, `narratorModel` | Zero disables narration. For example, 90000 requests an occasional caption for the ticker, independently of camera selection. |
+
+Jev and narration use `OPENROUTER_API_KEY` and can incur charges while the feed has viewers. Their spending is separate from the player budget. For a free camera choose `heuristic` and leave narration off. Mock experiments force those settings and show a MOCK label.
+
+## Data flow
+
+1. [source.py](source.py) checks the run identity, reads completed observations and filters actions, speech, food and inventions. [terrain.py](terrain.py) accumulates terrain from actual sightings.
+2. [engine.mts](engine/engine.mts) passes public events to the existing [Director](../../agents/src/director.ts) and optional [Narrator](../../agents/src/narrator.ts). One decision serves all viewers. The first living person fills the frame while the camera starts.
+3. [routes.py](routes.py) serves public fields. [selection.py](selection.py) checks life IDs, cutaways and death holds, including immediate reuse of an agent slot. A browser pin affects only its viewer.
+4. `logs/stream.jsonl` records the selected focus, frame, latest caption and cumulative usage. To estimate stream spend, take the last `meta.costUsd` and `meta.narratorCostUsd` for each `session`, then sum across sessions. These are observed provider receipts. A final interrupted call may be absent.
+
+For external hosting, point an HTTPS reverse proxy at this loopback port, forward site and API paths together, and disable response buffering for `/api/stream`. Keep run folders and game services private. The command creates no public endpoint or deployment.
+
+## Offline tests
+
+From the repository root with the Python environment prepared:
 
 ```sh
-export WEST89_ROOT="$HOME/Documents/Codex/2026-12-15/he/work/west89"
-node --no-warnings --experimental-transform-types engine/pin.mts
-node --no-warnings --experimental-transform-types --test engine/test.mts
-python3 -B test_selection.py
+.venv/bin/python -B -m unittest discover -s deploy/spectator
+OHOL_NO_DOTENV=1 NARRATOR_QUIET_HOURS='' node --experimental-transform-types --test deploy/spectator/engine/test.mts
+npm --prefix viewer test
 ```
 
-Use `director_service.py status` with the existing Modal Python environment for private counters. It does not ask Jev a question. A cold worker has no counters. The `probe` command can make a paid decision on the latest real frame. The operator can compare the worker's last focus with the public state at the same round. The `ongoing/costs.py` report includes the camera's OpenRouter receipts and the Modal billing report.
-
-For an intentional release, deploy the private class with `director_service.py deploy` and check a real verdict before changing the spectator API. If the selector or API changes, publish `stream89/station89.py deploy` from its existing location too. A spectator release requires no game deployment or save restore. An existing OBS source receives the selected subject from the state feed. Refresh the browser source to pick up viewer changes.
-
-The first live verification on December 31, 2026 observed the director and the website both following slot a13 at round 61,525 and a08 at 61,526. The frame fallback still chose a15. The frontend at `bf5ab077fb` passed mobile and desktop pin and unpin checks.
+The December 31 public deployment is archived at Git tag `west89/s009`, including the Modal observer, worker, archive API and Pages viewer. [release.json](release.json) records the historical hashes. That deployment used its own West 89 resources and a fallback family rotation. Use the tag for comparison only. New streams use local data by default and never contact the old observer unless a viewer explicitly selects `?west=89`.

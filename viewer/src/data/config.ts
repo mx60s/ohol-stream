@@ -1,6 +1,8 @@
 // Where the site's data comes from. Resolved once per page load.
 //
 //   ?fixture=<name>          serve viewer/fixtures/<name>/*.json (no API calls at all)
+//   ?spectator=1             local read-only spectator feed
+//   ?west=89                 read-only West 89 spectator data
 //   ?api=<url>               live agents service at <url>
 //   VITE_API_URL=<url>       build-time default (same as the dashboard's api.ts)
 //   VITE_API_URL=same-origin the site is served by the agents service itself
@@ -9,13 +11,16 @@
 //
 // "replay" / "mock" values (dashboard-only modes) are ignored here and fall back to localhost.
 
+declare const __WEST_SITE_VERSION__: string;
+const WEST_89 = "https://mmcr-paper--ohol-west89-spectator-view.us-east.modal.run";
+
 export type DataMode = { kind: "http"; base: string } | { kind: "fixture"; name: string };
 
 export function resolveDataMode(search: string, envUrl: string | undefined): DataMode {
   const q = new URLSearchParams(search);
   const fixture = q.get("fixture")?.trim();
   if (fixture) return { kind: "fixture", name: fixture };
-  const raw = (q.get("api") ?? envUrl ?? "").trim();
+  const raw = (q.get("api") ?? (q.get("west") === "89" ? WEST_89 : envUrl) ?? "").trim();
   if (raw.startsWith("fixture:")) return { kind: "fixture", name: raw.slice("fixture:".length) };
   if (raw === "same-origin") return { kind: "http", base: "" };
   if (/^https?:\/\//i.test(raw)) return { kind: "http", base: raw.replace(/\/+$/, "") };
@@ -25,12 +30,21 @@ export function resolveDataMode(search: string, envUrl: string | undefined): Dat
 const search = typeof window !== "undefined" ? window.location.search : "";
 const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
 
-export const dataMode: DataMode = resolveDataMode(search, env?.VITE_API_URL);
+const local = env?.VITE_SPECTATOR === "1" || new URLSearchParams(search).get("spectator") === "1";
+export const dataMode = resolveDataMode(search, local ? "same-origin" : env?.VITE_API_URL);
+
+export const west89 = dataMode.kind === "http" && dataMode.base === WEST_89;
+
+export const publicFeed = west89 || (local && dataMode.kind === "http");
+
+export function isBroadcast(id?: string | null): boolean {
+  return id === "pilot-v38-89-west" || !!id?.startsWith("colony-");
+}
 
 /** Query params that select the data source; carried over on every internal link. */
-const CARRY = ["fixture", "api"] as const;
+const CARRY = ["fixture", "api", "spectator"] as const;
 
-export type SitePage = "home" | "stream" | "agent" | "study" | "replay" | "people" | "families" | "about" | "agents";
+export type SitePage = "home" | "stream" | "agent" | "study" | "replay" | "people" | "families" | "tech" | "about" | "agents";
 const FILES: Record<SitePage, string> = {
   home: "index.html",
   stream: "stream.html",
@@ -39,6 +53,7 @@ const FILES: Record<SitePage, string> = {
   replay: "replay.html",
   people: "people.html",
   families: "families.html",
+  tech: "tech.html",
   about: "about.html",
   agents: "agents.html",
 };
@@ -54,6 +69,10 @@ export function pageHref(page: SitePage, params: Record<string, string | number 
   for (const k of CARRY) {
     const v = cur.get(k);
     if (v) out.set(k, v);
+  }
+  if (west89) {
+    if (!out.has("api")) out.set("west", "89");
+    if (typeof __WEST_SITE_VERSION__ !== "undefined") out.set("v", __WEST_SITE_VERSION__);
   }
   for (const [k, v] of Object.entries(params)) if (v != null && v !== "") out.set(k, String(v));
   const qs = out.toString();

@@ -1,0 +1,70 @@
+.tech-credit { display:flex; align-items:center; gap:2px 12px; flex-wrap:wrap; color:var(--ink-3); font-size:var(--fs-sm); }
+.tech-records { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); list-style:none; margin:0; padding:0; column-gap:24px; }
+.tech-records li { display:grid; grid-template-columns:40px minmax(0,1fr); align-content:center; padding:10px 0; column-gap:12px; border-top:var(--hair-line); }
+.tech-records li > span:first-child { display:grid; place-items:center; grid-row:span 2; }
+.tech-records strong { overflow-wrap:anywhere; }
+.tech-credit a { font-weight: 600; overflow-wrap: anywhere; }
+.craft-browser { scroll-margin-top: 12px; }
+.craft-browser .craft-tools { gap: 12px; margin-bottom: 18px; }
+.craft-tools .search { min-width: 0; flex: 1; max-width: 440px; }
+.craft-tools .search, .craft-tools .craft-mobile { height: 38px; font-size: 15px; }
+.craft-tools .seg2 button { padding: 8px 16px; }
+.craft-tools .craft-mobile { display: none; }
+.craft-columns { display: grid; grid-template-columns: 218px minmax(0,1fr); align-items: start; gap: 20px; }
+.craft-sections { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; }
+.craft-sections button {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 10px 12px; border: none; border-bottom: var(--hair-line);
+  text-align: left; font: 600 14px var(--font-body); color: var(--ink); background: none; cursor: pointer;
+}
+.craft-sections button:first-child { font-weight: 800; }
+.craft-sections button:last-child { border-bottom: 0; }
+.craft-sections button:hover { background: var(--paper-white); }
+.craft-sections button[aria-pressed=true] { box-shadow: inset 4px 0 var(--grass-dark); background: var(--gloss), var(--grad-butter); }
+.craft-sections small { font-weight: 500; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.craft-shelf { min-width: 0; }
+.craft-row { padding: 12px 16px 16px; border-top: var(--hair-line); }
+.craft-row h3 { font: 750 15px var(--font-body); margin: 0 0 10px; color: var(--ink-2); }
+.craft-items { display: grid; grid-template-columns: repeat(var(--cols),minmax(0, 1fr)); list-style: none; gap: 10px; padding: 0; margin: 0; }
+.craft-item {
+  position: relative; display: flex; width: 100%; height: 100%; min-height: 116px;
+  flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px;
+  padding: 8px 4px; border-radius: 10px; text-align: center;
+  font: 600 13px/1.25 var(--font-body); overflow-wrap: anywhere; text-wrap: balance;
+}
+.craft-icon { width: 48px; height: 48px; flex: none; }
+.craft-item.future { background: #ede6d4; color: var(--ink-2); border: 1px dashed #b9a884; }
+.craft-item.future canvas { opacity: .78; }
+.craft-item.known {
+  color: var(--ink); border: 1px solid #7e9d56; background: linear-gradient(#fffff8,#e4efcf);
+  cursor: pointer; box-shadow: 0 2px 0 #bdc099;
+}
+.craft-item.known small { margin-top: auto; color: #345721; font-weight: 750; font-size: 11.5px; }
+.craft-item.known:hover, .craft-item.known[aria-pressed=true] { box-shadow: 0 0 0 2px #496c30; }
+.craft-first { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 12px; background: var(--paper-white); border: var(--hair-line); margin-top: 12px; border-radius: 8px; }
+.craft-first b { font-size: 14px; }
+@media (max-width: 1150px) {
+  .craft-columns { grid-template-columns: 195px minmax(0,1fr); gap: 12px; }
+  .craft-items { gap: 6px; }
+  .craft-item { font-size: 12px; }
+}
+@media (max-width: 1050px) {
+  .craft-columns { display: block; }
+  .craft-sections { display: none; }
+  .craft-tools .craft-mobile { display: block; max-width: 100%; }
+  .tech-records { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .craft-items { grid-template-columns: repeat(min(4,var(--cols)), minmax(0,1fr)); }
+}
+@media (max-width: 720px) {
+  .craft-tools .search, .craft-tools .craft-mobile { flex: 1 1 45%; min-width: 0; max-width: none; font-size: 16px; }
+  .craft-tools .seg2 { display: flex; width: 100%; }
+  .craft-tools .seg2 button { flex: 1; padding: 8px 4px; }
+  .craft-row { padding: 12px 10px; }
+}
+@media (max-width: 490px) {
+  .craft-items { grid-template-columns: repeat(min(var(--small),var(--cols)),minmax(0,1fr)); }
+  .craft-browser .craft-tools { gap: 8px; }
+  .craft-tools .search, .craft-tools .craft-mobile { flex: 1 1 100%; width: 100%; }
+}
