@@ -48,7 +48,7 @@ def healthy(c, expected):
     return h["turn"]
 
 
-def kernel(ancestors, child):
+def kernel(ancestors, child, early=None):
     key = KEY
     def run(n, stamp):
         import hashlib, sys, modal
@@ -63,6 +63,16 @@ def kernel(ancestors, child):
                 ("admission","handoff89:v2"), ("reader","handoff89:reader-v1"),
                 ("transfer","handoff89:transfer-v1"), ("reconnect",bridge.RELEASE), ("clothing",key))
             records = (*ancestors, child)
+            if early is not None:
+                entries += (("early-clothing","handoff89:early-clothing-v1"),)
+                records += (early,)
+                assert early["firstSlot"] == 10 and early["verified"] and early["cost"] == 0
+                assert bridge.digest({k:v for k,v in early.items() if k != "version"}) == early["version"]
+                assert c.get("clothing89:pause") == early["intent"]
+                assert c.get("s009:job") == early["intent"]["job"]
+                saved = c.get("s009:status")
+                assert bridge.digest(saved) == early["receipt"] and saved["backup"]["sha"] == early["source"]
+                assert set(early["files"]) == {"/opt/driver/bridge.py", "/opt/guard/clone.py"}
             last = stamp
             for (_, pointer), meta in zip(entries, records, strict=True):
                 assert c.get(pointer) == meta and meta["parent"] == last
@@ -72,7 +82,8 @@ def kernel(ancestors, child):
                 assert ref["verified"] and ref["cost"] == 0
             for record in (records[3], child):
                 assert bridge.digest({k:v for k,v in record.items() if k != "version"}) == record["version"]
-            for name, expected in child["files"].items():
+            pins = child["files"] if early is None else {**child["files"], **early["files"]}
+            for name, expected in pins.items():
                 p = Path(name)
                 assert p.resolve() == p and hashlib.sha256(p.read_bytes()).hexdigest() == expected
             for (name, _), meta in zip(entries, records, strict=True):
