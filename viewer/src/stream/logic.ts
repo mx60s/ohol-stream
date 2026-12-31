@@ -2,7 +2,8 @@
 // interpolation, camera smoothing, crowd fan-out, held-object lookup, ticker
 // selection. Tested in tests/stream.test.mjs.
 
-import type { Cutaway, MapCellTuple, PlayerView, RunEvent, Traits } from "../api-types.ts";
+import { west89Family } from "./family.ts";
+import type { AgentView, Focus, LifeRecord, Cutaway, MapCellTuple, PlayerView, RunEvent, Traits } from "../api-types.ts";
 import { NAME_NUMERAL, cleanText, cueOfSay, deathReasonText, displayName, truncate } from "../shared/format.ts";
 
 // ================================================================== trait tags
@@ -117,6 +118,32 @@ export function focusTransition(from: Cam | null, to: Cam, panMaxTiles = 12): "s
   return d <= 0.01 ? "snap" : d <= panMaxTiles ? "pan" : "fade";
 }
 
+/** The camera can keep a life on screen briefly after its slot has been reassigned. */
+export function cameraSubject(focus: Pick<Focus, "agentId" | "lifeId" | "since"> | null, agents: readonly AgentView[],
+  players: readonly PlayerView[], byId: Record<string, LifeRecord>, events: readonly RunEvent[]) {
+  const agent = agents.find(a => a.agentId === focus?.agentId && (!focus.lifeId || a.lifeId === focus.lifeId)) ?? null;
+  const lifeId = focus?.lifeId ?? agent?.lifeId;
+  const life = lifeId ? byId[lifeId] : undefined;
+  const pid = life?.playerId ?? agent?.playerId;
+  const player = players.find(p => lifeId && p.lifeId ? p.lifeId === lifeId : p.id === pid);
+  const focusPlayerId = player?.id ?? pid ?? null;
+  let deathEv: RunEvent | null = null;
+  if (focus?.agentId && life) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i];
+      if (e.t < life.bornAt) break;
+      if (e.kind !== "death") continue;
+      const dead = e.playerId ?? e.data?.playerId;
+      if (dead != null ? dead === life.playerId : e.agentId === focus.agentId && e.t >= focus.since - 15_000) {
+        deathEv = e;
+        break;
+      }
+    }
+  }
+  const focusDead = !!focus?.agentId && (!!deathEv || life?.status === "dead" || (!player && agent?.status === "dead"));
+  return { agent, life, player, focusPlayerId, deathEv, focusDead };
+}
+
 // ================================================================== cutaways
 
 /** an animal on a tile this far (or less) from its last known one is the same animal */
@@ -157,7 +184,10 @@ export function cutawayShot(c: Cutaway | null | undefined, now: number, players:
   const label = c.label;
   const t = c.target;
   if (t.type === "person") {
-    const p = players.find((q) => (t.lifeId && q.lifeId === t.lifeId) || (t.playerId != null && q.id === t.playerId));
+    // Reject conflicting identifiers, especially if a slot already has its next player.
+    const p = players.find(q => (t.lifeId || t.playerId != null) &&
+      (!t.lifeId || q.lifeId === t.lifeId) && (t.playerId == null || q.id === t.playerId) &&
+      (q.agentId == null || q.agentId === t.id));
     return p ? { key, label, playerId: p.id, spot: null } : null;
   }
   if (t.type === "animal") return { key, label, playerId: null, spot: trackAnimal(cells, names, t) ?? { x: t.x, y: t.y } };
@@ -196,7 +226,7 @@ export type Held = { kind: "baby"; playerId: number | null; name: string | null 
 export function parseHeld(held: string | null | undefined): Held | null {
   const s = (held ?? "").trim();
   if (!s || /^(nothing|none|empty)$/i.test(s)) return null;
-  const m = /^baby\b\s*(?:#\s*(\d+)|(.*))$/i.exec(s);
+  const m = /^baby\b:?\s*(?:#\s*(\d+)|(.*))$/i.exec(s);
   if (m) return { kind: "baby", playerId: m[1] ? Number(m[1]) : null, name: m[2]?.trim() || null };
   return { kind: "object", name: s };
 }
@@ -264,7 +294,7 @@ export function shortAgo(t: number | null | undefined, now: number): string {
 export interface TickerItem {
   key: string;
   text: string;
-  kind: "birth" | "death" | "naming" | "craft";
+  kind: "birth" | "death" | "naming" | "craft" | "update";
 }
 
 const NAMING_RE = /^\s*(YOU ARE|I AM|YOUR NAME IS|MY NAME IS)\s+([A-Z][A-Z'-]*(?:\s+[A-Z][A-Z'-]*)?)\s*[.!]?\s*$/i;
@@ -376,24 +406,6 @@ export function recentOf(events: readonly RunEvent[], agentId: string | null | u
     if (e.kind === kind && e.agentId === agentId) out.push(e);
   }
   return out;
-}
-
-/**
- * When the agent set its current goal, if the event feed shows it: the time of its latest "set goal" action
- * (data.goalChanged) since `sinceT` whose text is the goal now shown. Null when the feed has no such event
- * (goals set another way, or set before the events kept): the age is then simply not shown.
- */
-export function goalSetTime(events: readonly RunEvent[], agentId: string | null | undefined, goal: string | null | undefined, sinceT: number): number | null {
-  if (!agentId || !goal) return null;
-  for (let i = events.length - 1; i >= 0; i--) {
-    const e = events[i];
-    if (e.t < sinceT) break;
-    if (e.kind !== "action" || e.agentId !== agentId) continue;
-    const d = e.data as { goalChanged?: unknown; action?: { type?: unknown; text?: unknown } } | undefined;
-    if (d?.goalChanged !== true || d.action?.type !== "goal") continue;
-    return d.action.text === goal ? e.t : null;
-  }
-  return null;
 }
 
 // ================================================================== headline numbers
@@ -533,24 +545,6 @@ export interface SpeechBubble {
   emote?: string;
 }
 
-/** the emote word of the thinking mark (stream only: an agent in a thinking turn) */
-export const THINKING = "THINKING";
-
-/**
- * Marks from the agents' state for the camera, viewer only (nothing an agent perceives): a thinking mark over every
- * agent in a thinking turn, for as long as it lasts, and the latest in-game emote on a character (the emote action, or
- * one the server shows) for EMOTE_MS. Not for someone with a speech bubble or cue on screen (`speaking`).
- */
-export function stateMarks(agents: readonly { status: string; playerId: number | null; thinking?: boolean; emote?: { word: string; at: number } | null }[], now: number, speaking: ReadonlySet<number> = new Set()): SpeechBubble[] {
-  const out: SpeechBubble[] = [];
-  for (const a of agents) {
-    if (a.status !== "alive" || a.playerId == null || speaking.has(a.playerId)) continue;
-    if (a.thinking) out.push({ key: `think${a.playerId}`, playerId: a.playerId, text: "", emote: THINKING });
-    else if (a.emote && now - a.emote.at >= -1000 && now - a.emote.at <= EMOTE_MS) out.push({ key: `emote${a.playerId}:${a.emote.at}`, playerId: a.playerId, text: "", emote: a.emote.word.toUpperCase() });
-  }
-  return out;
-}
-
 /** The newest say per speaker still on screen at `now` (events oldest first); a cue is an emote, for EMOTE_MS. */
 export function speechBubbles(events: readonly RunEvent[], now: number): SpeechBubble[] {
   const out: SpeechBubble[] = [];
@@ -587,4 +581,95 @@ export function backHome(events: readonly RunEvent[], who: { agentId?: string | 
     if (cue === "HOMESICK") return false;
   }
   return false;
+}
+
+// Keep concrete achievements and life events ahead of routine tasks. A
+// statement that somebody intends to do something isn't an achievement.
+export function recentMilestones(events: readonly RunEvent[], ctx: TickerContext, now: number): TickerItem[] {
+  const milestones: TickerItem[] = [];
+  const seen = new Set<string>();
+  let crafts = 0;
+  for (let i=events.length-1; i>=0 && milestones.length<7; --i) {
+    const e = events[i];
+    if (now-e.t>180000 || e.t>now) continue;
+    if (e.kind!=="birth" && e.kind!=="death" && e.kind!=="action") continue;
+    const item = tickerItem(e,ctx);
+    if (!item) continue;
+    if (item.kind==="craft") {
+      const product = e.text.match(CRAFT_RE)?.[2].trim();
+      if (!product || !/\b(kiln|forge|iron|steel|bellows|fired|charcoal|oven|wall|door|roof|well|fire|wet planted|sprouting|harvested|carrots?|beans?|corn|shot|snared|bread|pie|omelette|cooked|roasted|arrow|bow and arrow|snare|clay bowl|boots|coat|tunic)\b/i.test(product)) continue;
+      const recipe=product.toLowerCase();
+      if (crafts>=4 || seen.has(recipe)) continue;
+      crafts++; seen.add(recipe);
+    }
+    milestones.push(item);
+  }
+  return milestones;
+}
+
+/** Give every family one slot before any family gets another. A player ID
+ * lasts one life. Agent seats get reused and do not identify families. */
+export function familyTicker(events: readonly RunEvent[], ctx: TickerContext, now: number,
+  players: readonly PlayerView[], lives: readonly LifeRecord[]): TickerItem[] {
+  const familyOf = new Map<number,string>();
+  const living = new Map<string,number>();
+  const groups = new Map<string,RunEvent[]>();
+  for (const p of [...lives, ...players]) {
+    if (!p.lineageId || !west89Family(p.lineageId)) continue;
+    const id = "playerId" in p ? p.playerId : p.id;
+    familyOf.set(id,p.lineageId);
+  }
+  for (const p of players) {
+    const family = familyOf.get(p.id);
+    if (family) living.set(family, (living.get(family) ?? 0) + 1);
+  }
+  for (const e of events) {
+    if (e.t > now || e.t < now-180_000) continue;
+    const mother = (e.data as {motherId?:number} | undefined)?.motherId;
+    const family = (e.playerId != null && familyOf.get(e.playerId)) ||
+      (e.kind === "birth" && mother != null && familyOf.get(mother));
+    if (!family) continue;
+    if (!groups.has(family)) groups.set(family, []);
+    groups.get(family)!.push(e);
+  }
+  const batches: { time:number; lines:TickerItem[] }[] = [];
+  for (const family of new Set([...living.keys(), ...groups.keys()])) {
+    const rows = groups.get(family) ?? [];
+    // Loading a kiln matters more than repeatedly stacking or unstacking fuel.
+    const worthy = rows.filter(e => !(e.kind === "action" &&
+      /(?:basket of charcoal|charcoal pile) -> (?:[a-z]+ charcoal pile|charcoal)(?:;|$)/i.test(e.text)));
+    const lines = recentMilestones(worthy,ctx,now).slice(0,3);
+    const bySeq = new Map(rows.map(e=>[String(e.seq),e]));
+    for (const item of lines) {
+      const e = bySeq.get(item.key)!;
+      if (e.kind !== "action") continue;
+      const change = e.text.match(CRAFT_RE);
+      const name = who(e,ctx);
+      if (change?.[1] === "Burning Tinder" && change[2] === "Fire") item.text = name+" lit a fire";
+      if (change?.[1] === "Adobe Kiln" && change[2] === "Wood-filled Adobe Kiln") item.text = name+" loaded the kiln with kindling";
+      if (change?.[1] === "Fire" && change[2] === "Large Fast Fire") item.text = name+" built up the fire";
+      if (change?.[1] === "Adobe Kiln with Charcoal" && change[2] === "Adobe Kiln" &&
+          e.text.includes("holding Basket -> Basket of Charcoal")) item.text = name+" collected a basket of charcoal from the kiln";
+      if (change?.[1] === "Sealed Adobe Kiln" && change[2] === "Adobe Kiln with Charcoal") item.text = name+" opened the charcoal kiln";
+    }
+    if (!lines.length) {
+      // Include ordinary confirmed work or a meal during a lull. Never turn
+      // a plan, a failed attempt or an unconfirmed command into a success.
+      for (let i=worthy.length-1; i>=0; i--) {
+        const e=worthy[i];
+        if (e.kind!=="action") continue;
+        const meal=/^eat -> ate ([^;]+); food \d+ -> \d+\/\d+$/.exec(e.text);
+        const item: TickerItem | null = meal
+          ? { key:String(e.seq),kind:"update",text:who(e,ctx)+" ate "+cleanText(meal[1]).toLowerCase() }
+          : tickerItem(e,ctx);
+        if (item) { lines.push(item); break; }
+      }
+    }
+    if (!lines.length && living.has(family)) {
+      lines.push({ key:"living-"+family,kind:"update",text:west89Family(family)!.name+" · "+living.get(family)+" alive" });
+    }
+    if (lines.length) batches.push({ time:bySeq.get(lines[0].key)?.t ?? 0, lines });
+  }
+  batches.sort((a,b)=>b.time-a.time);
+  return [0,1,2].flatMap(i=>batches.flatMap(b=>b.lines.slice(i,i+1))).slice(0,7);
 }

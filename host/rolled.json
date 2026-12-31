@@ -1,0 +1,46 @@
+{
+  "app": "ap-0ypkBy7x0sWn7EHuvDajHR",
+  "function": "fu-y0oSPfj6vYofRffv4tZ55D",
+  "release": {
+    "firstSlot": 9,
+    "parent": "15fb9c529663566b9d89503e15af0067bcbcee88fc6c16626d25f9eace52be00",
+    "files": {
+      "/opt/driver/bridge.py": "6484a5d6796822f91cba048eb13392d491eff7d115855b87614fc095f3b67f92",
+      "/opt/guard/controller.py": "717d2abcc62ee3c200915bec41d88a70e1f706fe4d99b79ab36a0f007622e812",
+      "/opt/client/client.sha256": "b8180789abd553d0ade104b44e2a447ab3245c4acde99a7551253276506c652a",
+      "/opt/client/restore.mjs": "b47c47de0273d19972f5270253d624bc45a45fbdd21a6068dc17e6200b82a816",
+      "/opt/client/pilot.mts": "e507dbf52b68835c4e7acf3f3b4c22dc772e8c3db899be73badcabcda574db85",
+      "/opt/guard/staged.py": "5dd26134930addcbb84260b058a3b2338a8eabb60a86d4391ce8339122af4827",
+      "/opt/guard/capsule.py": "d97199a7ac4b7f356f009cface5ef1750fc76411facf5b8da75e0d964928d170",
+      "/opt/guard/clone.py": "6297e8f8b1b68f671b1cfe0f6d168e4cf88a06a0d71783bbfc3cdee877c0ee4b",
+      "/opt/reader/projection.py": "d9d3f50df674f2fd09d3a02b3c616748088c7bf88894582d25f656085568c17d",
+      "/opt/reader/llmcache.py": "66ffd38a093d9305d9a76580676d31ae416cdb5fcb4f6267d12a8331bdb4d59e",
+      "/opt/driver/verifier.py": "6027458be1d19f2d070ff76c5a72ae80aa8c9b5391a3b583dd2f5f76d4159db5",
+      "/opt/client/frozen/agents/src/rewind/archive.ts": "334d383c9969c136a753ff9568be1a793ab828d323c4a45e510a115bf6e89b4d",
+      "/opt/client/frozen.sha256": "b7830cbc153a2013eda341d779626bde60cd939ca3368ac9bcda4664301a273c",
+      "/opt/client/release.json": "31ec5696f526614a0f056150c2d0deff2ccc7295144c5a86eb0746b7df33bca7",
+      "/opt/driver/prefix.py": "d47d2518c3142b530f2c844a1c6e3626e739fd6d97184f6d6a443549c43e2695"
+    },
+    "spectator": {
+      "/opt/screen/feed89.py": "9462d8f643dfb55e1bf891c5a87081343492453e451f939c091b9b6cebf52dae",
+      "/opt/screen/director89.py": "58f0bce5fcfa75d8b687bcfaba20a9794b484877c3d0a5ba78f3eb8566342625",
+      "/opt/screen/source89.py": "811efb407117ef8925c4f7bb260af60a0458fb0d60310523dacfb0a8bb7a1eec",
+      "/opt/screen/objects89.json": "fc84b8d35306bdce829b2cef69bd21c190cc5fcdd01e80db7e53e87716157857",
+      "/opt/screen/objects89.py": "271bca03128fd46d24614cf10198cfbdb8b0e0689885ec27a810bd00c74f2813",
+      "/opt/screen/broadcaster89.py": "543b6c82c863906c4ede7688af15ab9c30cbae3f7c86f4cef6109d119e36f51a",
+      "/opt/screen/history89.py": "39fcd709eae81190ef7d7b4693769f9e371cfed99c608c776686739e459b3e52",
+      "/opt/screen/codec89.py": "304da7c922ce0d5c8e83111cb9125066ddd59c0a1fd1f04123d186afa2acb2a7",
+      "/opt/screen/survey89.py": "7bd0468b8811d3970e3cf4da7df414ef3b243cba63a6879a1e14c08b96197c9f",
+      "/opt/screen/sender89.py": "c24abeee8a87bdbab427c5f84bfa815958e8b5b65e76c91e7e9919a7cd6a5376",
+      "/opt/screen/terrain008.json.gz": "d715e594c3a953faf49d3980e09a6ecaf9b75297439d978b88dcaa10d9e26acd"
+    },
+    "script": "dbf1553554fbcdf7d82bf7235d70d52c832f7814dad0ecbfc594034a90c7b977",
+    "worker": "fc-01MB6SS6ZKSMS91W9AEQMA7ND1",
+    "proof": "30532b2df6ae4c128bdec61fc400ff20a82e1c44ff1cb5889e93fb33041c6410",
+    "verified": true,
+    "cost": 0,
+    "source": "1018341be20cc125d5db42bfcc458d1426ccf609fc09b141a4645c8807eab426",
+    "version": "f8c7144511f31d1c68ef02bf2071d4806a38911977a2425d8753f4a222e948f9"
+  },
+  "at": 1798746720.164053
+}

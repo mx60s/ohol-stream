@@ -8,8 +8,10 @@ import { clampTrait, matchesQuery, pageSlice, sortBy, traitLabel, traitShort, ty
 import { LifePortrait, LivesState, Pager, Seg, SortTh } from "../site/ui.tsx";
 import { useSite } from "../site/useSite.ts";
 import "../site/site.css";
-import { MockBadge, Panel, SiteLayout } from "../theme/index.ts";
+import { MockBadge, Panel } from "../theme/index.ts";
 import { mount } from "./mount.tsx";
+import { west89 } from "../data/config.ts";
+import { ColonyLayout as SiteLayout } from "../site/ColonyLayout.tsx";
 
 type Status = "all" | "alive" | "dead";
 const PAGE = 100;
@@ -71,7 +73,7 @@ function PeoplePage() {
         <div className="page-title">
           <h1>People</h1>
         </div>
-        <Panel title="Every life" variant="green" badge={<MockBadge title="Mock: traits are assigned and inherited as designed, but nothing steers the agents yet" />}>
+        <Panel title="Every life" variant="green" badge={west89 ? undefined : <MockBadge title="Mock: traits are assigned and inherited as designed, but nothing steers the agents yet" />}>
           <div className="tools">
             <input className="search" type="search" placeholder="Search names or families" value={q} onChange={(e) => (setQ(e.target.value), setPage(0))} aria-label="Search people" />
             <Seg<Status>
@@ -92,7 +94,7 @@ function PeoplePage() {
                 </option>
               ))}
             </select>
-            <span className="mono count">{rows.length} shown</span>
+            {!west89 && <span className="mono count">{rows.length} shown</span>}
           </div>
           {rows.length === 0 ? (
             <LivesState site={site} empty={site.lives.length ? "Nobody matches." : "No lives yet."} />
@@ -103,6 +105,7 @@ function PeoplePage() {
                   <thead>
                     <tr>
                       {th("name", "Name")}
+                      {west89 && <th scope="col">Memories</th>}
                       {th("age", "Age", "num")}
                       {th("gen", "Gen", "num")}
                       {th("family", "Family")}
@@ -121,6 +124,9 @@ function PeoplePage() {
                             <span className="ugc clip">{displayName(l.name)}</span>
                           </a>
                         </td>
+                        {west89 && (
+                          <td><a href={pageHref("agent", { life: l.lifeId }, "memories")} aria-label={`Read memories for ${displayName(l.name)}`}>Read</a></td>
+                        )}
                         <td className="num mono">{formatAge(site.ageOf(l), { unit: false })}</td>
                         <td className="num mono">{l.generation}</td>
                         <td className="fam-cell">

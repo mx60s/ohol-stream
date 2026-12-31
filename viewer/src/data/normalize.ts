@@ -96,6 +96,9 @@ function normRun(v: unknown): RunInfo {
   const ds = isObj(r.dailySpend) ? r.dailySpend : null;
   return {
     id: str(r.id, "unknown"),
+    label: strOrNull(r.label) ?? undefined,
+    activeMs: numOrNull(r.activeMs) ?? undefined,
+    round: numOrNull(r.round) ?? undefined,
     startedAt: num(r.startedAt),
     model: str(r.model, "unknown model"),
     memoryMode: r.memoryMode === "persistent" ? "persistent" : "per-life",
@@ -105,7 +108,7 @@ function normRun(v: unknown): RunInfo {
     haltReason: strOrNull(r.haltReason),
     limits: { maxGeneration: num(lim.maxGeneration), maxLives: num(lim.maxLives), maxRuntimeMin: num(lim.maxRuntimeMin), maxCostUsd: num(lim.maxCostUsd) },
     continuous: r.continuous === true,
-    pauseKind: r.pauseKind === "daily-cap" || r.pauseKind === "llm-outage" || r.pauseKind === "held" || r.pauseKind === "owner" ? r.pauseKind : null,
+    pauseKind: r.pauseKind === "daily-cap" || r.pauseKind === "llm-outage" ? r.pauseKind : null,
     pauseReason: strOrNull(r.pauseReason),
     resumesAt: numOrNull(r.resumesAt),
     dailySpend: ds ? { last24hUsd: num(ds.last24hUsd), capUsd: num(ds.capUsd) } : undefined,
@@ -139,8 +142,6 @@ function normAgent(v: unknown): AgentView | null {
     lastThought: strOrNull(v.lastThought),
     lastAction: strOrNull(v.lastAction),
     lastSaid: strOrNull(v.lastSaid),
-    ...(v.thinking === true ? { thinking: true } : {}),
-    ...(isObj(v.emote) && typeof v.emote.word === "string" && v.emote.word.trim() && typeof v.emote.at === "number" ? { emote: { word: v.emote.word.trim().slice(0, 24), at: v.emote.at } } : {}),
     lifeId: strOrNull(v.lifeId),
     lineageId: strOrNull(v.lineageId),
     traits: normTraits(v.traits),
@@ -165,7 +166,6 @@ function normPlayer(v: unknown): PlayerView | null {
     held: strOrNull(v.held),
     agentId: strOrNull(v.agentId),
     dying: v.dying === true,
-    dyingSick: v.dyingSick === true,
     condition: normCondition(v.condition),
     homesick: v.homesick === true,
     moving: v.moving === true,
@@ -369,6 +369,20 @@ export function normMap(v: unknown): MapResponse {
 export function normMinimap(v: unknown): MinimapResponse {
   const r = isObj(v) ? v : {};
   const block = typeof r.block === "number" && r.block >= 1 && r.block <= 64 ? Math.floor(r.block) : 1;
+  if (r.runId === "pilot-v38-89-west" && Array.isArray(r.rows)) {
+    let count = 0, previousY = -Infinity, end = -Infinity;
+    for (const row of r.rows) {
+      if (!Array.isArray(row) || row.length !== 4 || !row.every(Number.isSafeInteger)) throw new Error("Invalid map row");
+      const [x, y, biome, n] = row;
+      if (Math.abs(x) > 1e7 || Math.abs(y) > 1e7 || n < 1 || biome < 0 || biome > 255 ||
+          y < previousY || (y === previousY && x < end) || (count += n) > 2_000_000)
+        throw new Error("Invalid map coverage");
+      previousY = y;
+      end = x + n;
+    }
+    if (count !== r.count || block !== 1) throw new Error("Incomplete map");
+    return {block, runId:r.runId, count, rows:r.rows, cells:[]};
+  }
   return { block, cells: normMap({ cells: r.cells }).cells, ...(typeof r.runId === "string" ? { runId: r.runId } : {}) };
 }
 
@@ -451,7 +465,7 @@ export function normLeadership(v: unknown): LeadershipResponse {
 
 // ------------------------------------------------------------------ /api/agent-spec
 
-const CATEGORIES = ["human-ui", "wiki", "beyond-human", "less-than-human", "game-setting"] as const;
+const CATEGORIES = ["human-ui", "wiki", "beyond-human", "game-setting"] as const;
 
 function normServerSetting(v: unknown): ServerSetting {
   const r = isObj(v) ? v : {};
@@ -509,10 +523,6 @@ export function normAgentSpec(v: unknown): AgentSpecResponse | null {
       decisionCycleMs: 0, babyDecisionIntervalMs: 0, babyIdleMaxMs: 0, timeScale: 1, gameSecondsPerTurn: 0, turnsPerYear: 0,
       reasoningMaxTokens: 0, decisionMaxTokens: 0, maxTokens: 0, actionListMax: 1, turnDecideTimeoutMs: 0, babyIdleTurns: 0, memorySummaryTurns: 0,
     }),
-    // optional (an older service sends none of them): absent stays absent
-    ...("ordinaryThinking" in s ? { ordinaryThinking: s.ordinaryThinking === "off" ? "off" as const : "on" as const } : {}),
-    ...("thinkTurns" in s ? { thinkTurns: numOrNull(s.thinkTurns) } : {}),
-    ...("thinkTokens" in s ? { thinkTokens: numOrNull(s.thinkTokens) } : {}),
     directorMinDwellMs: numOrNull(s.directorMinDwellMs),
     directorCutawayMs: numOrNull(s.directorCutawayMs),
     fieldNotesIntervalMs: numOrNull(s.fieldNotesIntervalMs),

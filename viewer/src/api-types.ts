@@ -31,6 +31,9 @@ export interface RunInfo {
   id: string;
   /** RUN_LABEL: a short label for this run, shown on the stream and site; "" = none. Missing from older services */
   label?: string;
+  /** Elapsed play across sessions, excluding time offline. */
+  activeMs?: number;
+  round?: number;
   startedAt: number; // ms epoch
   model: string;
   memoryMode: "per-life" | "persistent";
@@ -53,7 +56,7 @@ export interface RunInfo {
    *   resumes by itself once a probe call succeeds (resumesAt = next probe);
    *   agents log back in with the same emails, so living characters are resumed.
    */
-  pauseKind?: "daily-cap" | "llm-outage" | "held" | "owner" | null;
+  pauseKind?: "daily-cap" | "llm-outage" | null;
   haltReason: string | null;
   /** maxCostUsd 0 = no per-run cap. In continuous mode the generation/lives/runtime limits are ignored. */
   limits: { maxGeneration: number; maxLives: number; maxRuntimeMin: number; maxCostUsd: number };
@@ -125,10 +128,6 @@ export interface AgentView {
   lastThought: string | null;
   lastAction: string | null;
   lastSaid: string | null;
-  /** stream only: in a thinking turn now (THINK_TURN=1); absent when not */
-  thinking?: boolean;
-  /** stream only: the latest emote the game showed on this character, its word and the server's wall ms */
-  emote?: { word: string; at: number } | null;
   /** current life (see LifeRecord); null between lives. Always sent by the agents service. */
   lifeId?: string | null;
   lineageId?: string | null;
@@ -150,8 +149,6 @@ export interface PlayerView {
   held: string | null;
   agentId: string | null; // null if not one of ours (e.g. a human)
   dying: boolean;
-  /** dying of a sickness (the server's DY isSick), not bleeding from a wound */
-  dyingSick?: boolean;
   /** a wound or sickness this person carries (shown on their body in the game), e.g. { kind: "wound", name: "Bite Wound" }; null if none */
   condition?: { kind: "wound" | "sickness"; name: string } | null;
   /** outside their family's homeland (their own agent got the server's homesick cue) */
@@ -335,6 +332,9 @@ export type MapCellTuple = [number, number, number, number, number];
  * the stream's inset can show the whole explored world.
  */
 export interface MinimapResponse {
+  /** Lossless terrain spans [leftmost x, y, biome, consecutive tiles]. */
+  rows?: [number,number,number,number][];
+  count?: number;
   block: number;
   cells: MapCellTuple[];
   /** the run these cells belong to (a page drops cells from another run, e.g. around a regen) */
@@ -359,7 +359,6 @@ export type RunEventKind =
   | "narration" // text = omniscient narrator's summary of recent plot (every ~30s); not seen by agents
   | "focus" // stream camera moved. agentId/playerId/name = new focus (all null if no one is alive); text = "camera follows <name>" (or "no one is alive"); data: { lifeId, previous: agentId | null, cause: "initial" | "switch" | "death" | "disconnect" | "empty" | "cutaway" | "cutaway-end", cutaway?: Cutaway (cause "cutaway"; agentId stays the main subject) }
   | "system" // run start/stop, errors
-  | "phrase" // a special phrase and who it applied to: data: { phrase: { kind, said, targets: { playerId, agentId, name }[], none, followers? } }
   | "issue"; // tester mode (TESTER_GOALS): text = a problem the model reported with the game or its controls (the reply's "issue"); data: { lifeId, lineageId, turn?, x, y, held, goal }. Also in issues.jsonl
 
 export interface RunEvent {
@@ -697,11 +696,6 @@ export interface AgentSpecSettings {
   turnsPerYear: number;
   reasoningCap: boolean;
   reasoningMaxTokens: number;
-  /** LLM_ORDINARY_THINKING: "off" = ordinary turns answer directly, without reasoning (absent = "on") */
-  ordinaryThinking?: "on" | "off";
-  /** thinking turns (THINK_TURN=1): turns an agent stands still while thinking at length, and the reasoning budget; null = off */
-  thinkTurns?: number | null;
-  thinkTokens?: number | null;
   decisionMaxTokens: number;
   /** the full token budget (uncapped calls and retries) */
   maxTokens: number;
@@ -766,8 +760,7 @@ export interface AgentSpecLimits {
   reflexFood: number;
 }
 
-/** "less-than-human": a deliberate restriction, something a human player gets that agents do not */
-export type InterventionCategory = "human-ui" | "wiki" | "beyond-human" | "less-than-human" | "game-setting";
+export type InterventionCategory = "human-ui" | "wiki" | "beyond-human" | "game-setting";
 
 export interface AgentSpecIntervention {
   id: string;

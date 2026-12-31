@@ -1,0 +1,14 @@
+{
+  "verified": true,
+  "published": true,
+  "source": "1018341be20cc125d5db42bfcc458d1426ccf609fc09b141a4645c8807eab426",
+  "bytes": 19970864399,
+  "native": "1ebc79df6249f4dd75a955872798accf273046285d43e04a307e85b833a4915d",
+  "turn": 60448,
+  "reconnected": 24,
+  "alive": 24,
+  "mockTurn": 60460,
+  "roster": "d7cc0034416b65dc9dc0088b66360730e0c7d08c4ce70d256cc391ee826cf8e3",
+  "slot": "s008",
+  "cost": 0
+}

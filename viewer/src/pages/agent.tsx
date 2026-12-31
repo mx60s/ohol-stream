@@ -5,6 +5,7 @@ import type { LifeRecord, RunEvent } from "../api-types.ts";
 import { pageHref, queryParam, useLife, useLifeLog, useNow, useWorldState, type LifeLogState } from "../data/index.ts";
 import { cueLabel, cueOfSay, deathReasonText, displayName, firstNameOf, formatAge, formatClock, formatCount, formatDuration, formatTrait, PersonalityTag, personalityText } from "../shared/index.ts";
 import { DEATH_ICON } from "../site/Deaths.tsx";
+import { LifeHistory } from "../site/LifeHistory.tsx";
 import { FamilyTree, TreeScroll } from "../site/FamilyTree.tsx";
 import {
   activityShares,
@@ -25,8 +26,10 @@ import {
 import { LifeFigure, Note, Seg } from "../site/ui.tsx";
 import { useSite, type SiteData } from "../site/useSite.ts";
 import "../site/site.css";
-import { MockBadge, Panel, Pill, SiteLayout, StatTile, StatTiles } from "../theme/index.ts";
+import { MockBadge, Panel, Pill, StatTile, StatTiles } from "../theme/index.ts";
 import { mount } from "./mount.tsx";
+import { west89 } from "../data/config.ts";
+import { ColonyLayout as SiteLayout } from "../site/ColonyLayout.tsx";
 
 const MOCK_TITLE = "Mock: traits are assigned and inherited as designed, but nothing steers the agents yet";
 
@@ -91,16 +94,14 @@ function Profile({ life, site, now }: { life: LifeRecord; site: SiteData; now: n
                 </dd>
               </>
             )}
-            <dt>{life.status === "alive" ? "Alive for" : "Lived"}</dt>
-            <dd>{formatDuration(lived)}</dd>
+            {!west89 && <><dt>{life.status === "alive" ? "Alive for" : "Lived"}</dt><dd>{formatDuration(lived)}</dd></>}
             <dt>Sex</dt>
             <dd>{life.female == null ? "?" : life.female ? "female" : "male"}</dd>
             <dt>Flower</dt>
             <dd>{site.flowerOf(life.lifeId)?.label ?? "none"}</dd>
             <dt>Kids</dt>
             <dd>{fam.children.length || life.childLifeIds.length || "none"}</dd>
-            <dt>Role</dt>
-            <dd>{role ?? "too early to say"}</dd>
+            {!west89 && <><dt>Role</dt><dd>{role ?? "too early to say"}</dd></>}
           </dl>
         </div>
       </div>
@@ -130,18 +131,13 @@ function RightNow({ life }: { life: LifeRecord }) {
   return (
     <Panel title="Right now" variant="green" bodyClassName="now-body">
       <Meter label="Food" v={a.food} max={a.foodCapacity ?? 20} tone="food" text={a.food == null ? "?" : `${a.food}/${a.foodCapacity ?? "?"}`} />
-      <Meter label="Warmth" v={a.heat} max={1} tone="heat" text={a.heat == null ? "?" : a.heat.toFixed(2)} />
+      {(!west89 || a.heat != null) && <Meter label="Warmth" v={a.heat} max={1} tone="heat" text={a.heat == null ? "?" : a.heat.toFixed(2)} />}
       {a.held && !/^nothing$/i.test(a.held.trim()) && (
         <p className="ugc">
           <b>Holding</b> {a.held}
         </p>
       )}
 
-      {a.goal && (
-        <p className="ugc">
-          <b>Goal</b> {a.goal}
-        </p>
-      )}
       {a.lastThought && <div className="thought ugc">{a.lastThought}</div>}
       {a.lastSaid && !cueOfSay(a.lastSaid) && (
         <p>
@@ -174,7 +170,7 @@ function CauseOfDeath({ life, events }: { life: LifeRecord; events: RunEvent[] }
         </div>
         {last && (
           <div className="last-words">
-            <span className="caps muted">Last words</span>
+            <span className="caps muted">{west89 ? "Recent speech" : "Last words"}</span>
             <span className="speech ugc">{last.text}</span>
           </div>
         )}
@@ -368,7 +364,8 @@ function Timeline({ life, site, log }: { life: LifeRecord; site: SiteData; log: 
     return h ? `+${h}:${String(m).padStart(2, "0")}:${ss}` : `+${m}:${ss}`;
   };
   return (
-    <Panel title="Timeline" variant="yellow" id="timeline">
+    <Panel title={west89 ? "Recent public events" : "Timeline"} variant="yellow" id="timeline">
+      {west89 && <Note>This is a short live feed. Some events may also appear in the archive.</Note>}
       <div className="tl-tools">
         <Seg<TlKind>
           label="Show"
@@ -376,7 +373,7 @@ function Timeline({ life, site, log }: { life: LifeRecord; site: SiteData; log: 
           onChange={(k) => (setKind(k), setLimit(TL_PAGE))}
           options={[
             { key: "all", label: `All ${counts.all}` },
-            { key: "thought", label: `… Thoughts ${counts.thought}` },
+            ...(west89 ? [] : [{ key: "thought" as const, label: `… Thoughts ${counts.thought}` }]),
             { key: "say", label: `“ Speech ${counts.say}` },
             { key: "action", label: `→ Actions ${counts.action}` },
             { key: "event", label: `★ Events ${counts.event}` },
@@ -386,7 +383,7 @@ function Timeline({ life, site, log }: { life: LifeRecord; site: SiteData; log: 
       </div>
       {log.loading && !log.events.length && <Note>Loading…</Note>}
       {log.error && !log.events.length && <Note tone="error">Can't load this life's log right now.</Note>}
-      {!log.loading && !log.error && !log.events.length && <Note>Nothing recorded yet.</Note>}
+      {!log.loading && !log.error && !log.events.length && <Note>{west89 ? "No events for this person in the current window." : "Nothing recorded yet."}</Note>}
       <ol className="tl">
         {shown.map((e) => {
           const k = kindOf(e);
@@ -485,6 +482,9 @@ function AgentPage() {
             <a href={pageHref("people")}>People</a> › <a href={pageHref("families", { family: life.lineageId })} className="ugc">{site.famName(life.lineageId)} family</a> ›{" "}
             <span className="ugc">{firstName(life.name)}</span>
           </span>
+          {west89 && <span className="crumbs">
+            <a href="#activity">Time use</a> · <a href="#log">Life log</a> · <a href={pageHref("agent", { life: life.lifeId }, "memories")}>Saved notes</a>
+          </span>}
           <span className="sib-nav">
             {nav.prev && (
               <a className="btn is-ghost ugc" href={pageHref("agent", { life: nav.prev.lifeId })} title="Older sibling">
@@ -506,9 +506,11 @@ function AgentPage() {
             <FamilySnippet life={life} site={site} />
           </div>
           <div className="span-8 stack">
-            <Personality life={life} site={site} />
-            <LifeInNumbers life={life} now={now} />
-            <Timeline life={life} site={site} log={log} />
+            {!west89 && <Personality life={life} site={site} />}
+            {!west89 && <LifeInNumbers life={life} now={now} />}
+            {west89
+              ? <LifeHistory key={life.lifeId} life={life} recent={<Timeline life={life} site={site} log={log} />} />
+              : <Timeline life={life} site={site} log={log} />}
           </div>
         </div>
       </div>

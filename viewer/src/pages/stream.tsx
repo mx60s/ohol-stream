@@ -1,14 +1,16 @@
+import { west89Family } from "../stream/family.ts";
+import { speakerMarks } from "../stream/conversation.ts";
 import { hairColorForTraits } from "../ohol/appearance.ts";
 // 1920x1080 stream overlay (stream.html; <body class="stream">). Follows the director's focus.
 // Every piece of user/model text renders as React text (escaped), clamped by CSS.
 import { TRAITS_SHOWN } from "../shared/personality.ts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentView, Invention, LifeRecord, MapCellTuple, PlayerView, RunEvent } from "../api-types.ts";
 import { getClient, useInventions, useLives, useMap, useMinimap, useNow, useObjectNames, useWorldState } from "../data/index.ts";
-import { ageStage, cueLabel, cueOfSay, deathReasonText, displayName, FlowerIcon, formatAge, formatRelative, LOST_IN_THOUGHT, lostInThought, ObjectIcon, PersonPortrait, PersonalityTag, personalityByLineage, withFamilyNames } from "../shared/index.ts";
+import { ageStage, statusDetail, cueLabel, cueOfSay, deathReasonText, displayName, FlowerIcon, formatAge, formatRelative, LOST_IN_THOUGHT, lostInThought, ObjectIcon, PersonPortrait, PersonalityTag, personalityByLineage, withFamilyNames } from "../shared/index.ts";
 import { flowersForLives } from "../ohol/flower.ts";
 import { Sticker, Wordmark } from "../theme/index.ts";
-import { backHome, biomeName, cutawayShot, headlineNumbers, latestNarrations, objectIdsByName, goalSetTime, recentOf, runTimeParts, selectTicker, shortAgo, speechBubbles, stateMarks, describeAction, traitTags, warmthLabel, type TickerItem } from "../stream/logic.ts";
+import { backHome, biomeName, cameraSubject, cutawayShot, headlineNumbers, latestNarrations, objectIdsByName, recentOf, runTimeParts, familyTicker, selectTicker, shortAgo, speechBubbles, describeAction, traitTags, warmthLabel, type TickerItem } from "../stream/logic.ts";
 import { CELL, FOCUS_DROP, WorldCamera } from "../stream/WorldCamera.tsx";
 import { MiniMap } from "../stream/MiniMap.tsx";
 import { ChatBox } from "../stream/ChatBox.tsx";
@@ -82,20 +84,30 @@ function Stream() {
 
   // server clock (bubbles, "ago"): browser now + skew measured at the last poll
   const skew = !isStatic && state && w.lastUpdate ? state.now - w.lastUpdate : 0;
-  const serverNow = isStatic ? now : now + skew;
+  const broadcast = state?.run.id === "pilot-v38-89-west";
+  const serverNow = broadcast && state ? state.now : isStatic ? now : now + skew;
 
-  const focus = state?.focus ?? null;
-  const agent: AgentView | null = state?.agents.find((a) => a.agentId === focus?.agentId) ?? null;
-  const lifeId = focus?.lifeId ?? agent?.lifeId ?? null;
-  const life: LifeRecord | undefined = lifeId ? lives.byId[lifeId] : undefined;
+  // Pin a life, never a reusable agent slot. Return to automatic coverage on death.
+  const [pin, setPin] = useState("");
+  const pinned = pin && broadcast ? state?.agents.find(a => a.lifeId === pin && a.status === "alive") : null;
+  useEffect(() => {
+    if (state && pin && !pinned) setPin("");
+  }, [pin, pinned, state]);
+  const focus = pinned ? { agentId: pinned.agentId, lifeId: pinned.lifeId, since: 0, cutaway: null } : state?.focus ?? null;
   const players = state?.players ?? EMPTY_PLAYERS;
+  const { agent, life, player, focusPlayerId, deathEv, focusDead } = useMemo(
+    () => cameraSubject(focus, state?.agents ?? EMPTY_AGENTS, players, lives.byId, w.events),
+    [focus, state?.agents, players, lives.byId, w.events],
+  );
   // each person's hair colour, as the camera draws it, for their minimap dot
   const dimsForHair = lives.traitDims.length ? lives.traitDims : (state?.traitDims ?? []);
   const hairOf = useMemo(() => {
     const byPlayer = new Map<number, string>();
     for (const q of players) {
       const l = q.lifeId ? lives.byId[q.lifeId] : undefined;
-      if (l?.traits) byPlayer.set(q.id, hairColorForTraits(l.traits, dimsForHair));
+      const family = west89Family(q.lineageId ?? l?.lineageId);
+      if (family) byPlayer.set(q.id, family.color);
+      else if (l?.traits) byPlayer.set(q.id, hairColorForTraits(l.traits, dimsForHair));
     }
     return (pid: number) => byPlayer.get(pid) ?? null;
   }, [players, lives.byId, dimsForHair]);
@@ -126,20 +138,6 @@ function Stream() {
     }
     return (pid: number) => byPlayer.get(pid) ?? null;
   }, [players, lives.byId, personaOfLineage]);
-  const player = players.find((p) => lifeId && p.lifeId === lifeId) ?? (agent?.playerId != null ? players.find((p) => p.id === agent.playerId) : undefined);
-  const focusPlayerId = player?.id ?? life?.playerId ?? agent?.playerId ?? null;
-
-  // the focused character died (the director holds on them for a few seconds)
-  const deathEv = useMemo(() => {
-    if (!focus?.agentId || !life) return null;
-    for (let i = w.events.length - 1; i >= 0; i--) {
-      const e = w.events[i];
-      if (e.t < life.bornAt) break;
-      if (e.kind === "death" && (e.playerId === life.playerId || (e.agentId === focus.agentId && e.t >= (focus.since ?? 0) - 15_000))) return e;
-    }
-    return null;
-  }, [w.events, life, focus?.agentId, focus?.since]);
-  const focusDead = !!focus?.agentId && (!!deathEv || life?.status === "dead" || (!!state && !player && agent?.status === "dead"));
   const nobody = !focus?.agentId;
 
   const runLineages = useMemo(() => {
@@ -157,9 +155,7 @@ function Stream() {
   // speech bubbles: newest line per speaker in the last few seconds ("+HOMESICK+" is an emote)
   const bubbleSecond = Math.floor(serverNow / 1000);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const speech = useMemo(() => speechBubbles(w.events, serverNow), [w.events, bubbleSecond]);
-  // viewer only: a thinking mark over agents in a thinking turn, and in-game emotes (from /api/state)
-  const bubbles = useMemo(() => [...speech, ...stateMarks(state?.agents ?? [], serverNow, new Set(speech.map((b) => b.playerId)))], [speech, state?.agents, bubbleSecond]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bubbles = useMemo(() => broadcast ? speakerMarks(w.events, serverNow) : speechBubbles(w.events, serverNow), [w.events, bubbleSecond, broadcast]);
 
   // who is on screen (reported by the camera), for the chat box
   const [inView, setInView] = useState<ReadonlySet<number>>(() => new Set());
@@ -198,9 +194,9 @@ function Stream() {
     </div>
   ) : nobody ? (
     <div className="between">
-      <div className="k">Between generations</div>
-      <h2>Everyone is resting for now</h2>
-      <p>The world waits for its next Eve. The berries grow back anyway.</p>
+      {!broadcast && <div className="k">Between generations</div>}
+      <h2>{broadcast ? (state?.stats.alive === 0 ? "The colony has ended" : "Waiting for the camera") : "Everyone is resting for now"}</h2>
+      {!broadcast && <p>The world waits for its next Eve. The berries grow back anyway.</p>}
       {lastDeath && (
         <p className="last ugc">
           Last to go: <b>{displayName(lastDeath.name)}</b>
@@ -210,12 +206,14 @@ function Stream() {
     </div>
   ) : undefined;
 
-  const fx = agent?.x ?? life?.birthX ?? null;
-  const fy = agent?.y ?? life?.birthY ?? null;
+  const fx = agent?.x ?? (focusDead ? null : life?.birthX) ?? null;
+  const fy = agent?.y ?? (focusDead ? null : life?.birthY) ?? null;
   const fallback = useMemo(() => (fx != null && fy != null ? { x: fx, y: fy } : null), [fx, fy]);
 
   // a short cutaway (focus.cutaway): the camera shows its target; the side panel stays on the main subject
-  const shot = nobody || focusDead ? null : cutawayShot(focus?.cutaway, serverNow, players, map.data?.cells ?? EMPTY_CELLS, names);
+  const cut = focus?.cutaway;
+  const shot = nobody || focusDead || (cut?.returnTo && cut.returnTo !== focus?.agentId)
+    ? null : cutawayShot(cut, serverNow, players, map.data?.cells ?? EMPTY_CELLS, names);
   const camPlayerId = nobody ? null : (shot?.playerId ?? focusPlayerId);
   const spot = shot?.spot ? { key: shot.key, x: shot.spot.x, y: shot.spot.y } : null;
 
@@ -229,13 +227,15 @@ function Stream() {
   }, [w.events, inView, chatFocus, players, bubbleSecond]);
   // people who spoke in the last half minute: their labels win the camera's collision pass
   const speakers = useMemo(() => new Set(chat.filter((l) => serverNow - l.t < 30_000).map((l) => l.playerId)), [chat, bubbleSecond]); // eslint-disable-line react-hooks/exhaustive-deps
-  const chatBox = <ChatBox lines={chat} colorOf={hairOf} flowerOf={flowerOf} focusPlayerId={chatFocus} docked={phone} />;
+  const chatBox = <ChatBox key={chatFocus} lines={chat} colorOf={hairOf} flowerOf={flowerOf} focusPlayerId={chatFocus} docked={phone && !broadcast} panel={broadcast} />;
 
   const offline = !isStatic && w.connection === "offline";
   // model provider down: a quiet banner (never the raw error); goes away by itself on recovery
   const thinking = !offline && lostInThought(state?.run, serverNow);
   // RUN_LABEL: always shown, top left of the camera
-  const runLabel = state?.run.label?.trim() ?? "";
+  const runLabel = broadcast && state && state.run.round
+    ? ["Round " + state.run.round.toLocaleString("en-US"), statusDetail(state.run.pauseReason) || state.run.haltReason].filter(Boolean).join(" · ")
+    : broadcast ? statusDetail(state?.run.label) : state?.run.label?.trim() ?? "";
 
   // the camera's minimap inset; on phones it gets its own panel below the followed person
   const miniMap = (
@@ -256,8 +256,8 @@ function Stream() {
 
   return (
     <div className="stage-fit" style={phone ? undefined : { transform: `scale(${scale})` }}>
-      <div className="frame">
-        <Headline state={state} lives={lives.lives} now={serverNow} />
+      <div className={broadcast ? "frame west89" : "frame"}>
+        <Headline state={state} lives={lives.lives} now={serverNow} offline={offline} />
         <section className="cam" aria-label="camera" ref={camRef}>
           <WorldCamera
             key={w.runId ?? "none"}
@@ -268,9 +268,11 @@ function Stream() {
             traitDims={lives.traitDims.length ? lives.traitDims : (state?.traitDims ?? [])}
             lineageIds={lineageIds}
             focusPlayerId={camPlayerId}
+            subjectPlayerId={focusPlayerId}
             focusDead={focusDead}
             spot={spot}
             bubbles={bubbles}
+            compactVoices={broadcast}
             speakers={speakers}
             colorOf={hairOf}
             personalityOf={personalities ? personaOf : undefined}
@@ -297,12 +299,12 @@ function Stream() {
                 {LOST_IN_THOUGHT}
               </div>
             )}
-            {!phone && chatBox}
+            {!broadcast && !phone && chatBox}
             {!phone && miniMap}
             {offline && <div className="reconnect">reconnecting…</div>}
           </WorldCamera>
         </section>
-        {phone && chat.length > 0 && <section className="chatbox">{chatBox}</section>}
+        {!broadcast && phone && chat.length > 0 && <section className="chatbox">{chatBox}</section>}
         <Following
           agent={agent}
           life={life}
@@ -311,6 +313,7 @@ function Stream() {
           deathEv={deathEv}
           nobody={nobody}
           tuning={tuning}
+          camera={broadcast ? { pin, setPin } : undefined}
           players={players}
           agents={state?.agents ?? []}
           byId={lives.byId}
@@ -331,7 +334,7 @@ function Stream() {
             </div>
           </section>
         )}
-        <News events={w.events} agents={state?.agents ?? []} players={players} byId={lives.byId} runId={state?.run.id ?? null} now={serverNow} />
+        <News events={w.events} agents={state?.agents ?? []} players={players} byId={lives.byId} runId={state?.run.id ?? null} now={serverNow} chat={broadcast ? chatBox : null} />
         <Inventions lives={lives.lives} byId={lives.byId} names={names} now={serverNow} />
       </div>
     </div>
@@ -340,16 +343,18 @@ function Stream() {
 
 // ------------------------------------------------------------------ headline
 
-function Headline({ state, lives, now }: { state: ReturnType<typeof useWorldState>["state"]; lives: LifeRecord[]; now: number }) {
+function Headline({ state, lives, now, offline }: { offline: boolean; state: ReturnType<typeof useWorldState>["state"]; lives: LifeRecord[]; now: number }) {
   const s = useMemo(() => (state ? headlineNumbers(state.stats, lives, state.run.id) : null), [state, lives]);
   const v = (n: number | undefined) => (n == null ? "–" : n);
-  const [big, small] = runTimeParts(state ? now - state.run.startedAt : 0);
+  const [big, small] = runTimeParts(state?.run.activeMs ?? (state ? now - state.run.startedAt : 0));
+  const badge = offline ? "OFF" : !state ? "…" : state.run.status === "running" ? "LIVE!" : state.run.status === "paused" ? "PAUSE" : state.run.status === "halted" ? "END" : "IDLE";
   return (
     <header className="top">
       <Wordmark />
       <Sticker variant="live" size={76} className="burst-live">
-        LIVE!
+        {badge}
       </Sticker>
+      {state?.run.id === "pilot-v38-89-west" && <span className="stream-model">DeepSeek V4.1 Flash 1214</span>}
       <div className="stats">
         <div className="chip alive">
           <div className="n">
@@ -359,7 +364,7 @@ function Headline({ state, lives, now }: { state: ReturnType<typeof useWorldStat
         </div>
         <div className="chip">
           <div className="n">{v(s?.births)}</div>
-          <div className="k">Births</div>
+          <div className="k">{state?.run.id === "pilot-v38-89-west" ? "Lives" : "Births"}</div>
         </div>
         <div className="chip dead">
           <div className="n">{v(s?.deaths)}</div>
@@ -376,7 +381,7 @@ function Headline({ state, lives, now }: { state: ReturnType<typeof useWorldStat
             {big}
             <small>{small}</small>
           </div>
-          <div className="k">Run time</div>
+          <div className="k">{state?.run.activeMs != null ? "Play time" : "Run time"}</div>
         </div>
       </div>
     </header>
@@ -386,6 +391,7 @@ function Headline({ state, lives, now }: { state: ReturnType<typeof useWorldStat
 // ------------------------------------------------------------------ now following
 
 interface FollowingProps {
+  camera?: {pin: string; setPin: (s: string) => void};
   agent: AgentView | null;
   life: LifeRecord | undefined;
   player: PlayerView | undefined;
@@ -409,7 +415,7 @@ interface FollowingProps {
 
 function Following(p: FollowingProps) {
   const { agent, life, player, dead, nobody, byId, players } = p;
-  if (p.tuning) {
+  if (p.tuning || (!nobody && !agent && !life)) {
     return (
       <aside className="side">
         <div className="panel">
@@ -423,7 +429,7 @@ function Following(p: FollowingProps) {
       </aside>
     );
   }
-  if (nobody || (!agent && !life)) {
+  if (nobody) {
     return (
       <aside className="side">
         <div className="panel">
@@ -479,7 +485,8 @@ function Following(p: FollowingProps) {
   const tags = traitTags(life?.traits ?? agent?.traits ?? null, p.dims);
   const since = life?.bornAt ?? 0;
   const thoughtEv = recentOf(p.events, agent?.agentId, "thought", since, 1)[0];
-  const said = recentOf(p.events, agent?.agentId, "say", since, 3);
+  const said = p.camera && player ? p.events.filter(e => e.kind === "say" && e.playerId===player.id && e.t>=since).slice(-3).reverse()
+    : recentOf(p.events, agent?.agentId, "say", since, 3);
   // their latest hands-on action (not walking, speaking or babies), in plain words
   const doing = (() => {
     for (const e of recentOf(p.events, agent?.agentId, "action", since, 12)) {
@@ -488,9 +495,6 @@ function Following(p: FollowingProps) {
     }
     return null;
   })();
-  // their own current goal (the live agent's; a dead or past life shows none), and when it was set if the feed shows it
-  const goal = !dead && agent && (agent.lifeId === life?.lifeId || !life) ? agent.goal : null;
-  const goalT = goalSetTime(p.events, agent?.agentId, goal, since);
   const agentName = (id: string) => displayName(p.agents.find((a) => a.agentId === id)?.name, "someone");
   const thought = agent?.lifeId === life?.lifeId || !life ? (agent?.lastThought ?? thoughtEv?.text ?? null) : (thoughtEv?.text ?? null);
 
@@ -534,7 +538,11 @@ function Following(p: FollowingProps) {
               <dt>Kids</dt>
               <dd className="ugc">{kidsText}</dd>
             </dl>
-            <div className="meters">
+            {p.camera && <dl className="facts">
+              {food != null && <><dt>Food</dt><dd>{food}/{cap ?? "?"}</dd></>}
+              <dt>Holding</dt><dd className="ugc" title={agent?.held ?? ""}>{agent?.held ?? "Empty hands"}</dd>
+            </dl>}
+            {!p.camera && <div className="meters">
               <div className="meter">
                 <div className="k">
                   <span>Food</span>
@@ -553,11 +561,11 @@ function Following(p: FollowingProps) {
                   <div className="bar-fill" style={{ width: `${Math.max(0, Math.min(1, heat ?? 0)) * 100}%`, background: `var(--gloss), ${heat != null && (heat < 0.35 || heat > 0.65) ? "var(--grad-berry)" : "var(--grad-leaf)"}` }} />
                 </div>
               </div>
-            </div>
+            </div>}
             {!dead && (player?.condition || player?.dying) && (
               <div className="condition ugc">
-                ⚠ {player?.condition ? `${player.condition.kind === "sickness" ? "Sick" : "Wounded"}: ${player.condition.name}` : player?.dyingSick ? "Sick" : "Wounded"}
-                {player?.dying && !player?.dyingSick ? " · bleeding" : ""}
+                ⚠ {player?.condition ? `${player.condition.kind === "sickness" ? "Sick" : "Wounded"}: ${player.condition.name}` : "Wounded"}
+                {player?.dying ? " · bleeding" : ""}
               </div>
             )}
             {!dead && player?.homesick && <div className="condition homesick">🏠 Homesick: outside their family's homeland</div>}
@@ -566,7 +574,16 @@ function Following(p: FollowingProps) {
             )}
           </div>
         </div>
-        {(tags.length > 0 || !TRAITS_SHOWN || p.personality) && (
+        {p.camera && <div className="sec camera-picker">
+          <label className="label" htmlFor="camera-life">Camera</label>
+          <select id="camera-life" value={p.camera.pin} onChange={e => p.camera?.setPin(e.target.value)}>
+            <option value="">Auto · Jev director</option>
+            {p.agents.filter(a => a.lifeId && a.status === "alive")
+              .sort((a,b) => (a.lineageId ?? "").localeCompare(b.lineageId ?? "") || (b.age ?? 0) - (a.age ?? 0))
+              .map(a => <option key={a.lifeId} value={a.lifeId!}>{displayName(a.name, "Unnamed")} · age {Math.floor(a.age ?? 0)}</option>)}
+          </select>
+        </div>}
+        {!p.camera && (tags.length > 0 || !TRAITS_SHOWN || p.personality) && (
           <div className="sec">
             <div className="label">Personality</div>
             <div className="traitrow">
@@ -579,22 +596,13 @@ function Following(p: FollowingProps) {
             </div>
           </div>
         )}
-        <div className="sec">
+        {!p.camera && <div className="sec">
           <div className="label">Thinking</div>
           <div className="thought thinking">
             {thoughtEv && <span className="t">{formatRelative(thoughtEv.t, p.now)}</span>}
             <span className="tx ugc">{thought ?? "Nothing on their mind yet."}</span>
           </div>
-        </div>
-        {goal && (
-          <div className="sec goal-sec">
-            <div className="label">
-              Goal
-              {goalT != null && <span className="t">set {formatRelative(goalT, p.now)}</span>}
-            </div>
-            <div className="goal-tx ugc">{goal}</div>
-          </div>
-        )}
+        </div>}
         {doing && (
           <div className="sec doing-sec">
             <div className="label">Doing</div>
@@ -607,15 +615,15 @@ function Following(p: FollowingProps) {
         <div className="sec said-sec">
           <div className="label">Said recently</div>
           {said.length === 0 ? (
-            <p className="muted quiet">Hasn't said anything yet.</p>
+            <p className="muted quiet">No recent speech.</p>
           ) : (
-            <ul className="said">
+            <ul key={player?.id} className={p.camera ? "said from-camp" : "said"}>
               {said.map((e) => {
                 const heard = Array.isArray((e.data as { heardBy?: unknown } | undefined)?.heardBy) ? ((e.data as { heardBy: unknown[] }).heardBy.filter((x) => typeof x === "string") as string[]) : [];
                 return (
                   <li key={e.seq}>
                     <time>{shortAgo(e.t, p.now)}</time>
-                    {cueOfSay(e.text) ? <span className="emote-label">({cueLabel(cueOfSay(e.text)!)})</span> : <span className="speech ugc">{e.text}</span>}
+                    {cueOfSay(e.text) ? <span className="emote-label">({cueLabel(cueOfSay(e.text)!)})</span> : <span className="speech ugc" title={e.text}>{e.text}</span>}
                     {heard.length > 0 && <span className="to">heard by {heard.slice(0, 3).map(agentName).join(", ")}</span>}
                   </li>
                 );
@@ -630,7 +638,7 @@ function Following(p: FollowingProps) {
 
 // ------------------------------------------------------------------ world news + ticker
 
-function News({ events, agents, players, byId, runId, now }: { events: RunEvent[]; agents: AgentView[]; players: PlayerView[]; byId: Record<string, LifeRecord>; runId: string | null; now: number }) {
+function News({ events, agents, players, byId, runId, now, chat }: { chat: ReactNode; events: RunEvent[]; agents: AgentView[]; players: PlayerView[]; byId: Record<string, LifeRecord>; runId: string | null; now: number }) {
   // keep the newest narrations on screen until newer ones arrive: at one line every few minutes they would
   // otherwise scroll out of the page's recent-events window (busy worlds) and the box would go blank
   const narrKeep = useRef<{ runId: string | null; list: RunEvent[] }>({ runId: null, list: [] });
@@ -638,7 +646,7 @@ function News({ events, agents, players, byId, runId, now }: { events: RunEvent[
   if (narrKeep.current.runId !== runId) narrKeep.current = { runId, list: [] };
   const merged = [...fresh, ...narrKeep.current.list].filter((e, i, arr) => arr.findIndex((x) => x.seq === e.seq) === i).sort((x, y) => y.t - x.t).slice(0, 2);
   narrKeep.current.list = merged;
-  const narr = merged;
+  const spectator = runId === "pilot-v38-89-west";
   const items = useMemo(() => {
     const agentNames: Record<string, string | null> = {};
     for (const a of agents) agentNames[a.agentId] = a.name;
@@ -647,32 +655,35 @@ function News({ events, agents, players, byId, runId, now }: { events: RunEvent[
     for (const p of players) if (p.name) pn.set(p.id, p.name);
     const known = new Set<string>();
     for (const n of pn.values()) if (n) known.add(n.trim().split(/\s+/)[0].toUpperCase());
-    return selectTicker(events, { agentNames, playerName: (id) => pn.get(id) ?? null, knownFirstNames: known });
+    const ctx = { agentNames, playerName: (id: number) => pn.get(id) ?? null, knownFirstNames: known };
+    return spectator ? familyTicker(events, ctx, now, players, Object.values(byId)) : selectTicker(events, ctx);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [events, runId, byId]);
+  }, [events, runId, byId, spectator, now, players, agents]);
   return (
     <section className="newsbox">
       <div className="panel">
         <div className="panel-head is-navy">
-          <span className="ttl">📻 World News</span>
+          <span className="ttl">{spectator ? "💬 Chat" : "📻 World News"}</span>
         </div>
-        <ul className="feed">
-          {narr.length === 0 && <li className="now"><time /> <span>No news yet. The narrator is watching.</span></li>}
-          {narr.map((e, i) => (
-            <li key={e.seq} className={i === 0 ? "now" : "old"}>
-              <time>{shortAgo(e.t, now) === "now" ? "now" : `${shortAgo(e.t, now)} ago`}</time>
-              <span className="ugc">{e.text}</span>
-            </li>
-          ))}
-        </ul>
-        <Ticker items={items} />
+        {spectator ? chat : (
+          <ul className="feed">
+            {merged.length === 0 && <li className="now"><time /> <span>No news yet.</span></li>}
+            {merged.map((e, i) => (
+              <li key={e.seq} className={i === 0 ? "now" : "old"}>
+                <time>{shortAgo(e.t, now) === "now" ? "now" : `${shortAgo(e.t, now)} ago`}</time>
+                <span className="ugc">{e.text}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Ticker key={runId} items={items} spectator={spectator} />
       </div>
     </section>
   );
 }
 
 /** Marquee: new items are swapped in at the end of a loop, so the crawl never jumps. */
-function Ticker({ items }: { items: TickerItem[] }) {
+function Ticker({ items, spectator }: { items: TickerItem[]; spectator: boolean }) {
   const still = useReducedMotion();
   const [shown, setShown] = useState(items);
   const pending = useRef(items);
@@ -704,10 +715,10 @@ function Ticker({ items }: { items: TickerItem[] }) {
     ));
   return (
     <div className="crawl">
-      <div className="lab">ALSO</div>
+      <div className="lab">{spectator ? "Recent events" : "ALSO"}</div>
       <div className="txt" ref={boxRef}>
         {shown.length === 0 ? (
-          <span className="tk tk-quiet">Quiet out there, for now</span>
+          <span className="tk tk-quiet">{spectator ? "No recent milestones." : "Quiet out there, for now"}</span>
         ) : (
           <div className={`track${dur ? " run" : ""}`} style={dur ? { animationDuration: `${dur}s` } : undefined} onAnimationIteration={onLoop}>
             <div className="tk-seg" ref={runRef}>

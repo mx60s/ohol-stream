@@ -12,9 +12,10 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { LifeRecord, MapCellTuple, PlayerView } from "../api-types.ts";
 import { appearanceFor, drawGround, drawObject, drawPerson, getOholAssets, loadOholAssets, objectBounds, onOholSpriteLoaded, personBounds } from "../ohol/index.ts";
 import type { Appearance } from "../ohol/index.ts";
-import { cueLabel, displayName } from "../shared/format.ts";
+import { gestureLabel } from "./conversation.ts";
+import { displayName } from "../shared/format.ts";
 import { PersonalityTag } from "../shared/PersonalityTag.tsx";
-import { THINKING, cameraStep, fanOut, focusTransition, occluderAlpha, parseHeld, retarget, sampleMotion, type Cam, type Motion, type ScreenBox, type SpeechBubble } from "./logic.ts";
+import { cameraStep, fanOut, focusTransition, occluderAlpha, parseHeld, retarget, sampleMotion, type Cam, type Motion, type ScreenBox, type SpeechBubble } from "./logic.ts";
 import { crowdMode, labelPriority, placeBoxes, planSpeech, shortName, type PlaceItem } from "./crowd.ts";
 
 /** screen px per world tile (the game uses 128) */
@@ -41,12 +42,15 @@ export interface CameraProps {
   traitDims: string[];
   /** lineages kept visually apart (every lineage of this run, oldest first) */
   lineageIds: string[];
-  /** focused character's player id (null: nobody) */
+  /** on-camera character, which may be the target of a cutaway */
   focusPlayerId: number | null;
+  /** main subject to return to after a cutaway */
+  subjectPlayerId: number | null;
   /** the focused character just died: draw the last known figure fading out */
   focusDead: boolean;
   /** latest line per speaker, already filtered to the last few seconds (newest first) */
   bubbles: Bubble[];
+  compactVoices?: boolean;
   /** people who spoke recently (their labels win the collision pass) */
   speakers?: ReadonlySet<number>;
   /** a person's name colour (their hair colour), shared with the chat box */
@@ -259,13 +263,11 @@ function WorldCameraImpl(props: CameraProps) {
 
   // ---- death hold: remember the focused figure, fade it out when they die
   useEffect(() => {
-    if (!props.focusDead) {
-      ghost.current = null;
-      return;
-    }
-    if (!ghost.current && lastFocusFig.current) ghost.current = { ...lastFocusFig.current, t0: performance.now() };
+    const last = lastFocusFig.current;
+    ghost.current = props.focusDead && last && last.fig.id === props.subjectPlayerId
+      ? { ...last, t0: performance.now() } : null;
     dirty.current = true;
-  }, [props.focusDead]);
+  }, [props.focusDead, props.subjectPlayerId]);
 
   // ---- render loop
   useEffect(() => {
@@ -319,6 +321,12 @@ function WorldCameraImpl(props: CameraProps) {
       }
       // carried babies ride with their holder
       for (const f of figs.values()) if (f.carriedBy != null && pos.has(f.carriedBy)) pos.set(f.id, pos.get(f.carriedBy)!);
+
+      // Remember the main subject, never the cutaway character or a baby's carrier.
+      const subject = P.subjectPlayerId;
+      if (!P.focusDead && subject != null && figs.has(subject) && pos.has(subject)) {
+        lastFocusFig.current = { fig: figs.get(subject)!, ...pos.get(subject)! };
+      }
 
       let target: Cam | null = null;
       const fid = P.focusPlayerId;
@@ -461,13 +469,6 @@ function WorldCameraImpl(props: CameraProps) {
       ctx.globalAlpha = 1;
       ctx.filter = "none";
 
-      // remember the focused figure (for the death fade)
-      if (fid != null && !P.focusDead && figs.get(fid) && pos.get(fid)) {
-        const f = figs.get(fid)!;
-        const holder = f.carriedBy != null ? figs.get(f.carriedBy) : null;
-        lastFocusFig.current = { fig: holder ?? f, ...(pos.get(holder?.id ?? fid) ?? pos.get(fid)!) };
-      }
-
       // label/bubble anchors in screen px
       screen.clear();
       for (const [id, p] of pos) {
@@ -549,7 +550,7 @@ function WorldCameraImpl(props: CameraProps) {
       if (!size) return;
       // the chat box, minimap and HUD pills are in the way: labels go around them (or hide)
       const wrapEl = wrapRef.current;
-      wrapEl?.querySelectorAll<HTMLElement>(".cam-chat, .minimap, .camhud").forEach((o, j) => {
+      wrapEl?.querySelectorAll<HTMLElement>(".cam-chat, .minimap, .camhud, .runlabel").forEach((o, j) => {
         if (o.offsetParent === wrapEl && o.offsetWidth) items.push({ key: `avoid${j}`, x: o.offsetLeft, y: o.offsetTop, w: o.offsetWidth, h: o.offsetHeight, prio: -1, dir: 1, steps: 0 });
       });
       const spots = placeBoxes(items, size.W, size.H);
@@ -585,7 +586,6 @@ function WorldCameraImpl(props: CameraProps) {
     const stack = f.carriedBy != null ? 1 : 0;
     const speaking = !!props.speakers?.has(f.id);
     const focusBaby = !!focusLife && f.motherLifeId === focusLife && f.age < 8;
-    const color = colorOf?.(f.id) ?? null;
     // personality tags live on the Now following card and the site, not under names on the camera
     const persona: string | null = null;
     // crowded: first names only (the followed person keeps their full name), and a label with no room hides
@@ -599,26 +599,29 @@ function WorldCameraImpl(props: CameraProps) {
         data-prio={labelPriority({ focus: isFocus, speaking, focusBaby })}
         data-opt={isFocus || !crowd ? "0" : "1"}
         className={`cam-label ugc${isFocus ? " is-focus" : " is-minor"}${speaking ? " is-speaking" : ""}${persona ? " has-persona" : ""}`}
-        style={color ? ({ "--who": color } as React.CSSProperties) : undefined}
       >
         <span className="nm">{short ? shortName(f.name) : f.name}</span>
-        <span className="ag">{isFocus || short ? ` ${Math.floor(f.age)}` : ` · ${Math.floor(f.age)}`}</span>
         {persona && <PersonalityTag personality={persona} palette={props.personalities} short className="cam-persona" />}
       </div>,
     );
   }
   // crowded: the followed person's line and the newest other line in full, a "…" pip for the rest
-  const plan = planSpeech(props.bubbles, crowd, focusId, inView);
+  const plan = props.compactVoices ? {
+    full: props.bubbles.filter(b => b.emote),
+    pips: props.bubbles.filter(b => !b.emote).map(b => b.playerId),
+  } : planSpeech(props.bubbles, crowd, focusId, inView);
   for (const b of plan.full) {
     const f = figures.get(b.playerId);
     if (!f) continue;
     const mine = b.playerId === focusId;
     if (b.emote) {
+      // Avoid stacking two badges against the top of a phone camera.
+      const alsoTalking = props.compactVoices && plan.pips.includes(b.playerId);
       labels.push(
-        <div key={`e${b.key}`} data-pid={f.carriedBy ?? f.id} data-kind="emote" className="cam-emote" data-prio={mine ? 2 : 2.6} title={cueLabel(b.emote)}>
+        <div key={`e${b.key}`} data-pid={f.carriedBy ?? f.id} data-kind="emote" className="cam-emote" data-prio={mine ? 2 : 2.6} title={gestureLabel(b.emote)}>
+          {alsoTalking && <span className="talking-dots" aria-label="Speaking" style={{backgroundColor:colorOf?.(b.playerId) ?? undefined}}>•••</span>}
           {(b.emote === "HOMESICK" || b.emote === "HOME") && <HomeIcon tear={b.emote === "HOMESICK"} />}
-          {b.emote === THINKING && <ThoughtIcon />}
-          <span className="tx">{cueLabel(b.emote)}</span>
+          <span className="tx">{gestureLabel(b.emote)}</span>
         </div>,
       );
       continue;
@@ -641,11 +644,12 @@ function WorldCameraImpl(props: CameraProps) {
     );
   }
   for (const pid of plan.pips) {
+    if (props.compactVoices && plan.full.some(b => b.playerId === pid)) continue;
     const f = figures.get(pid);
     if (!f) continue;
     const color = colorOf?.(f.id) ?? null;
     labels.push(
-      <div key={`p${pid}`} data-pid={f.carriedBy ?? f.id} data-kind="pip" data-prio={3} data-opt="1" className="cam-pip" style={color ? ({ "--who": color } as React.CSSProperties) : undefined} aria-hidden="true">
+      <div key={`p${pid}-${props.bubbles.find(b => b.playerId===pid && !b.emote)?.key}`} data-pid={f.carriedBy ?? f.id} data-kind="pip" data-prio={props.compactVoices ? 1.8 : 3} data-opt={props.compactVoices ? "0" : "1"} className={props.compactVoices ? "cam-pip is-voice" : "cam-pip"} style={color ? ({ "--who": color } as React.CSSProperties) : undefined} aria-hidden="true">
         <i />
         <i />
         <i />
@@ -676,17 +680,6 @@ function WorldCameraImpl(props: CameraProps) {
 /** an anchor inside the view (with a little margin) */
 function onScreen(a: { x: number; y: number; head: number }, size: { W: number; H: number }): boolean {
   return a.x >= -40 && a.x <= size.W + 40 && a.y >= 0 && a.y - a.head <= size.H;
-}
-
-/** the thinking mark's icon: a thought cloud */
-function ThoughtIcon() {
-  return (
-    <svg className="ic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <path d="M7.5 15.5a4 4 0 0 1-.6-7.95 5 5 0 0 1 9.5-1.3 3.9 3.9 0 0 1 1.1 7.65 3.4 3.4 0 0 1-3.5 1.6z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-      <circle cx="7" cy="19" r="1.6" fill="currentColor" />
-      <circle cx="4.2" cy="21.6" r="1" fill="currentColor" />
-    </svg>
-  );
 }
 
 /** the emote's icon: a little house (with a tear when homesick) */

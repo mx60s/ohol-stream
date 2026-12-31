@@ -3,8 +3,9 @@
 // piling up. Tested in tests/crowd.test.mjs.
 
 import type { RunEvent } from "../api-types.ts";
-import { cleanText, cueOfSay, displayName, firstNameOf, surnameOf } from "../shared/format.ts";
-import { THINKING, type SpeechBubble } from "./logic.ts";
+import { gesture } from "./conversation.ts";
+import { cleanText, displayName, firstNameOf, surnameOf } from "../shared/format.ts";
+import type { SpeechBubble } from "./logic.ts";
 
 // ================================================================== crowd mode
 
@@ -36,7 +37,6 @@ export function planSpeech(bubbles: readonly SpeechBubble[], crowd: boolean, foc
   let other = false;
   for (const b of bubbles) {
     if (b.playerId === focusPlayerId) full.push(b);
-    else if (b.emote === THINKING) full.push(b);
     else if (b.emote) continue;
     else if (!other && (!inView || inView.has(b.playerId))) {
       other = true;
@@ -102,11 +102,12 @@ export function chatLines(events: readonly RunEvent[], o: ChatOptions): ChatLine
   for (let i = events.length - 1; i >= 0 && out.length < max; i--) {
     const e = events[i];
     if (o.now - e.t > win) break;
-    if (e.kind !== "say" || e.playerId == null || e.t > o.now + 5000) continue;
+    const emote = gesture(e);
+    if ((e.kind !== "say" && !emote) || e.playerId == null || e.t > o.now + 5000) continue;
     if (!o.inView.has(e.playerId) && e.playerId !== o.focusPlayerId) continue;
     const raw = cleanText(e.text ?? "").trim();
     if (!raw) continue;
-    const emote = cueOfSay(raw);
+
     const prev = out[out.length - 1];
     if (prev && prev.playerId === e.playerId && (emote ? prev.emote === emote : prev.text === raw)) continue;
     const p = o.who(e.playerId);
@@ -116,6 +117,11 @@ export function chatLines(events: readonly RunEvent[], o: ChatOptions): ChatLine
     out.push({ key: String(e.seq), playerId: e.playerId, t: e.t, name, lineageId, text: emote ? "" : raw, emote, cross, family: surnameOf(name) });
   }
   return out.reverse();
+}
+
+/** Keep the local chat in reading order, with the newest line at the bottom. */
+export function panelLines(lines: readonly ChatLine[]): ChatLine[] {
+  return lines.slice(-4);
 }
 
 // ================================================================== name labels

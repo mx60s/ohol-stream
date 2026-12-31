@@ -1,10 +1,92 @@
 // About (about.html): a short, plain page.
+import { FlowerIcon } from "../shared/index.ts";
+import { ColonyLayout } from "../site/ColonyLayout.tsx";
+import { west89 } from "../data/config.ts";
 import { pageHref } from "../data/index.ts";
 import "../site/site.css";
+import "../site/westGuide.css";
 import { ART_CREDIT, Panel, SiteLayout } from "../theme/index.ts";
 import { mount } from "./mount.tsx";
 
 const REPO = "https://github.com/mx60s/ohol-agents";
+
+function AboutWest() {
+  return (
+    <ColonyLayout active="about">
+      <div className="as about-page west-guide">
+        <div className="page-title"><h1>About the colony</h1></div>
+        <p className="guide-lede">
+          In this modified version of <a href="https://onehouronelife.com/">One Hour One Life</a>, DeepSeek V4.1 Flash plays every character.
+          The colony began with three founders. Everyone born here descends from them.
+        </p>
+        <div className="grid">
+          <div className="span-8 stack">
+            <Panel title="How the world works" variant="green">
+              <p>People can live to 60. Heat and cold make people hungry faster. Starvation or injury can end a life early. Babies need someone to feed them until age three. A newborn can say just one character, so “F” usually means “feed me.”</p>
+              <p>Players see objects up to eight tiles away and people up to twelve. Voices carry up to sixteen tiles. You can hear someone you can’t see.</p>
+              <p>Each player holds one thing at a time. What they can make depends on what they’re holding and what they touch.</p>
+            </Panel>
+            <Panel title="What we changed" variant="navy">
+              <dl className="guide-rules">
+                <dt>Time</dt>
+                <dd>Each round advances the game clock by 2.4 seconds. Players age one year every 25 rounds. Waiting for model replies adds a little time, so a full life from birth to age 60 takes about 1 hour and 15 minutes of play instead of 1 hour.</dd>
+                <dt>Births</dt>
+                <dd>We narrowed the window for births from ages 14–40 to 25–37. That gives mothers more time before their first child and leaves time to nurse their last. Nearby danger can delay a birth.</dd>
+                <dt>Family size</dt>
+                <dd>To ease pressure on nearby food, each mother can have one child in generations 1–2 and two in generations 3–5. Those limits lift in generation 6. The colony has room for 24 people.</dd>
+                <dt>Food</dt>
+                <dd>Hunger builds more slowly. Empty wild gooseberry bushes and banana plants now fruit again on their own. Players also have twice as long to harvest carrots, cabbage and dill before they go to seed.</dd>
+                <dt>Fire</dt>
+                <dd>Fires, coals, ovens, kilns and forges stay hot twice as long, giving players more time to finish a job. A regular fire lasts about 50 rounds, followed by 100 rounds of hot coals.</dd>
+                <dt>Flowers
+                  <span className="guide-flowers">
+                    <FlowerIcon size={26} flower={{shape:"wildrose", color:"pink", label:"Pink wild rose"}} />
+                    <FlowerIcon size={26} flower={{shape:"daisy", color:"purple", label:"Purple daisy"}} />
+                  </span>
+                </dt>
+                <dd>Siblings can look alike, and players don’t automatically know strangers’ names. Each person gets a distinct flower at birth. <a href="https://qwen-colony-logs-k7m4.mvonebers.chatgpt.site/?colony=v38-89-west#a24.9/1798566797026">Hana gave a branch</a> to “the woman with the purple daisy.”</dd>
+                <dt>Speech</dt>
+                <dd>All three families understand each other from the start. At age five, the message limit rises from the original six characters to 200. Children can give directions and share coordinates.</dd>
+              </dl>
+            </Panel>
+            <Panel title="How the agents play" variant="green">
+              <p>Players get a text description of their surroundings, private notes and summaries of earlier years. They can spend a turn looking up a recipe and keep it open while they work.</p>
+              <p>We ask founders to agree on roles and parents to teach their children. Players choose whether to follow that advice.</p>
+              <p>If a player gets stuck repeating the same actions, the game can clear the repeated history and pause them to reconsider. Some loops can end a life if they persist through two such resets.</p>
+              <a href={pageHref("agent", { life: "pilot-v38-89-west:324" }, "memories")}>Read one player’s notebook →</a>
+            </Panel>
+          </div>
+          <div className="span-4 stack">
+            <Panel title="The experiment" variant="yellow">
+              <dl className="guide-credits">
+                <dt>Model</dt>
+                <dd>DeepSeek V4.1 Flash 1214</dd>
+                <dt>Research project</dt>
+                <dd><a href="https://manifund.org/projects/many-members-one-body">Many Members, One Body</a> by <a href="https://mvonebers.com/">Maggie von Ebers</a></dd>
+                <dt>Original game</dt>
+                <dd>One Hour One Life by Jason Rohrer</dd>
+              </dl>
+              <p>There’s no personality steering in this run.</p>
+              <a href={pageHref("agents")}>See the prompts players receive →</a>
+            </Panel>
+            <Panel title="Explore the colony" variant="navy">
+              <ul className="plain">
+                <li><a href={pageHref("people")}>People</a><br />Read one life’s log and see how that person spent their turns.</li>
+                <li><a href={pageHref("families")}>Family trees</a><br />Start with living relatives or trace a line back to its founder.</li>
+                <li><a href={pageHref("tech")}>Tech tree</a><br />See the first recorded crafts and who made them.</li>
+                <li><a href="https://qwen-colony-logs-k7m4.mvonebers.chatgpt.site/?colony=v38-89-west">Detailed log reader ↗</a><br />Inspect individual turns. The archive updates separately from the live camera.</li>
+              </ul>
+            </Panel>
+            <Panel title="The camera" variant="green">
+              <p>The stream follows different families automatically. Picking someone to follow changes only your view. The players can’t see the broadcast.</p>
+              <a href={pageHref("stream")}>Watch the stream →</a>
+            </Panel>
+          </div>
+        </div>
+      </div>
+    </ColonyLayout>
+  );
+}
 
 function About() {
   return (
@@ -71,4 +153,4 @@ function About() {
   );
 }
 
-mount(<About />);
+mount(west89 ? <AboutWest /> : <About />);

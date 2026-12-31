@@ -1,0 +1,24 @@
+{
+  "game": "v38-89-west",
+  "arm": "unsteered",
+  "gain": 0,
+  "replicate": 2,
+  "transform_sha": null,
+  "plan_sha": "b6cf61aa7d611f8407f40762064ba621d63bcee7431f0b5814288353dce91ce1",
+  "basis_sha": null,
+  "durationSeconds": 43200,
+  "rotation": 0,
+  "profileByBirthSlot": [
+    3,
+    4,
+    5
+  ],
+  "spawnTiles": [
+    "-513,257",
+    "-508,257",
+    "-509,253"
+  ],
+  "mapSeed": "4166624042 2565079105",
+  "seedNamespace": "west81-pair-2",
+  "source": "1906ca342adbb792bcb72ef74418a56fd66d07e26df07fff14db1d30c8ec2647"
+}
