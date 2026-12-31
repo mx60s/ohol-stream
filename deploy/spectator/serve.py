@@ -139,7 +139,7 @@ def build(dist):
     if not (VIEWER / "node_modules/.bin/vite").is_file():
         raise ValueError("Install the viewer with npm --prefix viewer ci")
     env = {k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR") if k in os.environ}
-    env.update(VITE_API_URL="same-origin", VITE_SPECTATOR="1")
+    env.update(VITE_API_URL="same-origin", VITE_SPECTATOR="1", OHOL_VIEWER_ENV=str(dist))
     subprocess.run(["npm", "run", "build", "--", "--outDir", str(dist), "--logLevel", "error"], cwd=VIEWER, env=env, check=True)
 
 

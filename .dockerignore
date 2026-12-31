@@ -5,6 +5,9 @@
 
 # Local game-server build artifacts and world state
 .ohol-build
+.native
+.colonies
+.venv
 .ohol-run
 
 # Node artifacts (reinstalled via npm ci in the image)
