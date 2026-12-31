@@ -70,7 +70,9 @@ function fillPath(gd: GameData, goal: number, producers: Transition[]): Transiti
       if (start.target <= 0 || start.target === goal || isDummy(gd, start.target)) continue;
       // A fixed piece of terrain can have building stages with the same
       // metadata. It is not a vessel or the loose starter of a pile.
-      if (gd.isPermanent(start.target)) continue;
+      // One fixed site really does take repeated additions. Check the whole
+      // Stone -> Natural Spring -> Well Site path below, just like any fill.
+      if (gd.isPermanent(start.target) && !(item === 33 && start.target === 3030 && goal === 1096)) continue;
       const path: Transition[] = [];
       let target = start.target;
       for (let i = 0; i < count; i++) {
@@ -90,6 +92,8 @@ function fillPath(gd: GameData, goal: number, producers: Transition[]): Transiti
 
 function fillLine(path: Transition[], name: (id: number) => string): string {
   const first = path[0], last = path[path.length - 1];
+  if (first.target === 3030 && last.newTarget === 1096)
+    return `- Add ${path.length} Stones to one Natural Spring, one at a time. The Well Site counter shows stones in place. At ${path.length}/${path.length} the site is full.`;
   const item = name(first.actor), target = name(first.target);
   // For a pile the starter is itself an item, not an empty container.
   const start = first.actor === first.target
@@ -194,7 +198,7 @@ export function repeatsIngredient(gd: GameData, chosen: RecipeStep[]): boolean {
   const made = new Set(chosen.map(s => s.makes));
   const spent = new Set<number>();
   for (const { t, fill } of chosen) {
-    if (fill) continue; // fillLine already gives explicit quantities
+    if (fill || wellEffect(gd, t)) continue; // fills have quantities, automatic effects consume no held ingredients
     // "X on another X" already names both copies within a single step.
     for (const id of new Set([t.actor, t.target])) {
       if (!made.has(id) || gd.base(t.newActor) === id || gd.base(t.newTarget) === id) continue;
@@ -273,8 +277,14 @@ export function renderSteps(gd: GameData, chosen: RecipeStep[], mode: SearchMode
     const line = fill ? fillLine(fill, name) : mode === "agent" && eatingByproduct(gd, t)
       ? `- Eating ${name(t.actor)} leaves ${name(t.newActor)} in your hand`
       : stepLine(gd, t, mode, label);
-    if (fill && !lines.has(line)) fillLines.push(lines.size);
+    // Reserve isolated fill lines for containers. Keep the spring, tenth stone
+    // and vein together in the ordinary material sequence of long recipes.
+    if (fill && t.newTarget !== 1096 && !lines.has(line)) fillLines.push(lines.size);
     lines.add(line);
+  }
+  if (mode === "agent" && chosen[0]?.makes === 3963) {
+    lines.add(`- Iron: ${WELL_IRON_RULE}`);
+    lines.add(`- Water: ${WELL_WATER_RULE}`);
   }
   return { steps: [...lines], ...(fillLines.length ? { fillLines } : {}) };
 }
@@ -332,9 +342,36 @@ export function searchSection(r: SearchResult | null | undefined): { title: stri
   return { title: searchTitle(r), lines };
 }
 
+// Native map.cpp::runTapoutOperation uses object pairs to encode changes
+// elsewhere on the map. The first object is a trigger, never a held tool.
+export const WELL_IRON_RULE = "Completing a Ready Well Site can automatically loosen Muddy Iron Veins 40, 80, 120 or 160 tiles directly east or west on the same row. This works only if your family has no primary homeland yet.";
+const WELL_WATER_RULE = "Use a Shovel to dig a Shallow Well at the Ready Well Site. Draw water from the Shallow Well with a Clay Bowl or an Empty Water Pouch.";
+
+function wellEffect(gd: GameData, t: Transition): string | undefined {
+  if (t.actor <= 0 || t.target <= 0 || t.newTarget <= 0) return;
+  const actor = gd.base(t.actor);
+  if (t.newTarget === 4085 && gd.isPermanent(t.actor))
+    return "- When a homeland expires, its well can revert to a Well Site.";
+  if (![3963, 662, 4085].includes(actor) || !gd.get(actor)?.name.includes("+tapoutTrigger")) return;
+  if (actor === 3963 && t.target === 942 && t.newTarget === 3962)
+    return `- ${WELL_IRON_RULE} A loosened vein is called a Loose Muddy Iron Vein.`;
+  if (actor === 4085)
+    return `- When an old well reverts to a Well Site, a nearby ${displayName(gd, t.target)} can automatically become a ${displayName(gd, t.newTarget)}.`;
+  const trigger = actor === 3963 ? "Completing a Ready Well Site" : "Digging a Shallow Well";
+  return `- ${trigger} can automatically change a nearby ${displayName(gd, t.target)} into ${displayName(gd, t.newTarget)}.`;
+}
+
 /** "- Sharp Stone on Straight Branch: it becomes Long Straight Shaft" */
 export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent", label?: (id: number, name: string) => string): string {
   const n = (id: number) => label ? label(id, displayName(gd, id)) : displayName(gd, id);
+  if (mode === "agent") {
+    const automatic = wellEffect(gd, t);
+    if (automatic) return automatic;
+    if (t.actor === 33 && t.target === 1096 && t.newTarget === 3963)
+      return "- Add a tenth Stone to the full Well Site to make a Ready Well Site. The site stays in place. Bare hands remove a Stone.";
+    if (t.actor === 0 && t.target === 3962 && t.newActor === 290 && !t.lastUseTarget)
+      return "- Gather Iron Ore from a Loose Muddy Iron Vein with bare hands, one piece at a time, up to four pieces.";
+  }
   if (t.actor === -1) {
     return t.newTarget > 0 ? `- ${n(t.target)} turns into ${n(t.newTarget)} by itself` : `- ${n(t.target)} disappears by itself`;
   }

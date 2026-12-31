@@ -10,7 +10,7 @@ import { stateLabel, foodLabel, foodTitle, foodMarksEnabled, unlabelItem } from 
 import { foodAtSighting, handFood, sayLimit } from "../game/body.ts";
 import { kitchenNote } from "../game/kitchen-feedback.ts";
 import { plantNote } from "../game/plant-feedback.ts";
-import { repeatsIngredient, renderSteps, stepLine, walkBack, search, type SearchResult } from "../game/search.ts";
+import { repeatsIngredient, renderSteps, stepLine, walkBack, search, WELL_IRON_RULE, type SearchResult } from "../game/search.ts";
 import { BIOMES, conditionLine, thingName, THINKING_MARK, timedDecay } from "./observe.ts";
 import { heatWord, personAge } from "./compact.ts";
 import { sexWord, type PeopleView } from "./people.ts";
@@ -1701,6 +1701,7 @@ indexTopic("digging tool|digging stick|spade|digging", "Shovel", "Skewer");
 indexTopic("saw|wood saw|handsaw", "Bow Saw");
 indexTopic("smithing|blacksmith|blacksmithing|metalworking", "Forge", "Firing Forge", "Smithing Hammer");
 indexTopic("iron|iron vein|iron mine|iron rock", "Iron Ore", "Muddy Iron Vein");
+indexTopic("iron well|loosen iron|loosen muddy iron vein|mine iron", "Iron Ore", "Ready Well Site", "Muddy Iron Vein");
 indexTopic("steel|steel bar", "Steel Ingot", "Forged Steel Crucible");
 
 // Containers, pottery and water
@@ -1737,7 +1738,7 @@ indexTopic("bucket|wooden bucket|water bucket|bucket of water", "Empty Bucket", 
 indexTopic("water source|freshwater|fresh water|water supply|watering hole|pond water", "Canada Goose Pond", "Natural Spring", "Shallow Well");
 indexTopic("goose pond|pond with goose|pond with egg|water pond", "Canada Goose Pond", "Canada Goose Pond with Egg");
 indexTopic("spring|water spring", "Natural Spring", "Hot Spring");
-indexTopic("dig a well|water well|well building", "Ready Well Site", "Shallow Well", "Deep Well");
+indexTopic("dig a well|water well|well building|build a well", "Well Site", "Ready Well Site", "Shallow Well", "Deep Well");
 
 // Fire, clothes, shelter and care
 indexTopic("fire pit|fire making|firemaking|cooking fire|bonfire|flame", "Fire");
@@ -1904,6 +1905,10 @@ const clothingReferences: [string, string[]][] = TRACE_CLOTHING ? [
   ["Four Pieces of Cut Rabbit Fur", ["Empty Water Pouch"]],
 ] : [];
 const bookReferences = new Map<string, string[]>([
+  ["Natural Spring", ["Well Site", "Ready Well Site"]],
+  ["Well Site", ["Ready Well Site", "Iron Ore", "Shallow Well"]],
+  ["Muddy Iron Vein", ["Iron Ore", "Ready Well Site"]],
+  ["Loose Muddy Iron Vein", ["Iron Ore"]],
   ...clothingReferences,
   ["Cold Goose Egg", ["Omelette"]],
   ["Hot Flat Rock", ["Omelette"]],
@@ -2120,6 +2125,7 @@ function processTitles(gd: GameData, words: string): string[] {
 
 /** Try the actual client search first. If it misses, require matching whole catalog words, in any order. */
 function recipeSearch(gd: GameData, topic: string, words: string): SearchResult {
+  if (/^well site \([1-9]\/9 left\)$/i.test(topic)) return search(gd, "Well Site");
   const direct = search(gd, topic);
   if (direct.kind !== "none") return direct;
   if (words && words !== normFull(topic)) {
@@ -2361,6 +2367,10 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
         if (names.length) L.push(`Food recipes in the book: ${labels(names)}.`);
       }
     } else L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(foodTitle(c.gd, f.name))} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
+    if (c.traceRecipeOnly && !where && placeWord === "well") {
+      const titles = verifiedTitles(c.gd, ["Well Site", "Ready Well Site", "Shallow Well", "Deep Well"], 4);
+      if (titles.length) L.push(`Well recipes in the book: ${labels(titles)}.`);
+    }
     if (!fireLocation || where) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
   }
   // a thing
@@ -2457,7 +2467,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       steps = ["- Each step is shown once. You may need to repeat steps to replace used-up parts.", ...steps];
     if (selected && c.traceRecipeOnly && recipe.some(({ t }) => t.target === -1 && c.gd.groundUse(t.actor) === t))
       steps = ['- "On the ground" means use on an empty tile. Drop sets down the whole item.', ...steps];
-    if (selected) steps = ['- In "A on B", A is what you hold or bare hands. B is the target. "You get" describes your hand. "It becomes" describes the target.', ...steps];
+    if (selected && !["Well Site", "Ready Well Site", "Loose Muddy Iron Vein", "Iron Ore"].includes(title)) steps = ['- In "A on B", A is what you hold or bare hands. B is the target. "You get" describes your hand. "It becomes" describes the target.', ...steps];
     // The default Basket path uses thread. Keep the equally valid reed-only
     // alternative on this page, never in unsolicited observations or other recipes.
     if (canSuggest && title === "Basket") {
@@ -2484,6 +2494,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       L.push("The arrow and all the feathers have been removed from this dead turkey.");
     } else L.push("You do not know how it is made.");
     if (canSuggest && names.length === 1) {
+      if (title === "Muddy Iron Vein") L.push(WELL_IRON_RULE);
+      if (title === "Natural Spring") L.push("A Well Site starts here with Stones. The site stays at the spring.");
       const note = plantNote(c.gd, r.goals[0]) || kitchenNote(c.gd, r.goals[0]);
       if (note) L.push(note);
     }
@@ -2518,6 +2530,8 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
 
 /** What the harness keeps for one life in trace mode: saved with the conversation, restored after a restart. */
 export interface TraceMemory {
+  /** Old saves lack this flag. Mark the change on the first answered observation. */
+  correctedWellBook?: true;
   /** notices already delivered (their keys): each is told once */
   told: string[];
   /** what she was told when it happened, kept apart from the notes she chose to save; recall returns both */
@@ -2560,6 +2574,7 @@ export function readMemory(v: unknown): TraceMemory {
   const m = emptyMemory();
   if (!v || typeof v !== "object") return m;
   const o = v as Record<string, unknown>;
+  if (o.correctedWellBook === true) m.correctedWellBook = true;
   if (Array.isArray(o.told)) m.told = o.told.filter((x): x is string => typeof x === "string");
   if (Array.isArray(o.learned)) m.learned = o.learned.filter((x): x is { key: string; text: string } => !!x && typeof (x as any).key === "string" && typeof (x as any).text === "string");
   if (o.places && typeof o.places === "object") m.places = o.places as Places;
@@ -2651,6 +2666,14 @@ export function noticesDue(c: ViewCtx, mem: TraceMemory, i: NoticeInput): { noti
   const w = c.w, me = w.self!;
   const out: Notice[] = [];
   const told = (k: string) => mem.told.includes(k);
+  // A previously consulted page could already be closed. Only readers of
+  // the affected recipes get the erratum. Never infer a goal from the map.
+  if (c.traceRecipeOnly && !i.newLife && !mem.correctedWellBook && mem.age != null) {
+    const saw = (topic: string) => Object.hasOwn(mem.lookups, topic);
+    if (saw("iron ore") || saw("loose muddy iron vein") || (saw("ready well site") && saw("muddy iron vein"))) {
+      out.push({ key: "", text: "Recipe correction for Iron Ore: The Ready Well Site cannot be carried. It takes 10 Stones added one at a time to a Natural Spring. " + WELL_IRON_RULE });
+    }
+  }
   const years = w.currentAge(me);
   // Do not round a four-year-old into the native five-year speech boundary.
   const age = !fullSpeechAt(years) && fullSpeechAt(years + 1e-9) ? Math.floor(years) : Math.floor(years + 1e-9);
@@ -2798,6 +2821,7 @@ export function keptMarked(results: readonly string[], notices: readonly Notice[
 
 /** These notices were delivered: mark them told and keep the ones recall returns. */
 export function tellNotices(mem: TraceMemory, notices: readonly Notice[]): void {
+  mem.correctedWellBook = true;
   for (const n of notices) {
     if (n.key && !mem.told.includes(n.key)) mem.told.push(n.key);
     if (!n.learn) continue;
