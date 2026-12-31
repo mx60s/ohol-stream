@@ -6,7 +6,9 @@ Where to find things, with a short summary of each run. All times are Pacific.
 
 **Verified on 31 December 2026, session 009, release `f8c7144511f3`.** The live [stream](https://mvonebers.com/ohol-agents/stream.html) and [research site](https://mvonebers.com/ohol-agents/index.html?west=89) use a Modal game. The Fly instructions below describe older runs. Booting Fly would start a different world.
 
-On the study Mac, start at `~/Documents/Codex/2026-12-15/he/work/west89/`. Paths in the table are relative to that directory.
+For new experiments use the [launcher on private main](../../README.md) and [versioned defaults](../../experiments/defaults.json). Run `./ohol verify-west` for the pinned session 009 archive. Inspect its release with `git show west89/s009:opt/client/release.json`. The [clothing overlay](../../deploy/west89/clothing-release.json) records the planned change from session 010.
+
+The following table documents the original host handoff under `~/Documents/Codex/2026-12-15/he/work/west89/`. These historical paths are unnecessary for new runs.
 
 | Question | Where to look |
 |---|---|

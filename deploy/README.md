@@ -1,3 +1,5 @@
+> **Historical Fly deployment.** For new runs and streams use the [experiment launcher](../README.md). West 89 has a separate [deployment record](../docs/research/INDEX.md#west-89-source-map).
+
 # Deploying the always-on world to Fly.io
 
 A single Fly app (`artificial-selection`) runs one machine with both processes,

@@ -1,0 +1,68 @@
+# Experiment guide
+
+## What to edit
+
+| Question | Starting point |
+| --- | --- |
+| Which model, game rules, interventions or camera? | [defaults.json](defaults.json). Use a small JSON override file for a named treatment. |
+| Which fixed switches and role instructions? | [runtime.json](runtime.json) and [roles.json](roles.json). Keep shared settings here. |
+| How do settings reach the server and players? | [config.py](config.py) resolves one environment. [preview.mts](../agents/colony/preview.mts) runs the real prompt and settings code. |
+| Where does a run start? | [cli.py](cli.py) → [launch.py](launch.py) → [play.mts](../agents/colony/play.mts) → [RunController](../agents/src/runs.ts). |
+| What goes to the model? | [Player menu](../agents/src/agent/trace.ts), [memory](../agents/src/agent/memory.ts), [request formatter](../deploy/relay/prompts.py), [provider policy](../deploy/relay/openrouter.py). |
+| Where do traits come from? | [Inheritance](../agents/src/traits.ts) and [assignment](../agents/src/lives.ts). The sibling `ohol-traits/steering` package projects traits onto the model. |
+| Who controls the camera? | [Spectator](../deploy/spectator/README.md) reads the logs and runs the [director](../agents/src/director.ts). The game has no second camera. |
+
+## Controls
+
+Configuration applies in order from defaults, optional `--from`, `--config`, `--model` and repeated `--set field=value` flags. Values use JSON types. The launcher rejects unknown keys. Shell game settings and local dotenv files are excluded. A paid run always requires `--paid`, even when inheriting from another paid run.
+
+| Change | Default and example |
+| --- | --- |
+| Player model | `--model vendor/model` changes decisions, reflection and summaries together. Set `reflectionModel` or `memoryModel` to override one. An empty string follows the main model. |
+| Hosted routing | One provider with zero data retention, no fallback. Check `route.provider`, `route.providerName` and prompt/completion price ceilings in USD per million tokens. A new model must support the configured route and structured replies. |
+| Game | Three fixed founders, 24 slots, early caps of 12 and 16. For fewer slots adjust `game.earlyCaps` too. Empty text disables the early caps. The map, admissions, flower names and thinking reminders have separate inputs from the run name. |
+| Food and time | `game.foodIntervalScale`, `foodBonusSeconds`, `objectTimerMultiplier`, `emberSeconds` and five `wildFoodSeconds` values. [Food rules](../agents/colony/food.mjs) check the client and server transition banks. |
+| Player | Community, home base, founder/parent roles, edible labels and loop recovery are on. Memory uses five-year periods and reflection runs in the background. Set `player.clothing=true` for the [successor menu and searches](../deploy/west89/clothing-release.json). Session 009 used the original menu. |
+| Personality | Seed, founder profile order, noise, inheritance and mutation are recorded. Hosted play uses gain 0. [qwen.json](qwen.json) selects a self-hosted model with gain 0.5. |
+| Stream | Jev every 10 seconds, 30-second minimum shot, four-minute maximum and eight-second death hold. Set `stream.director=heuristic` for a free camera. Set `stream.narratorIntervalMs=90000` to enable occasional captions. |
+| Run length | Rehearsals use one checkpoint by default. `--rounds 100` runs ten at the default interval. The duration is a wall-clock limit. The 384 GiB log setting is a ceiling, not a reservation. The launcher also stops near 1 GiB of free disk. |
+
+## Paired Qwen runs
+
+Place both repositories side by side. Follow the worker setup in `ohol-traits/README.md`. Set `OHOL_STEERING_URL` and `OHOL_STEERING_API_KEY` privately for real inference. Rehearse both arms first.
+
+```sh
+./ohol run q-control --config experiments/qwen.json --set personality.gain=0
+./ohol plan q-treatment --from q-control --set personality.gain=0.5
+./ohol run q-treatment --from q-control --set personality.gain=0.5
+./ohol diff q-control q-treatment
+```
+
+Mocks exercise the game and request shape with scripted replies. The real worker verifies its profile and receipts and steers decisions and reflection. Memory summaries stay unsteered. Keep the same GPU revision and stop the separately billed worker when finished.
+
+## Inspect a run
+
+`./ohol show NAME` prints the verified record. `./ohol plan NAME --json` prints a proposed record. Comparisons accept run names or paths to saved `resolved.json` files. `--full` on `diff` shows unabridged prompt changes. A different run name changes the plan checksum. The comparison ignores the name and process-local paths. A repeat fixes the inputs. Model sampling, timing and world outcomes can still diverge.
+
+| Per-run path | Contents |
+| --- | --- |
+| `resolved.json`, `previous.json` | Code revisions and file hashes, native build, environment, effective rules, menu variants, reflection instructions, role suffixes, memory prompts and previous plan reference. |
+| `catalog.json`, `logs/*/settings.json` | Verified food changes and runtime settings. |
+| `logs/*/` | Life histories, actions, prompts, model replies, traits, positions and observed terrain. `logs/stream.jsonl` records camera sessions. |
+| `receipts.jsonl` | Player request digests and accounting. An unconfirmed charge retains its reservation. |
+| `status.json`, `final.json`, `relay-stop.json` | Current progress, final state and any relay failure. |
+| `checkpoints/` | Round snapshots. Archives include these and the logs. The disposable `catalog/` and mutable `world/` are excluded. |
+
+Run `shasum -a 256 -c NAME.tar.gz.sha256` in the storage directory after copying an archive. A log archive supports analysis. It does not contain a running host or provide automatic world continuation. Keep a separate private backup of the full folder for world recovery.
+
+## Checks
+
+```sh
+.venv/bin/python -B -m unittest discover -s experiments
+.venv/bin/python -B -m unittest discover -s deploy/relay
+.venv/bin/python -B -m unittest discover -s deploy/spectator
+npm --prefix agents run typecheck
+OHOL_NO_DOTENV=1 npm --prefix agents test
+npm --prefix viewer test
+./ohol verify-west
+```
