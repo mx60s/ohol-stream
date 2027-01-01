@@ -6,6 +6,7 @@
 
 import { HOMESICK_LINE, STOCK_SECONDS_PER_YEAR, type MapMark, type World, type Player, type Since, type SeenEvent } from "../game/world.ts";
 import { withArticle, type GameData } from "../game/gameData.ts";
+import { outcomeText } from "../game/outcomes.ts";
 import type { OldGrave } from "../protocol/types.ts";
 import { drainSecondsPerPip } from "./prompt.ts";
 import { noFoodNextStep, sayLimit } from "../game/body.ts";
@@ -738,11 +739,12 @@ export function decayTimer(gd: GameData, id: number, since: Since, now: number, 
   // expires, a still-visible item is no longer evidence of an imminent change.
   const leftMs = realMs(t.autoDecaySeconds, clock) - Math.max(0, now - since.t);
   if (leftMs <= 0) return null;
+  const chance = outcomeText(gd, t);
+  const change = chance ?? (t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)}` : "gone");
   if (details) {
     // Scaled seconds can leave a floating point residue at exact turn boundaries.
     const turns = Number((leftMs / clock.cycleMs).toFixed(9));
     if (turns <= 0) return null;
-    const change = t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)}` : "gone";
     if (!since.exact) {
       const bound = Math.ceil(turns);
       return `${change} within ${bound} ${bound === 1 ? "turn" : "turns"}, possibly sooner`;
@@ -757,9 +759,12 @@ export function decayTimer(gd: GameData, id: number, since: Since, now: number, 
       return `${change} in about ${rounded} ${rounded === 1 ? "turn" : "turns"}`;
     }
   }
-  if (leftMs <= clock.cycleMs) return t.newTarget > 0 ? `may become ${gd.name(t.newTarget)} soon` : "may disappear soon";
+  if (leftMs <= clock.cycleMs) {
+    if (chance) return `${chance} soon`;
+    return t.newTarget > 0 ? `may become ${gd.name(t.newTarget)} soon` : "may disappear soon";
+  }
   const when = since.exact ? `in ${turnsTextWall(leftMs / 1000, clock)}` : `within ${Math.ceil(leftMs / clock.cycleMs)} turns`;
-  return t.newTarget > 0 ? `becomes ${gd.name(t.newTarget)} ${when}` : `gone ${when}`;
+  return `${change} ${when}`;
 }
 
 function cellTimer(w: World, gd: GameData, p: [number, number], now: number, clock: TurnClock): string | null {

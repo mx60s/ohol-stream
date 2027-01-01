@@ -5,9 +5,10 @@
 
 import type { World, Player, Heard, SeenEvent } from "../game/world.ts";
 import type { ObjStack } from "../protocol/types.ts";
-import { cleanName, withArticle, type GameData } from "../game/gameData.ts";
+import { cleanName, secondaryState, withArticle, type GameData } from "../game/gameData.ts";
 import { stateLabel, foodLabel, foodTitle, foodMarksEnabled, unlabelItem } from "./food-labels.ts";
 import { foodAtSighting, handFood, sayLimit } from "../game/body.ts";
+import { isOutcomeSet, outcomeText } from "../game/outcomes.ts";
 import { kitchenNote } from "../game/kitchen-feedback.ts";
 import { plantNote } from "../game/plant-feedback.ts";
 import { repeatsIngredient, renderSteps, stepLine, walkBack, search, WELL_IRON_RULE, type SearchResult } from "../game/search.ts";
@@ -931,6 +932,11 @@ export function nameMatch(query: string, name: string): 0 | 1 | 2 {
     return normFull(query) === normFull(name) ? 2 : 0;
   const q = norm(query), qf = normFull(query);
   if (!q) return 0;
+  if (/\((?:regrowing|rabbit (?:hiding|peeking|emerging)|goose swimming|feather available|on flat rock|half|embedded chisel)\)/i.test(query)) {
+    const state = bare(name).replace(/ \(\d+\/\d+ left\)$/, "");
+    return qf === normFull(state) || qf === normFull(name) ? 2 : 0;
+  }
+  if (qf === norm(name) && secondaryState(name)) return 1;
   const forms = [norm(name), normFull(name), norm(bare(name)), normFull(bare(name)), normFull(name.replace(/ with a /g, " with "))];
   if (forms.includes(q) || forms.includes(qf) || forms.includes(single(q)) || forms.includes(normFull(query.replace(/ with a /gi, " with ")))) return 2;
   const words = new Set(normFull(name).split(" ").flatMap((w) => [w, single(w)]));
@@ -1627,10 +1633,13 @@ const PLACE_KINDS: Record<string, { label: string; test: (gd: GameData, id: numb
 const KIND_WORDS: Record<string, string> = { water: "water", pond: "water", well: "water", food: "food", eat: "food", warmth: "warmth", heat: "warmth", warm: "warmth" };
 
 // Only the wording changes. Recipe titles and category examples come from this world's game data.
-function recipeWords(topic: string): string {
-  const words = normFull(topic)
-    .replace(/^(?:recipe for|how (?:to|(?:can|do) i) (?:make|build|craft|start|light)|(?:make|making|build|building|craft|crafting|start|starting|light|lighting)) (?:an? |the )?/, "")
+function recipeWords(gd: GameData, topic: string): string {
+  const raw = normFull(topic);
+  const phrase = raw.replace(/^how (?:to|(?:can|do) i) (?=(?:make|build|craft|start|light) )/, "")
+    .replace(/^(?:recipe for|make|making|build|building|craft|crafting|start|starting) (?:an? |the )?/, "")
     .replace(/ (?:recipe|making|start|starting)$/, "");
+  const words = /^light(?:ing)? /.test(phrase) && gd.idByName(phrase) == null
+    ? phrase.replace(/^light(?:ing)? (?:an? |the )?/, "") : phrase;
   return /^(?:fire|fires|campfire|campfires|camp fire|firestarter|fire starter|fire kit)$/.test(words) ? "Fire" : words;
 }
 
@@ -1683,6 +1692,9 @@ indexTopic("stone ax|stone axe|hand axe|hand ax|rock axe|small axe|small curved 
 indexTopic("ax|axe|woodcutting axe|chopping tool", "Stone Hatchet", "Steel Axe");
 indexTopic("branch|wood|wooden stick|stick|twig|timber|lumber|dry wood", "Straight Branch", "Small Curved Branch", "Firewood", "Kindling");
 indexTopic("log|wood log|tree trunk|cut wood", "Butt Log", "Firewood");
+indexTopic("board|plank|wood board|wood plank|wooden board|wooden plank|cut boards|saw wood|split log", "Boards", "Steel Froe");
+indexTopic("log splitter|wood splitter|splitter|wood splitting tool", "Steel Froe", "Mallet");
+indexTopic("cut stone|cut rock|chisel rock|stone brick|mine stone|split rock", "Stone Block", "Steel Chisel");
 indexTopic("long straight branch|straight stick", "Straight Branch");
 indexTopic("curved branch|bent branch|curved stick", "Small Curved Branch");
 indexTopic("pole|wooden pole|shaft|wooden shaft", "Long Straight Shaft", "Short Shaft", "Small Curved Shaft");
@@ -1693,16 +1705,25 @@ indexTopic("milk weed|milkweed plant|milkweed fiber", "Milkweed", "Milkweed Stal
 indexTopic("milkweed thread|thread from milkweed", "Thread");
 indexTopic("milkweed rope|rope from milkweed", "Rope");
 indexTopic("reed|tule", "Tule Reeds", "Harvested Tule", "Reed Bundle");
-indexTopic("cart|handcart|wagon|wheel barrow", "Hand Cart", "Wheelbarrow");
+indexTopic("cart|handcart|wood cart|pushcart|wagon|wheel barrow", "Hand Cart", "Wheelbarrow");
+indexTopic("cart wheel|wheel for cart|wood wheel|wooden wheel|wheel", "Wooden Wheel");
+indexTopic("motor|diesel motor|car engine|machine engine", "Diesel Engine");
 indexTopic("knife|steel knife|butcher knife|hunting knife", "Knife");
-indexTopic("hammer|wooden hammer|blacksmith hammer", "Mallet", "Smithing Hammer");
-indexTopic("pickaxe|pick axe|mining pick|pickax", "Steel Mining Pick");
+indexTopic("hammer|wooden hammer|smith hammer|blacksmith hammer", "Mallet", "Smithing Hammer");
+indexTopic("pickaxe|pick axe|mining pick|pickax|pick|steel pickaxe|iron pick|iron pickaxe", "Steel Mining Pick");
+indexTopic("iron chisel|stone chisel|metal chisel|chisel", "Steel Chisel");
+indexTopic("metal file|file", "Steel File");
+indexTopic("steel ax|iron axe|iron ax", "Steel Axe");
+indexTopic("wood axe|wood ax", "Stone Hatchet", "Steel Axe");
 indexTopic("digging tool|digging stick|spade|digging", "Shovel", "Skewer");
 indexTopic("saw|wood saw|handsaw", "Bow Saw");
 indexTopic("smithing|blacksmith|blacksmithing|metalworking", "Forge", "Firing Forge", "Smithing Hammer");
 indexTopic("iron|iron vein|iron mine|iron rock", "Iron Ore", "Muddy Iron Vein");
-indexTopic("iron well|loosen iron|loosen muddy iron vein|mine iron", "Iron Ore", "Ready Well Site", "Muddy Iron Vein");
-indexTopic("steel|steel bar", "Steel Ingot", "Forged Steel Crucible");
+indexTopic("iron well|loosen iron|loosen muddy iron vein|mine iron|mine iron ore|iron mining|unlock iron|dig iron|get iron|iron deposit", "Iron Ore", "Ready Well Site", "Muddy Iron Vein");
+indexTopic("smelt|smelting|smelt iron|smelt iron ore|smelting iron|refine iron|process iron|heat iron|forge iron|iron bloom", "Hot Iron Bloom in Wooden Tongs", "Wrought Iron", "Firing Forge");
+indexTopic("charcoal furnace|iron forge", "Forge", "Firing Forge");
+indexTopic("smelt copper|refine copper|get copper", "Copper Ingot", "Malachite");
+indexTopic("steel|steel bar|smelt steel|forge steel", "Steel Ingot", "Forged Steel Crucible");
 
 // Containers, pottery and water
 indexTopic("storage|container|storage container|carrying container", "Basket", "Wooden Box", "Clay Bowl", "Clay Crock");
@@ -1712,37 +1733,41 @@ indexTopic("pottery|ceramic|clay pottery|fired clay", "Clay Bowl", "Clay Plate",
 indexTopic("vessel|pot|cooking pot|pot for cooking", "Clay Crock", "Clay Bowl", "Copper Pot");
 indexTopic("clay pot|clay vessel|clay container|clay jar|ceramic pot", "Clay Crock", "Clay Bowl", "Wet Clay Crock");
 indexTopic("crock|fired crock|ceramic crock", "Clay Crock");
-indexTopic("bowl|cup|clay cup|fired bowl|fired clay bowl|ceramic bowl|empty bowl", "Clay Bowl");
+indexTopic("bowl|cup|clay cup|fired bowl|fire bowl|bake bowl|fired clay bowl|ceramic bowl|empty bowl", "Clay Bowl");
 indexTopic("plate|dish|ceramic plate|fired clay plate", "Clay Plate");
 indexTopic("wet plate|unfired plate|unfired clay plate", "Wet Clay Plate");
 indexTopic("wet bowl|unfired bowl|unfired clay bowl|raw clay bowl", "Wet Clay Bowl");
 indexTopic("wet crock|wet clay pot|unfired crock|unfired clay pot", "Wet Clay Crock");
 indexTopic("clay source|dig clay|potter clay", "Clay Deposit", "Clay Pit", "Clay");
 indexTopic("clay kiln|brick kiln|mud kiln|pottery kiln|ceramic kiln", "Adobe Kiln");
-indexTopic("hot kiln|lit kiln|firing kiln|burning kiln|fire kiln", "Firing Adobe Kiln");
+indexTopic("hot kiln|lit kiln|firing kiln|burning kiln|fire kiln|kiln fire|stoke kiln", "Firing Adobe Kiln");
 indexTopic("oven|clay oven|brick oven|mud oven|baking oven|bread oven|stove", "Adobe Oven");
-indexTopic("hot oven|lit oven|burning oven", "Hot Adobe Oven", "Burning Adobe Oven");
-indexTopic("wood tongs|kiln tongs|pottery tongs|wooden tong", "Wooden Tongs");
+indexTopic("hot oven|lit oven|burning oven|heat oven", "Hot Adobe Oven", "Burning Adobe Oven");
+indexTopic("wood tongs|forge tongs|kiln tongs|pottery tongs|wooden tong", "Wooden Tongs");
 indexTopic("furnace|kiln furnace|smelter", "Adobe Kiln", "Forge", "Adobe Oven");
-indexTopic("water container|water vessel|carry water|water carrier|water storage", "Bowl of Water", "Empty Water Pouch", "Full Water Pouch", "Empty Bucket");
-indexTopic("collect water in a bowl|water bowl|bowl filled with water|bowl with water|water in a bowl|clay bowl of water|fill bowl with water", "Bowl of Water");
-indexTopic("water pouch|water bag|water skin|waterskin|canteen|water flask", "Empty Water Pouch", "Full Water Pouch");
+indexTopic("water container|water vessel|carry water|water carrier|water storage|water bottle|water jug", "Bowl of Water", "Empty Water Pouch", "Full Water Pouch", "Empty Bucket");
+indexTopic("get water|draw water|collect water|fetch water|water from pond|water from well|collect pond water|draw well water|well water", "Bowl of Water", "Full Water Pouch", "Full Bucket of Water");
+indexTopic("fill bowl|fill clay bowl|fill clay bowl with water|collect water in a bowl|water bowl|bowl filled with water|bowl with water|water in a bowl|clay bowl of water|fill bowl with water", "Bowl of Water");
+indexTopic("water pouch|water bag|water skin|waterskin|canteen|water flask|water sack|leather pouch", "Empty Water Pouch", "Full Water Pouch");
 if (TRACE_CLOTHING) {
   indexTopic("fur pouch|rabbit fur pouch|rabbit skin pouch|pouch from rabbit fur|rabbit fur water pouch", "Empty Water Pouch");
   indexTopic("forge bellows|bellows for forge|smithing bellows|blacksmith bellows", "Bellows");
   indexTopic("iron ingot|bar of iron|iron bar", "Wrought Iron");
-  indexTopic("hog cut treatment|treat hog cut", "Clean Hog Cut", "Sterile Wool Pad");
   indexTopic("copper needle|sewing needle substitute", "Bone Needle", "Needle and Thread");
 }
-indexTopic("bucket|wooden bucket|water bucket|bucket of water", "Empty Bucket", "Full Bucket of Water");
+indexTopic("bucket|wooden bucket|wood bucket|well bucket|pail|water bucket|bucket of water", "Empty Bucket", "Full Bucket of Water");
 indexTopic("water source|freshwater|fresh water|water supply|watering hole|pond water", "Canada Goose Pond", "Natural Spring", "Shallow Well");
 indexTopic("goose pond|pond with goose|pond with egg|water pond", "Canada Goose Pond", "Canada Goose Pond with Egg");
 indexTopic("spring|water spring", "Natural Spring", "Hot Spring");
-indexTopic("dig a well|water well|well building|build a well", "Well Site", "Ready Well Site", "Shallow Well", "Deep Well");
+indexTopic("dig a well|water well|well building|build a well|well construction|use spring|spring well", "Well Site", "Ready Well Site", "Shallow Well", "Deep Well");
+
+indexTopic("deepen well|upgrade well|dig deeper|dry well|empty well|refill well", "Dry Shallow Well", "Deep Well", "Dry Deep Well");
+indexTopic("well pump|steam pump|water pump|pump water", "Dry Newcomen Pump", "Firing Newcomen Pump", "Wet Newcomen Pump");
 
 // Fire, clothes, shelter and care
-indexTopic("fire pit|fire making|firemaking|cooking fire|bonfire|flame", "Fire");
+indexTopic("fire pit|fire making|firemaking|cooking fire|bonfire|flame|ignite|get fire|light kindling", "Fire");
 indexTopic("fire lighting|ignition|fire starting kit|fire making kit|fire starting tool|bow drill|friction drill", "Fire Bow Drill", "Bow Drill Bow", "Fire");
+indexTopic("fire bow drill use|use fire bow drill", "Ember Shaft", "Fire");
 indexTopic("firebow drill|fire bowdrill|bow drill for fire|fire making drill", "Fire Bow Drill");
 indexTopic("drill bow|bow for drill|bow for fire drill", "Bow Drill Bow");
 indexTopic("dry tinder|tinder bundle|tinder pile|tinder nest|juniper bark|shredded juniper bark|tinder from juniper", "Juniper Tinder");
@@ -1751,12 +1776,14 @@ indexTopic("lit tinder|flaming tinder|ignited tinder", "Burning Tinder");
 indexTopic("ember|glowing ember|hot ember", "Ember Shaft", "Ember Leaf");
 indexTopic("ember leaf|burning leaf|hot leaf|leaf with ember|glowing leaf", "Ember Leaf");
 indexTopic("burning shaft|hot shaft|glowing shaft|shaft with ember", "Ember Shaft");
+indexTopic("keep warm|stay warm", "Fire", "Rabbit Fur Coat");
 indexTopic("torch|burning stick|lit stick|carry fire|fire brand", "Firebrand", "Ember Leaf");
+indexTopic("burn charcoal|kiln charcoal|charcoal kiln", "Adobe Kiln with Charcoal", "Charcoal");
 indexTopic("coal|embers from fire|glowing coal", "Hot Coals", "Charcoal");
 indexTopic("fuel|fire fuel|wood fuel|fuel for fire|fuel for campfire", "Kindling", "Firewood", "Charcoal");
 indexTopic("small kindling|kindling wood|chopped kindling|dry kindling|split kindling", "Kindling");
 indexTopic("fire wood|logs for fire|wood for fire|chopped firewood", "Firewood");
-indexTopic("keep campfire lit|keep fire going|rekindle|rekindle fire|relight fire|feed fire", "Fire", "Large Fast Fire", "Large Slow Fire", "Hot Coals");
+indexTopic("keep campfire lit|keep fire going|rekindle|rekindle fire|relight fire|feed fire|fuel fire|add wood to fire", "Fire", "Large Fast Fire", "Large Slow Fire", "Hot Coals");
 indexTopic("jacket|coat|warm coat|fur coat|fur jacket|winter gear|warm layers|cold weather gear|blanket|fur blanket", "Rabbit Fur Coat", "Rabbit Fur Shawl", "Sealskin Coat");
 indexTopic("tunic|shirt|cloth shirt|warm tunic|warm shirt", "Rag Shirt", "Rabbit Fur Shawl");
 indexTopic("rabbit coat|rabbit skin coat|rabbit hide coat|rabbit fur jacket|coat of rabbit fur", "Rabbit Fur Coat");
@@ -1768,8 +1795,8 @@ indexTopic("hat|head covering|hood|cap|fur hat|warm hat", "Rabbit Fur Hat", "Str
 indexTopic("shoe|boot|warm boots|fur boots|moccasins|fur shoe|warm shoe", "Rabbit Fur Shoe", "Rag Shoe", "Wooden Shoe");
 indexTopic("pelt|fur|animal skin|hide|animal hide", "Rabbit Fur", "Wolf Skin", "Seal Skin");
 indexTopic("rabbit pelt|rabbit hide|rabbit skin|bunny fur", "Rabbit Fur");
-indexTopic("sewing|sewing kit|sewing tool|sew clothes|sewing needle|needle", "Bone Needle", "Needle and Thread");
-indexTopic("threaded needle|needle with thread|sewing needle and thread|stitches|stitch wound|suture", "Needle and Thread");
+indexTopic("sew|sewing|sewing kit|sewing tool|sew clothes|sewing needle|needle", "Bone Needle", "Needle and Thread");
+indexTopic("threaded needle|thread bone needle|thread needle|needle with thread|sewing needle and thread|stitches|stitch wound|suture", "Needle and Thread");
 indexTopic("back pack|rucksack|knapsack|back bag", "Backpack");
 indexTopic("home|base|camp|camp site|campsite|home base|base camp|settlement|village", "Home Marker", "Pine Wall", "Adobe Wall");
 indexTopic("home beacon|home sign|camp marker|base marker|mark home", "Home Marker");
@@ -1783,10 +1810,11 @@ indexTopic("stake|wooden stake|wood stake|wall stake|building stake|construction
 indexTopic("wooden panel|wood panel|wood wall panel", "Pine Panel");
 indexTopic("wooden fence|fencing|gate|animal pen", "Fence", "Property Fence", "Property Gate");
 indexTopic("box|crate|wooden crate|storage box|chest", "Wooden Box");
-indexTopic("medicine|healing|first aid|first aid kit|medical supply|healthcare|wound care|heal a wound|treat wound", "Sterile Wool Pad", "Bowl of Sterile Pads", "Needle and Thread");
+indexTopic("medicine|healing|first aid|first aid kit|medical supply|healthcare|wound|bleeding|wound treatment|wound care|heal a wound|treat wound", "Sterile Wool Pad", "Bowl of Sterile Pads", "Needle and Thread");
 indexTopic("bandage|dressing|sterile dressing|gauze|band aid|clean cloth|sterile pad|sterile wool|clean wool pad|sterilized wool pad", "Sterile Wool Pad");
-indexTopic("wolf bite|treat bite|bite treatment|heal bite wound|clean wound", "Clean Bite Wound", "Sterile Wool Pad");
-indexTopic("boar bite|boar wound|heal hog cut", "Clean Hog Cut", "Sterile Wool Pad");
+indexTopic("wolf bite|treat bite|bite treatment|bite wound treatment|heal bite wound|clean wound", "Clean Bite Wound", "Sterile Wool Pad");
+indexTopic("antidote|antivenom|treat snake bite|heal snake bite", "Clean Snake Bite", "Antivenom Knife");
+indexTopic("boar bite|boar wound|hog wound|heal hog cut|hog cut treatment|treat hog cut", "Clean Hog Cut", "Sterile Wool Pad");
 
 // Hunting and fishing
 indexTopic("weapon|spear|wooden spear|hunting spear|stone spear|javelin|crossbow|weaponry|hunting weapon|weapons for hunting|defense weapon", "Bow and Arrow", "Knife", "War Sword");
@@ -1800,7 +1828,7 @@ indexTopic("arrowhead|arrow head|arrow tip|flint arrow head", "Flint Arrowhead")
 indexTopic("feather|arrow feather|arrow fletching", "Goose Feather", "Turkey Feather", "Fletching");
 indexTopic("quiver|arrow case|arrow bag", "Arrow Quiver", "Empty Arrow Quiver");
 indexTopic("trap|animal trap|hunting trap|trapping|trapping animal|traps for rabbits|rabbit trap|bunny trap|rabbit snare|rope trap|snare trap", "Snare", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole");
-indexTopic("rabbit den|rabbit burrow|rabbit hole|bunny hole|rabbit warren", "Rabbit Hole (rabbit hiding)", "Rabbit Family Hole");
+indexTopic("rabbit den|rabbit burrow|rabbit hole|bunny hole|rabbit warren", "Rabbit Hole", "Rabbit Family Hole");
 indexTopic("set snare|set rabbit trap|snared hole|trap on rabbit hole|rabbit hole with snare|set trap", "Snared Rabbit Hole (unbaited)", "Snared Rabbit Family Hole (unbaited)", "Baited Snared Rabbit Hole", "Baited Snared Rabbit Family Hole");
 indexTopic("bait|animal bait", "Flat Rock with Rabbit Bait", "Worm");
 indexTopic("rabbit bait|bunny bait|snare bait|bait for rabbit trap|trap bait|mashed burdock", "Flat Rock with Rabbit Bait", "Rabbit Bait Bag");
@@ -1840,13 +1868,15 @@ indexTopic("soil pile|pile of soil|pile of fertile soil|dirt pile|soil heap", "F
 indexTopic("basket with soil|soil basket|basket of dirt|basket of fertile soil|collect soil in basket|fill basket with soil", "Basket of Soil");
 indexTopic("bowl of dirt|soil bowl|clay bowl with soil|bowl of fertile soil", "Bowl of Soil");
 indexTopic("fertilizer|fertiliser|compost|compost heap|compost pile", "Dry Compost Pile", "Wet Compost Pile", "Composted Soil");
-indexTopic("till|tilling|tilled soil|tilled row|till row|till soil|plow|plough|plowed field|farm plot|planting bed|field|tilled earth", "Deep Tilled Row", "Shallow Tilled Row");
+indexTopic("manure|sheep manure|sheep poop|dung|animal dung|get dung|collect dung|shovel dung", "Shovel of Dung");
+indexTopic("revive bush|fertilize bush|water bush|water berry bush|water gooseberry bush|revive gooseberry bush", "Dry Domestic Gooseberry Bush", "Watered Wild Gooseberry Bush");
+indexTopic("till|tilling|prepare soil|furrow|garden bed|tilled soil|tilled row|till row|till soil|plow|plough|plowed field|farm plot|planting bed|field|tilled earth", "Deep Tilled Row", "Shallow Tilled Row");
 indexTopic("deeply tilled row|deep tilled soil|deep row|deep tilling", "Deep Tilled Row");
 indexTopic("farming hoe|farm hoe|garden hoe|hand hoe", "Stone Hoe", "Steel Hoe");
 indexTopic("seed|crop seed|seedling", "Wheat Seed Head", "Carrot Seed Head", "Gooseberry Seed", "Milkweed Seed");
 indexTopic("irrigation|watering|water crops|watering plants|watering can", "Bowl of Water", "Wet Planted Wheat", "Wet Planted Carrots");
 indexTopic("wheat seed|wheat seedhead|seed wheat", "Wheat Seed Head");
-indexTopic("carrot seed|carrot seedhead", "Carrot Seed Head", "Bowl of Carrot Seeds");
+indexTopic("carrot seed|carrot seedhead|replant carrots", "Carrot Seed Head", "Bowl of Carrot Seeds", "Seeding Carrots");
 indexTopic("bean|bean seed", "Wild Bean Plant", "Dry Bean Pod", "Dry Planted Beans", "Wet Planted Beans", "Bowl of Green Beans");
 indexTopic("berry seed|goose berry seed", "Gooseberry Seed");
 indexTopic("corn seed|maize seed", "Corn Kernel", "Bowl of Corn Seeds");
@@ -1856,7 +1886,7 @@ indexTopic("cook|cooking|cooked", "Omelette", "Cooked Rabbit", "Cooked Goose", "
 indexTopic("wild carrot plant|carrot plant|seeding carrots in wild", "Wild Carrot (plant)", "Seeding Wild Carrot");
 indexTopic("wild mushroom|mushroom", "Psilocybe Mushroom");
 indexTopic("cook meat|cooked meat|roast meat|cooked food|cooking food", "Cooked Rabbit", "Cooked Goose", "Cooked Turkey");
-indexTopic("cook potato|cooked potato|bake potato|baked potato|roast potato|roasted potato", "Baked Potato", "Raw Potato");
+indexTopic("cook potato|cooked potato|eat potato|bake potato|baked potato|roast potato|roasted potato", "Baked Potato", "Raw Potato");
 indexTopic("cook wild potato|cooked wild potato|bake wild potato|baked wild potato", "Wild Potato Tubers", "Dry Planted Potatoes", "Baked Potato");
 indexTopic("omelet|omelette|egg omelet|hot egg|goose omelette|fried egg|cook egg|cooked egg|cook goose egg|cooked goose egg", "Cooked Omelette", "Omelette");
 indexTopic("flat stone|large flat stone", "Flat Rock");
@@ -1865,10 +1895,10 @@ indexTopic("wooden skewer|roasting stick|cooking skewer", "Skewer");
 indexTopic("loaf|loaf of bread|baking bread", "Baked Bread");
 indexTopic("wheat bread|bread from wheat|bread with wheat|wheat to bread|make bread out of wheat|bread out of wheat|bread from flour", "Bowl of Flour", "Baked Bread", "Slice of Bread");
 indexTopic("wild wheat|harvesting wild wheat", "Ripe Wheat", "Harvested Wheat", "Wheat Seed Head");
-indexTopic("flour|ground wheat|wheat flour|grind wheat|grinding wheat|mill wheat|milling wheat|wheat to flour|flour from wheat|flour bowl", "Bowl of Flour");
+indexTopic("flour|ground wheat|wheat flour|grind flour|grind wheat|grinding wheat|mill wheat|milling wheat|wheat to flour|flour from wheat|flour bowl", "Bowl of Flour");
 indexTopic("dough|wheat dough", "Bowl of Dough", "Raw Pie Crust", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
 indexTopic("fresh dough|raw dough|plain dough|pie dough", "Bowl of Dough", "Raw Pie Crust");
-indexTopic("bread dough|leavened dough", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
+indexTopic("bread dough|leavened dough|leaven dough|sourdough|yeast", "Bowl of Leavened Dough", "Flat Rock with Wheat Dough");
 indexTopic("pie|pies|baking|bake pie|meat pie", "Cooked Berry Pie", "Cooked Rabbit Pie", "Cooked Carrot Pie");
 indexTopic("berry pie|gooseberry pie|fruit pie|bake berry pie", "Cooked Berry Pie", "Raw Berry Pie");
 indexTopic("soup|broth", "Turkey Broth", "Bowl of Turkey Broth");
@@ -1878,7 +1908,7 @@ indexTopic("hunt boar|shoot boar|wild boar hunting|hunt wild boar|shoot wild boa
 indexTopic("hunt turkey|shoot turkey|turkey hunting|hunting turkey|dead turkey", "Shot Turkey (arrow embedded)", "Shot Turkey (arrow removed)", "Plucked Turkey", "Cooked Turkey");
 indexTopic("hunt goose|shoot goose|kill goose|goose hunting", "Pond with Dead Goose", "Dead Canada Goose");
 indexTopic("hunt bison|shoot bison|buffalo hunting|hunt buffalo|dead buffalo", "Shot Bison", "Dead Bison");
-indexTopic("roast rabbit|roasted rabbit|grilled rabbit|cooked rabbit meat", "Cooked Rabbit");
+indexTopic("roast rabbit|roasted rabbit|grilled rabbit|cooked rabbit meat|eat rabbit", "Cooked Rabbit");
 indexTopic("roast goose|roasted goose|grilled goose", "Cooked Goose");
 indexTopic("roast turkey|roasted turkey|grilled turkey|turkey dinner", "Cooked Turkey", "Carved Turkey on Plate", "Turkey Slice on Plate");
 
@@ -1905,6 +1935,12 @@ const clothingReferences: [string, string[]][] = TRACE_CLOTHING ? [
   ["Four Pieces of Cut Rabbit Fur", ["Empty Water Pouch"]],
 ] : [];
 const bookReferences = new Map<string, string[]>([
+  ["Hog Cut", ["Clean Hog Cut", "Sterile Wool Pad"]],
+  ["Snake Bite", ["Clean Snake Bite", "Sterile Wool Pad", "Antivenom Knife"]],
+  ["Bite Wound", ["Clean Bite Wound", "Sterile Wool Pad"]],
+  ["Arrow Wound", ["Embedded Arrowhead Wound", "Extracted Arrowhead Wound"]],
+  ["Embedded Arrowhead Wound", ["Extracted Arrowhead Wound", "Sterilized Knife"]],
+  ["Sheep Dung", ["Shovel of Dung"]],
   ["Natural Spring", ["Well Site", "Ready Well Site"]],
   ["Well Site", ["Ready Well Site", "Iron Ore", "Shallow Well"]],
   ["Muddy Iron Vein", ["Iron Ore", "Ready Well Site"]],
@@ -2035,9 +2071,13 @@ function subjectTitles(gd: GameData, topic: string, words: string): string[] {
     return verifiedTitles(gd, ["Blank Paper with Charcoal", "Charcoal Pencil", "Paper with Charcoal Writing", "Small Sign"], 4);
   }
   // These seed names differ from the planted crop. Reuse the crop's catalog search.
-  const sow = /^(?:plant|grow|sow)(?:ing)? (bean seed|teosinte(?: seed(?: head)?)?)$/.exec(key);
-  if (sow) return verifiedTitles(gd, processTitles(gd, sow[1] === "bean seed" ? "plant beans" : "plant corn"), 4);
+  const sow = /^(?:plant|grow|sow)(?:ing)? (bean seed|teosinte(?: seed(?: head)?)?|gooseberry bush)$/.exec(key);
+  if (sow) {
+    const crop = sow[1] === "gooseberry bush" ? "gooseberry" : sow[1] === "bean seed" ? "beans" : "corn";
+    return verifiedTitles(gd, processTitles(gd, "plant " + crop), 4);
+  }
   if (words === "bows") return verifiedTitles(gd, ["Bow Drill Bow", "Yew Bow", "Bow and Arrow"], 3);
+  if (/^(?:how (?:do i|can i|to) )?light(?:ing)? (?:the )?kindling$/.test(normFull(topic))) return verifiedTitles(gd, ["Burning Tinder", "Fire"], 2);
   const lit = /^(?:how (?:can i |do i |to ))?light(?:ing)? (?:an? |the )?(?:adobe )?(kiln|oven)$/.exec(normFull(topic));
   if (lit) return verifiedTitles(gd, lit[1] === "kiln" ? ["Firing Adobe Kiln"] : ["Burning Adobe Oven", "Hot Adobe Oven"], 2);
   const names = subjectIndex.get(key) ?? animalTitles(key, words)
@@ -2101,7 +2141,7 @@ function processTitles(gd: GameData, words: string): string[] {
   const titles = new Set<string>();
   const sources = new Set<number>();
   for (const o of gd.objects.values()) {
-    if (o.parent || o.person || gd.isPlaceholder(o.id) || !Number.isFinite(gd.depth(o.id))) continue;
+    if (o.parent || o.person || gd.isPlaceholder(o.id) || isOutcomeSet(o.id) || !Number.isFinite(gd.depth(o.id))) continue;
     const name = gd.name(o.id);
     if (!match(name)) continue;
     if (catalogTerms(name).includes(verb)) titles.add(name);
@@ -2125,7 +2165,16 @@ function processTitles(gd: GameData, words: string): string[] {
 
 /** Try the actual client search first. If it misses, require matching whole catalog words, in any order. */
 function recipeSearch(gd: GameData, topic: string, words: string): SearchResult {
-  if (/^well site \([1-9]\/9 left\)$/i.test(topic)) return search(gd, "Well Site");
+  if (/\([^)]*\bleft\)$/i.test(topic)) {
+    const label = topic.toLowerCase();
+    for (const o of gd.objects.values()) {
+      if (!o.parent || o.useIndex < 0 || gd.isPlaceholder(o.parent)) continue;
+      if (gd.name(o.id).toLowerCase() === label) return search(gd, gd.name(o.parent));
+    }
+    // The full well site also displays its counter, although it is the parent.
+    if (label === "well site (9/9 left)" && gd.get(1096)?.numUses === 9) return search(gd, "Well Site");
+    return {kind: "none", query: topic};
+  }
   const direct = search(gd, topic);
   if (direct.kind !== "none") return direct;
   if (words && words !== normFull(topic)) {
@@ -2136,8 +2185,8 @@ function recipeSearch(gd: GameData, topic: string, words: string): SearchResult 
   if (!requested.length) return direct;
   const matches = new Map<string, number>();
   for (const o of gd.objects.values()) {
-    if (o.parent || o.person || gd.isPlaceholder(o.id)) continue;
-    const name = cleanName(o.name);
+    if (o.parent || o.person || gd.isPlaceholder(o.id) || isOutcomeSet(o.id)) continue;
+    const name = gd.name(o.id);
     const parts = catalogTerms(name);
     if (requested.every((w) => parts.includes(w))) matches.set(name, parts.length);
   }
@@ -2151,7 +2200,7 @@ function recipeSearch(gd: GameData, topic: string, words: string): SearchResult 
   const names = [...matches].filter(([, size]) => size === best).map(([name]) => name).sort();
   // A single generic word may fit only part of an unrelated item ("sparks" -> Spark Terminal).
   // Offer the full name for confirmation instead of presenting that item's recipe as the answer.
-  if (names.length === 1 && (best === requested.length || requested.length > 1)) return search(gd, names[0]);
+  if (names.length === 1 && best === requested.length) return search(gd, names[0]);
   return names.length <= 6 ? { kind: "several", query: topic, names } : { kind: "tooMany", query: topic, names: names.slice(0, 6), count: names.length };
 }
 
@@ -2185,15 +2234,11 @@ function nearbyRecipes(gd: GameData, words: string, ambiguous: boolean): string[
   const noun = terms.length === 1 ? terms[0] : "";
   const stem = noun.replace(/(?:ing|e)$/, "");
   const participle = stem.length >= 3 ? stem + "ed" : "";
-  // Allow one missing detail when two words fit, or when the other word is
-  // descriptive. Never drop an arbitrary noun or verb from a two-word query.
-  const descriptive = /^(?:small|large|simple|basic|little|big|plain|[a-z]{3,}(?:ed|en|able|ible|less|ful|ish))$/.test(terms[0]);
-  const allowPartial = !products.size && !/^(?:plant|planting)$/.test(terms[0]) &&
-    (terms.length === 3 || (terms.length === 2 && descriptive));
+  const modifier = /^(?:small|large|simple|basic|little|big|plain)$/;
   const spellingLimit = terms.length === 1 && terms[0].length >= 5 ? 2 : terms.length;
   const candidates = new Map<string, { rank: number; depth: number }>();
   for (const o of gd.objects.values()) {
-    if (o.parent || o.person || gd.isPlaceholder(o.id)) continue;
+    if (o.parent || o.person || gd.isPlaceholder(o.id) || isOutcomeSet(o.id)) continue;
     const depth = gd.depth(o.id);
     if (!Number.isFinite(depth) || depth === 0) continue;
     const name = gd.name(o.id);
@@ -2208,8 +2253,7 @@ function nearbyRecipes(gd: GameData, words: string, ambiguous: boolean): string[
         (missing[0] !== "meat" || gd.isFood(o.id) || parts.includes("cooked"))) rank = 1 + Math.max(0, parts.length - 3);
     else if (!ambiguous && parts.length <= spellingLimit &&
         parts.some(part => !terms.includes(part) && nearSpelling(missing[0], part))) rank = 2;
-    else if (allowPartial && parts.length <= terms.length + 1 &&
-        (parts.includes(terms.at(-1)!) || (terms.length === 2 && terms[0].endsWith("ed")))) rank = 3 + parts.length;
+    else if (terms.length > 1 && modifier.test(missing[0]) && parts.length <= terms.length + 1) rank = 3 + parts.length;
     else continue;
     if (depth < (candidates.get(name)?.depth ?? Infinity)) candidates.set(name, { rank, depth });
   }
@@ -2253,6 +2297,63 @@ function harvestTitle(gd: GameData, plant: number): string | undefined {
     const title = gd.name(food);
     if (title !== gd.name(plant) && verifiedTitles(gd, [title], 1).length) return title;
   }
+}
+
+function lifetimeText(seconds: number, clock: TurnClock) {
+  const turns = turnsFor(seconds, clock);
+  if (turns < 1) return "less than one turn";
+  return "about " + turnsN(Math.round(turns * 10) / 10);
+}
+
+// Extra harvests and state changes belong to the requested title, outside the saved recipe.
+function lookupNote(c: ViewCtx, id: number): string {
+  const { gd } = c;
+  const after = (state: number) => {
+    const seconds = gd.transition(-1, state)?.autoDecaySeconds;
+    return c.traceDecayInfo && seconds && seconds > 0 ? ` after ${lifetimeText(seconds, c.clock)}` : "";
+  };
+  const becomes = (actor: number, target: number, result: number) => gd.transition(actor, target)?.newTarget === result;
+  const name = gd.name(id);
+  if (name === "Hog Cut" || name === "Bite Wound" || name === "Snake Bite") {
+    const pad = gd.idByName("Sterile Wool Pad"), clean = gd.idByName("Clean " + name);
+    if (pad && clean && becomes(pad, id, clean)) return `Ask another player to use a Sterile Wool Pad on the injured person (use_on_person). This leaves a ${gd.name(clean)}.`;
+  }
+  if (name === "Clean Snake Bite" && becomes(1374, id, 0))
+    return "Another player can treat this cleaned bite with an Antivenom Knife (use_on_person).";
+  if (name === "Clean Hog Cut" || name === "Clean Bite Wound") {
+    const thread = gd.idByName("Needle and Thread");
+    if (thread && becomes(thread, id, 0)) return "Another player can close this wound with Needle and Thread (use_on_person).";
+  }
+  if (name === "Arrow Wound" && becomes(0, id, 1365))
+    return "Another player can remove the arrow with bare hands (use_on_person). The Embedded Arrowhead Wound still needs treatment.";
+  if (name === "Snare" || /^Rabbit (?:Family )?Hole(?: \(.*\))?$/.test(name) || name.endsWith("Hole (unbaited)")) {
+    const snare = gd.idByName("Snare"), bait = gd.idByName("Flat Rock with Rabbit Bait");
+    if (snare && bait && [164, 165, 166, 173, 193, 194].every(hole => {
+      const trap = gd.transition(snare, hole)?.newTarget;
+      return trap && !gd.transition(-1, trap) && gd.transition(bait, trap);
+    })) return "Set a Snare while the rabbit is peeking, emerging or out. Wait if the hole is regrowing or the rabbit is hiding. An unbaited snare catches nothing. Use Flat Rock with Rabbit Bait on it.";
+  }
+  if ((name === "Goose Feather" || name.startsWith("Canada Goose Pond")) &&
+      becomes(-2, 141, 143) && gd.transition(0, 143)?.newActor === 144 && becomes(-1, 142, 141)) {
+    const egg = id === 1261 ? "First take the egg with bare hands. " : "";
+    return `${egg}Use bare hands on a plain Canada Goose Pond to bring out the goose. Use bare hands again while the feather is available. Once taken, wait for the swimming goose to leave${after(142)}. You can still draw water.`;
+  }
+  if (/^(?:Empty|Watered) Wild Gooseberry Bush$/.test(name) && becomes(382, 279, 3946) && becomes(-1, 3946, 30)) {
+    const natural = becomes(-1, 279, 30) ? ` It can also regrow on its own${after(279)}.` : "";
+    return `Use a Bowl of Water on an Empty Wild Gooseberry Bush. The watered bush regrows${after(3946)}.${natural}`;
+  }
+  if ((name.endsWith("Domestic Gooseberry Bush") || name === "Dying Gooseberry Bush") &&
+      becomes(-1, 1135, 392) && becomes(1137, 392, 393) && becomes(1137, 389, 393) &&
+      becomes(382, 393, 1134) && becomes(-1, 1134, 391)) {
+    return `Wait for an Empty Domestic Gooseberry Bush to become languishing${after(1135)}. Use a Bowl of Soil on the languishing or dying bush, then a Bowl of Water on the dry bush. The vigorous bush regrows${after(1134)}.`;
+  }
+  if (["Carrot", "Carrot Seed Head", "Carrot Row", "Seeding Carrots"].includes(name) &&
+      becomes(-1, 400, 401) && gd.transition(0, 401)?.newActor === 395)
+    return `For seeds, leave carrots in the Carrot Row. It becomes Seeding Carrots${after(400)}. Pick Carrot Seed Heads with bare hands, up to ${gd.get(401)!.numUses} from an untouched row. Picking the last carrot leaves no seeds.`;
+  if (["Dry Bean Pod", "Green Bean Plants", "Dry Bean Plants", "Bowl of Green Beans"].includes(name) &&
+      becomes(-1, 1173, 1172) && gd.transition(0, 1172)?.newActor === 1160 && becomes(235, 1173, 848))
+    return `Use a Clay Bowl on Green Bean Plants for food, or leave them to become Dry Bean Plants${after(1173)}. Pick up to ${gd.get(1172)!.numUses} Dry Bean Pods with bare hands for planting.`;
+  return "";
 }
 
 function plantingExamples(gd: GameData, both: boolean): string {
@@ -2336,7 +2437,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     return L.join("\n");
   }
   // A person may mean where to find a fire or how to make one. Preserve remembered places and show its catalog recipe.
-  const where = /^(?:where (?:is|are|to find|can i find)|find|location of|nearest|closest) (?:an? |the )?(.+)$/.exec(t.toLowerCase().trim());
+  const where = /^(?:where (?:is|are|to find|can i find|do i find)|find|location of|nearest|closest) (?:an? |the )?(.+?)\??$/.exec(t.toLowerCase().trim());
   const dress = /^(?:how (?:do i|can i|to) )?(wear|put on|take off|remove|undress)(?: (?:my |a |the )?(.+))?$/.exec(key);
   const garment = dress?.[2] ? c.gd.idByName(single(dress[2])) : null;
   if (TRACE_CLOTHING && c.traceRecipeOnly && dress && (dress[2]
@@ -2347,7 +2448,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
     return [age < 3 ? "From age 3 you can dress yourself. " + help : help, ...(notesPart ? [notesPart] : [])].join("\n");
   }
   const placeKey = where ? normFull(where[1]) : key;
-  const wordsForRecipe = recipeWords(t);
+  const wordsForRecipe = recipeWords(c.gd, t);
   const fireLocation = /^(?:fire|fires|campfire|campfires|camp fire)$/.test(placeKey);
   const placeWord = [placeKey, single(placeKey)].find((word) => Object.hasOwn(KIND_WORDS, word));
   const kind = fireLocation ? "warmth" : placeWord ? KIND_WORDS[placeWord] : undefined;
@@ -2367,27 +2468,58 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
         if (names.length) L.push(`Food recipes in the book: ${labels(names)}.`);
       }
     } else L.push(near.length ? `${k.label} you have seen: ${near.map((f) => `${shownName(foodTitle(c.gd, f.name))} ${placeWhere(pos, f.at)}${f.stale ? " (may be gone)" : ""}`).join(". ")}.` : `You have not seen any ${kind === "warmth" ? "fire or other warmth" : kind} yet. The world goes on past what you have seen.`);
+    if (c.traceRecipeOnly && !where && placeWord === "water") {
+      const titles = verifiedTitles(c.gd, ["Bowl of Water", "Full Water Pouch", "Full Bucket of Water"], 3);
+      if (titles.length) L.push(`Water recipes in the book: ${labels(titles)}.`);
+    }
     if (c.traceRecipeOnly && !where && placeWord === "well") {
       const titles = verifiedTitles(c.gd, ["Well Site", "Ready Well Site", "Shallow Well", "Deep Well"], 4);
       if (titles.length) L.push(`Well recipes in the book: ${labels(titles)}.`);
     }
     if (!fireLocation || where) return [...L, ...(notesPart ? [notesPart] : [])].join("\n");
   }
+  if (where) {
+    const p = rememberedPlace(where[1], c.places, pos, c.gameS, c);
+    const answer = p ? `${shownName(foodTitle(c.gd, p.name))}: you have seen one ${placeWhere(pos, p.at)}${p.stale ? " (may be gone)" : ""}.`
+      : `You have no remembered location for "${where[1]}".`;
+    return [answer, ...(notesPart ? [notesPart] : [])].join("\n");
+  }
+  if (t.startsWith("@")) return notesPart ?? "There is no such item in the book.";
+  const named = c.gd.idByName(t);
+  if (named && isOutcomeSet(named)) {
+    const changes = c.gd.usesAsActor(-1).filter(edge => edge.newTarget === named).flatMap(edge => {
+      const outcome = outcomeText(c.gd, edge);
+      return outcome ? [`${c.gd.name(edge.target)} has a ${outcome}.`] : [];
+    });
+    return [...changes, ...(notesPart ? [notesPart] : [])].join("\n") || "There is no such item in the book.";
+  }
+  if (c.traceRecipeOnly && c.traceDecayInfo) {
+    const timing = /^how long does (?:an? |the )?(.+) last$/.exec(key)?.[1] ?? /^(.+) (?:timer|duration|lifetime)$/.exec(key)?.[1];
+    const id = timing ? c.gd.idByName(timing) : null;
+    const decay = id && timedDecay(c.gd, id);
+    if (id && decay) {
+      const outcome = outcomeText(c.gd, decay);
+      const change = outcome ? "has a " + outcome : decay.newTarget > 0 ? `becomes ${foodLabel(c.gd, decay.newTarget)}` : "disappears";
+      return [`${foodLabel(c.gd, id)} ${change} ${lifetimeText(decay.autoDecaySeconds, c.clock)} after it appears.`, ...(notesPart ? [notesPart] : [])].join("\n");
+    }
+  }
   // a thing
   const clothingTopic = wordsForRecipe.replace(/^(?:warm|simple|basic) /, "");
   const slots = Object.hasOwn(clothingSlots, clothingTopic) ? clothingSlots[clothingTopic] : "";
   const garments = slots ? clothingExamples(c.gd, slots) : [];
   if (garments.length) L.push(`Things you can wear include ${garments.join(", ")}. Recall a name for its recipe.`);
-  const canSuggest = c.traceRecipeOnly && !garments.length && !where && !/^(?:my|your|our) /i.test(t);
+  const canSuggest = c.traceRecipeOnly && !garments.length && !/^(?:my|your|our) /i.test(t);
   // A broad category takes precedence over partial titles ("Wick Housing") and spelling guesses ("Horse").
-  const shelter = canSuggest && shelterTopic(wordsForRecipe) && c.gd.idByName(t) == null && c.gd.idByName(wordsForRecipe) == null;
+  const shelter = canSuggest && shelterTopic(wordsForRecipe) && named == null && c.gd.idByName(wordsForRecipe) == null;
   // A leading activity verb is distinct from a full title such as "Growing Squash Plant".
   // Parenthesized stage qualifiers, e.g. Wild Carrot (plant), exist only on displayed titles.
-  const exact = t.includes("(") || c.gd.idByName(t) != null ||
-    (c.gd.idByName(wordsForRecipe) != null && !/^(?:how .+ )?light(?:ing)? /.test(normFull(t)));
-  const subjects = canSuggest && !exact && !shelter ? subjectTitles(c.gd, t, wordsForRecipe) : [];
+  const exact = t.includes("(") || named != null ||
+    (c.gd.idByName(wordsForRecipe) != null && (wordsForRecipe.startsWith("light ") || !/^(?:how .+ )?light(?:ing)? /.test(normFull(t))));
+  const husbandry = !exact && /\b(?:sheep|lambs?|mouflon)\b/.test(wordsForRecipe)
+    && /\b(?:breed|breeding|raise|raising|tame|taming|domesticate|feed|feeding|food|care|farming)\b/.test(wordsForRecipe);
+  const subjects = canSuggest && !exact && !shelter && !husbandry ? subjectTitles(c.gd, t, wordsForRecipe) : [];
   // Family and care terms refer to people or actions. Do not send e.g. "mother" to a grave.
-  const nonItem = c.traceRecipeOnly && !exact && /^(?:baby|babies|child|children|mother|infant|newborn|starving|hungry|hunger|nurse|nursing|breastfeed|breastfeeding|childcare|feed (?:a )?(?:baby|child)|baby care|baby food|baby feeding|drink|drinking water|drink water|thirst|hydration)$/.test(wordsForRecipe);
+  const nonItem = husbandry || c.traceRecipeOnly && !exact && /^(?:baby|babies|child|children|mother|infant|newborn|starving|hungry|hunger|nurse|nursing|breastfeed|breastfeeding|childcare|feed (?:a )?(?:baby|child)|baby care|baby food|baby feeding|drink|drinking water|drink water|thirst|hydration)$/.test(wordsForRecipe);
   const activityWords = wordsForRecipe.replace(/^(.+) (?:farm|farming|field|bed)$/, "plant $1")
     .replace(/^(?:sow|sowing)(?= |$)/, "plant").replace(/\b(?:berries|berry bush|berry)\b/, "gooseberry").replace(/\bmaize\b/, "corn");
   const planting = canSuggest && !subjects.length && /^(?:how (?:can i |do i |to ))?(?:(?:plant|planting|grow|growing)(?: (.+))?|crops?)$/.exec(activityWords);
@@ -2397,7 +2529,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   // Client search can reduce a category to one shallowest match. Before pinning a
   // long page, ask for a title if there are multiple genuine options. Keep exact
   // names, aliases, short answers and unambiguous results on their usual path.
-  const broad = canSuggest && r.kind === "steps" && r.steps.length > RECALL_STEPS &&
+  const broad = canSuggest && !exact && r.kind === "steps" && r.steps.length > RECALL_STEPS &&
     /^[a-z]{3,}$/i.test(wordsForRecipe) &&
     !r.goals.some(id => single(normFull(c.gd.name(id))) === single(normFull(wordsForRecipe)));
   const place = r.kind === "none" ? rememberedPlace(t, c.places, pos, c.gameS, c) : null;
@@ -2420,7 +2552,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   } else if (shelter && !place) {
     const parts = shelterExamples(c.gd);
     if (parts.length) return [`Shelter parts: ${parts.join(", ")}.`, ...(notesPart ? [notesPart] : [])].join("\n");
-  } else if (canSuggest && !nonItem &&
+  } else if (canSuggest && !nonItem && !exact &&
       // Seeing a Canada Goose Pond should not erase the book results for "goose".
       // Include a partial sighting below the list. Exact memories retain priority.
       (!place || (subjects.length && nameMatch(t, place.name) === 1)) && (r.kind === "none" || broad)) {
@@ -2475,6 +2607,7 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
       if (bundle && c.gd.transition(bundle, bundle)?.newTarget === r.goals[0])
         steps = [...steps, "- Alternative without thread: Reed Bundle on another Reed Bundle makes a Basket."];
     }
+    const note = canSuggest && names.length === 1 ? lookupNote(c, r.goals[0]) : "";
     const alreadyKept = selected && keepRecipe(title, steps, !!c.traceRecipeOnly && title !== heading);
     if (!selected && steps.length > RECALL_STEPS + 2)
       steps = [`- First, ${steps.length - RECALL_STEPS} earlier steps make the parts. Recall a part by its name for how it is made.`, ...steps.slice(-RECALL_STEPS)];
@@ -2492,12 +2625,13 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
         (food ? ` See also ${foodTitle(c.gd, food)}.` : ""));
     } else if (title === "Shot Turkey (no feathers)") {
       L.push("The arrow and all the feathers have been removed from this dead turkey.");
-    } else L.push("You do not know how it is made.");
+    } else if (!note) L.push("You do not know how it is made.");
+    if (note) L.push(note);
     if (canSuggest && names.length === 1) {
       if (title === "Muddy Iron Vein") L.push(WELL_IRON_RULE);
       if (title === "Natural Spring") L.push("A Well Site starts here with Stones. The site stays at the spring.");
-      const note = plantNote(c.gd, r.goals[0]) || kitchenNote(c.gd, r.goals[0]);
-      if (note) L.push(note);
+      const detail = plantNote(c.gd, r.goals[0]) || kitchenNote(c.gd, r.goals[0]);
+      if (detail) L.push(detail);
     }
     if (canSuggest && bookReferences.has(title)) {
       const links = verifiedTitles(c.gd, bookReferences.get(title)!, 3);
@@ -2513,6 +2647,12 @@ export function recallTopic(topic: string, c: RecallCtx, age: number, keepRecipe
   const parts = new Set<string>();
   for (const n of names) parts.add(n);
   for (const s of recipe) for (const id of [s.t.actor, s.t.target]) if (id > 0) parts.add(c.gd.name(id));
+  if (canSuggest) {
+    for (const [name, p] of Object.entries(c.places)) {
+      const base = c.gd.base(p.id);
+      if (base !== p.id && parts.has(c.gd.name(base))) parts.add(name);
+    }
+  }
   const locations: string[] = [];
   for (const n of parts) {
     const p = c.places[n];

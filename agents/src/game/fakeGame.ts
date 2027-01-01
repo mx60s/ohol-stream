@@ -40,6 +40,8 @@ export class FakeGame {
   private moveSeqDone = 0;
   /** dropping onto a loose item swaps them, as the real server does (off by default: older tests expect a refusal) */
   dropSwaps = false;
+  /** Simulate the server's adjacent default (-2) transition on an unmatched USE. */
+  defaultUse = false;
   /** Simulate a rejected line of sight without duplicating the server's map logic. */
   rangedUseBlocked = false;
 
@@ -186,6 +188,8 @@ export class FakeGame {
         let changed = true;
         const origin: Partial<PlayerUpdate> = {};
         const box = this.gd.get(target);
+        const fallback = this.defaultUse && !t && Math.abs(x - me.x) + Math.abs(y - me.y) <= 1 && (me.held > 0 || box?.permanent)
+          ? this.gd.transition(-2, target) : undefined;
         // server.cpp USE x y id i: a slot is honoured only on a fixed +useOnContained container
         const slot = n.length >= 4 ? n[3] : -1;
         const inside = this.contents.get(`${x},${y}`) ?? [];
@@ -197,6 +201,8 @@ export class FakeGame {
           me.held = t.newActor;
           origin.heldTransitionSourceId = target;
           this.setTile(x, y, t.newTarget > 0 ? t.newTarget : 0);
+        } else if (fallback && me.held >= 0) {
+          this.setTile(x, y, fallback.newTarget);
         } else if (me.held > 0 && box && box.numSlots > 0 && (this.contents.get(`${x},${y}`) ?? []).length < box.numSlots) {
           // server.cpp USE with something in hand on a container: add it (no swap)
           this.contents.set(`${x},${y}`, [...(this.contents.get(`${x},${y}`) ?? []), me.held]);

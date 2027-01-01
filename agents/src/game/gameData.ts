@@ -51,6 +51,17 @@ export interface Transition {
 
 const DEFAULT_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../data/game-data.json.gz");
 
+export function secondaryState(name: string) {
+  return / \((?:regrowing|rabbit hiding|goose swimming|on flat rock|half|embedded chisel)\)(?: \(\d+\/\d+ left\))?$/.test(name);
+}
+
+function pondStage(raw: string) {
+  if (OBS_LEGACY) return "";
+  if (raw === "Canada Goose Pond#swimming, feather") return " (feather available)";
+  if (raw === "Canada Goose Pond#swimming") return " (goose swimming)";
+  return "";
+}
+
 export class GameData {
   readonly objects = new Map<number, GameObject>();
   private byPair = new Map<string, Transition[]>();
@@ -94,7 +105,7 @@ export class GameData {
       // use dummy: name comes from parent; show uses left
       const p = this.objects.get(o.parent);
       if (p) {
-        n = cleanName(p.name) + this.clashSuffix(p.id);
+        n = cleanName(p.name) + this.clashSuffix(p.id) + pondStage(p.name);
         // Live bison cycle through these stages on their own. They aren't stock or health.
         const bisonStage = /\bBison\b/.test(p.name) && this.animalMove(p.id) !== null;
         if (p.numUses > 1 && (OBS_LEGACY || !bisonStage)) {
@@ -144,6 +155,12 @@ export class GameData {
    */
   private stageSuffix(o: GameObject): string {
     if (OBS_LEGACY || (o.parent && o.useIndex >= 0)) return "";
+    if (o.name === "Rabbit Hole#growing") return " (regrowing)";
+    if (o.name.startsWith("Canada Goose Pond#swimming")) return pondStage(o.name);
+    if (o.name.startsWith("Steel ") && o.name.endsWith("#flat rock")) return " (on flat rock)";
+    if (o.name === "Split Big Rock#left" || o.name === "Split Big Rock#right") return " (half)";
+    if (o.name === "Split Big Rock with Chisel" && this.transition(0, o.id)?.newTarget === 505) return " (half)";
+    if (o.name === "Split Big Rock#chisel") return " (embedded chisel)";
     // Distinct sprites on the same stalk. Mashed pods look like plain debris.
     if (o.name === "Milkweed Debris#Flowering") return " (with flowers)";
     if (o.name === "Milkweed Debris#Fruit") return " (with pods)";
@@ -519,15 +536,21 @@ export class GameData {
     return Math.max(1, o.numUses);
   }
 
-  /** First real (non-placeholder, base) object whose clean name matches exactly, case-insensitive. */
+  /** Prefer an exact displayed state, with clean base names as a fallback. */
   idByName(name: string): number | null {
     const want = name.trim().toLowerCase();
+    const plain = want.replace(/ \([^)]+\)$/, "");
     let best: number | null = null;
+    let rank = -1;
     for (const o of this.objects.values()) {
       if (o.parent || o.person || this.isPlaceholder(o.id)) continue;
-      if (cleanName(o.name).toLowerCase() !== want) continue;
-      // prefer the plain object over "#variant" copies
-      if (best == null || (!o.name.includes("#") && (this.objects.get(best)?.name ?? "").includes("#"))) best = o.id;
+      const base = cleanName(o.name).toLowerCase();
+      if (base !== want) {
+        if (base === plain && this.name(o.id).toLowerCase() === want) return o.id;
+        continue;
+      }
+      const score = secondaryState(this.name(o.id)) ? 0 : o.name.includes("#") ? 1 : 2;
+      if (score > rank) { best = o.id; rank = score; }
     }
     return best;
   }

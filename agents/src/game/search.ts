@@ -6,6 +6,8 @@
 // when the client lookup cannot trace a recipe through partial containers.
 
 import { cleanName, type GameData, type Transition } from "./gameData.ts";
+import { isOutcomeSet, outcomeProducer, outcomeText } from "./outcomes.ts";
+import { production, productionSequence } from "./production.ts";
 
 /** The client searches only when 1-9 objects match (LivingLifePage: hitIDs.size() < 10). */
 export const MAX_HITS = 9;
@@ -30,13 +32,13 @@ export type SearchResult =
  * full-name match (again the shallowest) replaces them. Use and variable
  * dummies are not searchable (the client creates them unsearchable).
  */
-export function matchObjects(gd: GameData, words: string): number[] {
+export function matchObjects(gd: GameData, words: string, mode: SearchMode = "client"): number[] {
   const w = words.trim().replace(/\s+/g, " ").toUpperCase();
   if (!w) return [];
   const hits: number[] = [];
   const exact: number[] = [];
   for (const o of gd.objects.values()) {
-    if (o.parent) continue;
+    if (o.parent || (mode === "agent" && (gd.isPlaceholder(o.id) || isOutcomeSet(o.id)))) continue;
     const des = o.name.split("#")[0].toUpperCase();
     if (des.trim() === w) exact.push(o.id);
     // the client checks the first occurrence only (strstr)
@@ -50,6 +52,14 @@ export function matchObjects(gd: GameData, words: string): number[] {
     const d = Math.min(...ids.map((id) => gd.depth(id)));
     return ids.filter((id) => gd.depth(id) === d);
   };
+  if (mode === "agent" && exact.length > 1) {
+    const plain = exact.find(id => gd.get(id)?.name.toUpperCase() === w);
+    if (plain && exact.every(id => !Number.isFinite(gd.depth(id))) && outcomeProducer(gd, plain))
+      return [plain];
+    const displayed = exact.filter(id => gd.name(id).toUpperCase() === w);
+    if (displayed.length && exact.some(id => id === 161 || gd.get(id)?.name.endsWith("#flat rock")))
+      return shallowest(displayed);
+  }
   return exact.length ? shallowest(exact) : hits.length ? shallowest(hits) : [];
 }
 
@@ -103,7 +113,7 @@ function fillLine(path: Transition[], name: (id: number) => string): string {
   return `- ${start}. Add ${path.length - 1} more, one at a time, to make ${name(last.newTarget)}.${byproduct}`;
 }
 
-type RecipeStep = { t: Transition; makes: number; fill?: Transition[] };
+type RecipeStep = { t: Transition; makes: number; fill?: Transition[]; instruction?: string };
 
 function ordinaryProducer(gd: GameData, t: Transition, depth: number, mode: SearchMode): boolean {
   if (t.actor < -1 || t.target === 0 || t.lastUseActor || t.lastUseTarget) return false;
@@ -140,9 +150,10 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
     const next: number[] = [];
     for (const o of frontier) {
       const oD = gd.depth(o);
-      let best: Transition | null = null;
+      const sequence = mode === "agent" ? productionSequence(gd, o) : undefined;
+      let best = mode === "agent" ? production(gd, o) ?? outcomeProducer(gd, o) : undefined;
       let bestD = Infinity;
-      for (const t of produces.get(o) ?? []) {
+      for (const t of best || sequence ? [] : produces.get(o) ?? []) {
         if (used.has(t) || !ordinaryProducer(gd, t, oD, mode)) continue;
         const d = Math.max(t.actor > 0 ? gd.depth(t.actor) : 0, t.target > 0 ? gd.depth(t.target) : 0);
         // The held tool often dominates the depth. In a tie for the same
@@ -157,9 +168,7 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
           best = t;
         }
       }
-      // Always prefer an ordinary recipe. A missing dependency can itself be
-      // a full container, even if the requested product has a normal recipe.
-      const fill = !best && mode === "agent" ? fillPath(gd, o, produces.get(o) ?? []) : undefined;
+      const fill = sequence?.path ?? (!best && mode === "agent" ? fillPath(gd, o, produces.get(o) ?? []) : undefined);
       if (!best && !fill && mode === "agent" && oD > 0 && Number.isFinite(oD)) {
         // The client depth table does not always give the contents a
         // larger depth than a filled vessel. Cross exactly one tie only
@@ -171,7 +180,7 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
           return t.newTarget === o && gd.groundUse(t.actor) === t && gd.depth(t.actor) === oD &&
             t.newActor > 0 && gd.depth(t.newActor) < oD &&
             (produces.get(t.actor) ?? []).some(other => ordinaryProducer(gd, other, oD, "agent"));
-        }) ?? null;
+        });
       }
       const inputs = best ?? fill?.[0];
       if (!inputs) continue;
@@ -183,8 +192,8 @@ export function walkBack(gd: GameData, goals: number[], mode: SearchMode = "clie
         // Keep the real edges for dependency sorting. Combine them only for display.
         for (let i = fill.length - 1; i >= 0; i--) {
           const t = fill[i];
-          used.add(t);
-          chosen.push({ t, makes: t.newTarget, fill });
+          if (!sequence) used.add(t);
+          chosen.push({ t, makes: t.newTarget, fill, instruction: sequence?.instruction });
         }
       }
     }
@@ -216,10 +225,11 @@ export function repeatsIngredient(gd: GameData, chosen: RecipeStep[]): boolean {
  */
 export function firstStepFirst<T extends { t: Transition; makes: number }>(gd: GameData, chosen: T[]): T[] {
   const rest = chosen.map((c, i) => ({ c, i })).sort((a, b) => gd.depth(a.c.makes) - gd.depth(b.c.makes) || b.i - a.i);
-  const makes = (x: Transition, id: number) => id > 0 && ((x.newActor === id && x.actor !== id) || (x.newTarget === id && x.target !== id));
+  const makes = ({ t, makes }: T, id: number) => id > 0 &&
+    (makes === id || (t.newActor === id && t.actor !== id) || (t.newTarget === id && t.target !== id));
   const out: T[] = [];
   while (rest.length) {
-    const k = rest.findIndex(({ c }) => !rest.some((o) => o.c !== c && (makes(o.c.t, c.t.actor) || makes(o.c.t, c.t.target))));
+    const k = rest.findIndex(({ c }) => !rest.some((o) => o.c !== c && (makes(o.c, c.t.actor) || makes(o.c, c.t.target))));
     out.push(rest.splice(Math.max(k, 0), 1)[0].c);
   }
   return out;
@@ -228,7 +238,7 @@ export function firstStepFirst<T extends { t: Transition; makes: number }>(gd: G
 /** Resolve normal client matches, then render the chosen hint mode. */
 export function search(gd: GameData, words: string, mode: SearchMode = "agent"): SearchResult {
   const query = words.trim().replace(/\s+/g, " ");
-  let hits = matchObjects(gd, query);
+  let hits = matchObjects(gd, query, mode);
   // A label copied from the view must resolve to that state. In particular
   // the raw catalog can give a crop and its edible product the same name.
   // Keep the client lookup and ordinary, unambiguous searches unchanged.
@@ -263,7 +273,8 @@ export function search(gd: GameData, words: string, mode: SearchMode = "agent"):
   if (hits.length > MAX_HITS) return { kind: "tooMany", query, count: hits.length, names: names.slice(0, TOO_MANY_SHOWN) };
   const exact = hits.every((id) => cleanName(gd.get(id)!.name).toUpperCase() === query.toUpperCase());
   if (names.length > 1 && !exact) return { kind: "several", query, names };
-  if (hits.every((id) => !Number.isFinite(gd.depth(id)))) return { kind: "unmakeable", query, names };
+  if (hits.every(id => !Number.isFinite(gd.depth(id)) && !(mode === "agent" && outcomeProducer(gd, id))))
+    return { kind: "unmakeable", query, names };
   return { kind: "steps", query, goals: hits, ...renderSteps(gd, walkBack(gd, hits, mode), mode) };
 }
 
@@ -272,14 +283,14 @@ export function renderSteps(gd: GameData, chosen: RecipeStep[], mode: SearchMode
   const name = (id: number) => label ? label(id, gd.name(id)) : gd.name(id);
   const lines = new Set<string>();
   const fillLines: number[] = [];
-  for (const { t, fill } of firstStepFirst(gd, chosen)) {
+  for (const { t, fill, instruction } of firstStepFirst(gd, chosen)) {
     if (fill && t !== fill.at(-1)) continue;
-    const line = fill ? fillLine(fill, name) : mode === "agent" && eatingByproduct(gd, t)
+    const line = fill ? instruction ?? fillLine(fill, name) : mode === "agent" && eatingByproduct(gd, t)
       ? `- Eating ${name(t.actor)} leaves ${name(t.newActor)} in your hand`
       : stepLine(gd, t, mode, label);
     // Reserve isolated fill lines for containers. Keep the spring, tenth stone
     // and vein together in the ordinary material sequence of long recipes.
-    if (fill && t.newTarget !== 1096 && !lines.has(line)) fillLines.push(lines.size);
+    if (fill && !instruction && t.newTarget !== 1096 && !lines.has(line)) fillLines.push(lines.size);
     lines.add(line);
   }
   if (mode === "agent" && chosen[0]?.makes === 3963) {
@@ -365,6 +376,22 @@ function wellEffect(gd: GameData, t: Transition): string | undefined {
 export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent", label?: (id: number, name: string) => string): string {
   const n = (id: number) => label ? label(id, displayName(gd, id)) : displayName(gd, id);
   if (mode === "agent") {
+    const chance = outcomeText(gd, t);
+    if (chance) return `- Wait for ${n(t.target)}: ${chance}.`;
+    if (t.actor === 4748 && t.target === -1 && t.newActor === 2285)
+      return "- Find a Tarry Spot in the wild.";
+    if (t.actor === 4749 && t.target === -1 && t.newActor === 2307)
+      return "- Wait for the Wet Drilling Oil Rig to settle before dismantling it.";
+    if (t.actor === -1 && t.target === 2102 && t.newTarget === 2096)
+      return "- Wait for the live Arctic Char to stop moving before picking it up.";
+    if (t.actor === -1 && t.target === 2812 && t.newTarget === 2817)
+      return "- Wait for the shrimp to stop moving in the Net of Shrimp before using it on a Clay Plate.";
+    if (t.actor === -2 && t.target === 141 && t.newTarget === 143)
+      return `- bare hands on ${n(141)}: it becomes ${n(143)}`;
+    if (t.actor === -1 && t.target === 1308 && t.newTarget === 1307)
+      return "- Wait for the fresh Stack of Bean Tacos to settle before taking a taco.";
+    if (t.actor === -1 && t.newTarget > 0 && n(t.target) === n(t.newTarget) && /#\s*just/i.test(gd.get(t.target)?.name ?? ""))
+      return `- Wait for the ${n(t.target)} to settle before using it.`;
     const automatic = wellEffect(gd, t);
     if (automatic) return automatic;
     if (t.actor === 33 && t.target === 1096 && t.newTarget === 3963)
@@ -392,7 +419,9 @@ export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent"
   const out: string[] = [];
   if (t.newActor > 0 && (t.actor <= 0 || gd.base(t.newActor) !== gd.base(t.actor))) out.push(`you get ${n(t.newActor)}`);
   else if (t.actor > 0 && t.newActor === 0 && !same) {
-    if (mode === "agent" && who === "Snare" && gd.transition(0, t.newTarget)?.newActor === t.actor)
+    if (mode === "agent" && [455,463].includes(t.actor) && [465,468,811,882].includes(t.newTarget))
+      out.push(`the ${who} stays in the work`);
+    else if (mode === "agent" && who === "Snare" && gd.transition(0, t.newTarget)?.newActor === t.actor)
       out.push("the Snare is set");
     else out.push(`the ${n(t.actor)} is used up`);
   }
