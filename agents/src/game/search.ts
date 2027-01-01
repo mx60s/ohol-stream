@@ -57,7 +57,7 @@ export function matchObjects(gd: GameData, words: string, mode: SearchMode = "cl
     if (plain && exact.every(id => !Number.isFinite(gd.depth(id))) && outcomeProducer(gd, plain))
       return [plain];
     const displayed = exact.filter(id => gd.name(id).toUpperCase() === w);
-    if (displayed.length && exact.some(id => id === 161 || gd.get(id)?.name.endsWith("#flat rock")))
+    if (displayed.length && exact.some(id => id === 161 || id === 546 || gd.get(id)?.name.endsWith("#flat rock")))
       return shallowest(displayed);
   }
   return exact.length ? shallowest(exact) : hits.length ? shallowest(hits) : [];
@@ -419,7 +419,7 @@ export function stepLine(gd: GameData, t: Transition, mode: SearchMode = "agent"
   const out: string[] = [];
   if (t.newActor > 0 && (t.actor <= 0 || gd.base(t.newActor) !== gd.base(t.actor))) out.push(`you get ${n(t.newActor)}`);
   else if (t.actor > 0 && t.newActor === 0 && !same) {
-    if (mode === "agent" && [455,463].includes(t.actor) && [465,468,811,882].includes(t.newTarget))
+    if (mode === "agent" && [455,463].includes(t.actor) && [465,468,508,811,882].includes(t.newTarget))
       out.push(`the ${who} stays in the work`);
     else if (mode === "agent" && who === "Snare" && gd.transition(0, t.newTarget)?.newActor === t.actor)
       out.push("the Snare is set");

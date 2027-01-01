@@ -106,6 +106,7 @@ export class GameData {
       const p = this.objects.get(o.parent);
       if (p) {
         n = cleanName(p.name) + this.clashSuffix(p.id) + pondStage(p.name);
+        if (p.name.startsWith("Split Big Rock")) n += this.stageSuffix(p);
         // Live bison cycle through these stages on their own. They aren't stock or health.
         const bisonStage = /\bBison\b/.test(p.name) && this.animalMove(p.id) !== null;
         if (p.numUses > 1 && (OBS_LEGACY || !bisonStage)) {

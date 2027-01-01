@@ -8,6 +8,7 @@ const bench = [
   // striker, work, embedded state, recovered tool, finished product
   [467, 468, 469, 463, 470], // boards
   [441, 465, 466, 455, 458], // file
+  [467, 508, 546, 455, 506], // split rock
   [467, 811, 813, 455, 812], // stone block
   [467, 882, 883, 455, 881], // cut stones
 ];
@@ -23,6 +24,11 @@ const direct = new Map<number, [number, number]>([
 ]);
 
 export function production(gd: GameData, goal: number): Transition | undefined {
+  if (goal === 4053) {
+    const block = production(gd, 813);
+    const mark = block && gd.transition(1617, block.newTarget);
+    if (mark && gd.base(mark.newTarget) === goal) return mark;
+  }
   const pair = direct.get(goal);
   if (pair) {
     const t = gd.transition(...pair);

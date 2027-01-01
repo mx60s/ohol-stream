@@ -28,7 +28,7 @@ test("the plain tool title leads to a usable tool, while the displayed anvil sta
 });
 
 test("striking and then recovering a worn tool uses the actual intermediate state", () => {
-  for (const [tool, work, stage, product] of [[467,468,469,470],[441,465,466,458],[467,811,813,812],[467,882,883,881]]) {
+  for (const [tool, work, stage, product] of [[467,468,469,470],[441,465,466,458],[467,508,546,506],[467,811,813,812],[467,882,883,881]]) {
     const hit = gd.transition(tool, work)!;
     assert.equal(gd.get(hit.newTarget)?.parent, stage);
     const lift = gd.transition(0, hit.newTarget)!;
@@ -39,6 +39,14 @@ test("striking and then recovering a worn tool uses the actual intermediate stat
     assert.ok(page(gd.name(stage)).steps.at(-1)!.includes(gd.name(tool) + " on "));
     assert.ok(page(gd.name(product)).steps.at(-1)!.endsWith("it becomes " + gd.name(product)));
   }
+  assert.deepEqual(page("Split Big Rock").goals, [506]);
+  assert.equal(gd.name(5240), "Split Big Rock (embedded chisel) (4/5 left)");
+  const block = page("Stone Block").steps;
+  assert.ok(block.some(line => line.includes("Mallet on Dug Big Rock with Chisel")));
+  assert.ok(block.some(line => line.includes("bare hands on Split Big Rock (embedded chisel)")));
+  const mark = walkBack(gd, [4053], "agent");
+  assert.equal(mark[0].t, gd.transition(1617, 5446));
+  assert.ok(mark.some(s => s.t.newTarget === 5446));
   const wheel = page("Wooden Wheel");
   assert.match(wheel.steps.at(-1)!, /Flint-tipped Bow Drill on Wooden Disk: it becomes Wooden Wheel/);
   assert.deepEqual(page("Wooden Wheel", "client").steps, []);
