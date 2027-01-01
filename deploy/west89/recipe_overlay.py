@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 
 REPO = Path(__file__).resolve().parents[2]
-COMMIT = "c2f280f1ef05d6c8215a42fafebfa0b05980e87d"
+COMMIT = "186baa79db4186c4462ce9dfe12163e3729e65d7"
 CLIENT = "/opt/client/"
 ROOT = CLIENT + "frozen/agents/src/"
 EXISTING = ("agent/observe.ts", "agent/traceview.ts", "game/gameData.ts", "game/search.ts")
